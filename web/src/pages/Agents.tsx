@@ -67,11 +67,11 @@ import { tr as trInline, useI18n } from '@/i18n/locale';
 import { useModelSelection } from '@/store/modelSelection';
 import { CapabilityBinding } from '@/components/CapabilityBinding';
 import { KnowledgeScopePicker, scopeSelectionFromWire, scopeSelectionIsIncomplete, scopeSelectionToWire, type ScopeSelection } from '@/components/KnowledgeScopePicker';
-import { PersonaFields, OUTPUT_FORMAT_LABELS, examplesInvalid } from '@/components/PersonaFields';
+import { PersonaFields, OUTPUT_FORMAT_LABELS } from '@/components/PersonaFields';
 import { AgentPlaygroundPanel } from '@/components/AgentPlaygroundPanel';
 import type { CapabilityCatalog } from '@/lib/capabilityPreview';
 import type { ScopePreview } from '@/api/knowledge';
-import type { AgentExample, OutputFormat } from '@/api/agents';
+import type { OutputFormat } from '@/api/agents';
 import { errorText } from '@/lib/errors';
 
 /** 解析开会话要用的 provider/model：助理绑定模型优先，否则用全局选择或目录默认。 */
@@ -376,7 +376,6 @@ function AgentCard({
   const formatLabel = tr(OUTPUT_FORMAT_LABELS[agent.output_format].zh, OUTPUT_FORMAT_LABELS[agent.output_format].en);
   const modelLabel = agent.model || '';
   const skillLabel = String(agent.skills.length);
-  const exampleCount = agent.examples?.length ?? 0;
 
   const onUse = useCallback(async () => {
     if (busy) return;
@@ -484,12 +483,6 @@ function AgentCard({
         <span className="flex min-w-0 items-center gap-1.5 text-[9.5px] text-zinc-500">
           <ListChecks size={11} className="shrink-0" />
           <span className="truncate">{formatLabel}</span>
-          {exampleCount > 0 && (
-            <>
-              <span className="shrink-0 text-zinc-700">·</span>
-              <span className="shrink-0">{tr(`${exampleCount} 条示例`, `${exampleCount} example(s)`)}</span>
-            </>
-          )}
         </span>
         <Hint content={tr('用此助理开新会话', 'Start a new session with this assistant')}>
           <Button variant="plain" size="sm"
@@ -673,21 +666,13 @@ function AgentDetailModal({
           )}
         </DetailSection>
 
-        <DetailSection title={tr('输出格式与示例', 'Output format & examples')}>
-          <div className="flex flex-wrap gap-x-6 gap-y-1 text-[11px] text-zinc-500">
-            <span>
-              {tr('输出格式', 'Output format')}:{' '}
-              <span className="text-zinc-300">
-                {tr(
-                  OUTPUT_FORMAT_LABELS[agent.output_format].zh,
-                  OUTPUT_FORMAT_LABELS[agent.output_format].en,
-                )}
-              </span>
-            </span>
-            <span>
-              {tr('示例', 'Examples')}: <span className="text-zinc-300">{agent.examples.length}</span>
-            </span>
-          </div>
+        <DetailSection title={tr('输出格式', 'Output format')}>
+          <p className="text-[12px] text-zinc-300">
+            {tr(
+              OUTPUT_FORMAT_LABELS[agent.output_format].zh,
+              OUTPUT_FORMAT_LABELS[agent.output_format].en,
+            )}
+          </p>
         </DetailSection>
 
         <DetailSection title={tr('允许使用的 MCP 工具', 'Allowed MCP tools')}>
@@ -758,8 +743,8 @@ const EDITOR_SECTIONS: {
     key: 'persona',
     zh: '人设',
     en: 'Persona',
-    hintZh: '设定职责、回答方式与示例',
-    hintEn: 'Set responsibilities, answer style and examples',
+    hintZh: '设定职责与回答方式',
+    hintEn: 'Set responsibilities and answer style',
   },
   {
     key: 'knowledge',
@@ -820,9 +805,6 @@ function AgentEditor({
   const [systemPrompt, setSystemPrompt] = useState(base?.system_prompt ?? '');
   const [criticalReminder, setCriticalReminder] = useState(base?.critical_reminder ?? '');
   const [outputFormat, setOutputFormat] = useState<OutputFormat>(base?.output_format ?? 'free');
-  const [examples, setExamples] = useState<AgentExample[]>(
-    (base?.examples ?? []).map((item) => ({ ...item })),
-  );
   const [scope, setScope] = useState<ScopeSelection>(
     scopeSelectionFromWire(base?.knowledge_scope ?? { paths: [], doc_ids: [] }),
   );
@@ -943,14 +925,12 @@ function AgentEditor({
       ? tr(`还需填写：${missingRequired.join('、')}`, `Still required: ${missingRequired.join(', ')}`)
       : nameError !== null
         ? nameError
-        : examplesInvalid(examples)
-          ? tr('示例的输入与输出都不能为空。', 'Both sides of every example are required.')
-          : scopeBlocked
-            ? tr(
-                '知识范围不可用，请到「知识范围」分区检查',
-                'Knowledge scope is invalid; check the Knowledge section',
-              )
-            : '';
+        : scopeBlocked
+          ? tr(
+              '知识范围不可用，请到「知识范围」分区检查',
+              'Knowledge scope is invalid; check the Knowledge section',
+            )
+          : '';
   const basicIncomplete =
     (isCreate && (trimmedName === '' || nameIssue !== null)) ||
     displayName.trim() === '' ||
@@ -964,7 +944,7 @@ function AgentEditor({
   const isLastSection = sectionIndex === EDITOR_SECTIONS.length - 1;
   const sectionIncomplete: Record<EditorSection, boolean> = {
     basic: basicIncomplete,
-    persona: personaIncomplete || examplesInvalid(examples),
+    persona: personaIncomplete,
     knowledge: scopeBlocked,
     capabilities: false,
     runtime: false,
@@ -984,9 +964,6 @@ function AgentEditor({
     }
     if (section === 'persona') {
       if (systemPrompt.trim() === '') return tr('还需填写：系统提示', 'Still required: System prompt');
-      if (examplesInvalid(examples)) {
-        return tr('示例的输入与输出都不能为空。', 'Both sides of every example are required.');
-      }
       return '';
     }
     if (section === 'knowledge' && scopeBlocked) {
@@ -1003,7 +980,6 @@ function AgentEditor({
     displayName.trim() === '' ||
     description.trim() === '' ||
     systemPrompt.trim() === '' ||
-    examplesInvalid(examples) ||
     scopeBlocked;
 
   const tabLabel = (label: string, incomplete: boolean) => (
@@ -1035,7 +1011,6 @@ function AgentEditor({
     max_tool_result_chars: maxToolResultChars.trim() === '' ? null : Number(maxToolResultChars),
     context_compaction_threshold: contextCompactionThreshold.trim() === '' ? null : Number(contextCompactionThreshold),
     output_format: outputFormat,
-    examples: examples.map((item) => ({ input: item.input, output: item.output })),
     knowledge_scope: scopeSelectionToWire(scope),
     skills: selectedSkills,
     builtin_tools: selectedBuiltinTools ?? (catalog?.builtin ?? []).filter((t) => t.mount === 'always').map((t) => t.name),
@@ -1295,12 +1270,11 @@ function AgentEditor({
 
           <TabsContent value="persona" keepMounted className="min-h-[24rem]">
             <PersonaFields
-              value={{ systemPrompt, criticalReminder, outputFormat, examples }}
+              value={{ systemPrompt, criticalReminder, outputFormat }}
               onChange={(patch) => {
                 if (patch.systemPrompt !== undefined) setSystemPrompt(patch.systemPrompt);
                 if (patch.criticalReminder !== undefined) setCriticalReminder(patch.criticalReminder);
                 if (patch.outputFormat !== undefined) setOutputFormat(patch.outputFormat);
-                if (patch.examples !== undefined) setExamples(patch.examples);
               }}
             />
           </TabsContent>

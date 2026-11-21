@@ -10,9 +10,6 @@ export type OutputFormat = 'free' | 'json' | 'checklist';
 
 export const OUTPUT_FORMATS: OutputFormat[] = ['free', 'json', 'checklist'];
 
-/** 少样本示例（最多 3 条，服务端校验）。 */
-export type AgentExample = { input: string; output: string };
-
 /** 助理可检索的知识范围；两者都为空表示继承全部知识库。 */
 export type KnowledgeScope = { paths: string[]; doc_ids: string[] };
 
@@ -42,7 +39,6 @@ export type AgentSummary = {
   system_prompt: string;
   critical_reminder: string;
   output_format: OutputFormat;
-  examples: AgentExample[];
   knowledge_scope: KnowledgeScope;
   /** 勾选装配的技能 key；空数组 = 不装配任何技能 */
   skills: string[];
@@ -67,7 +63,6 @@ export type UserAgentInput = {
   /** 上下文压缩阈值；null/缺省 = 继承全局默认，0 = 关闭 */
   context_compaction_threshold?: number | null;
   output_format: OutputFormat;
-  examples: AgentExample[];
   knowledge_scope: KnowledgeScope;
   /** 勾选的技能 key；空数组 = 不装配任何技能 */
   skills: string[];

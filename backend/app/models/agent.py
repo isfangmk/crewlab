@@ -38,10 +38,6 @@ class UserAgent(Base):
     output_format: Mapped[str] = mapped_column(
         String(32), nullable=False, default="free", server_default="free"
     )
-    # 少样本示例：[{input, output}]，最多 3 条
-    examples_json: Mapped[str] = mapped_column(
-        Text, nullable=False, default="[]", server_default="[]"
-    )
     # 知识范围：{"paths": [...], "doc_ids": [...]}，空 = 继承全部知识库
     knowledge_scope_json: Mapped[str] = mapped_column(
         Text,

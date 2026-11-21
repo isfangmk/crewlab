@@ -46,8 +46,6 @@ _OUTPUT_FORMAT_INSTRUCTIONS = {
     "checklist": "回答必须是 Markdown 清单：每行一条可执行结论，必要时在条目末尾标注依据来源。",
 }
 
-MAX_EXAMPLES = 3
-MAX_EXAMPLE_CHARS = 2000
 MAX_DISPLAY_NAME_CHARS = 64
 
 
@@ -73,7 +71,6 @@ class ResolvedAgent:
     # 面向用户的显示名称；为空时前端回退到助理唯一标识
     display_name: str = ""
     output_format: str = "free"
-    examples: tuple[dict[str, str], ...] = ()
     knowledge_scope: KnowledgeScope = empty_scope()
     # 勾选的内置工具名；完整名单=全部装配，[]=不装配任何（默认取完整名单）
     builtin_tools: list[str] = field(default_factory=lambda: all_builtin_tool_names())
@@ -107,40 +104,6 @@ def validate_output_format(value: str) -> None:
         raise ValueError(
             f"output_format 非法: {value!r}（允许：{', '.join(OUTPUT_FORMATS)}）"
         )
-
-
-def parse_examples(raw: object) -> tuple[dict[str, str], ...]:
-    """校验少样本示例：最多 3 条，输入输出都必填且有长度上限（超限报错不截断）。"""
-
-    if raw is None:
-        return ()
-    if not isinstance(raw, list):
-        raise TypeError("examples 必须是数组")
-    if len(raw) > MAX_EXAMPLES:
-        raise ValueError(f"examples 最多 {MAX_EXAMPLES} 条")
-    out: list[dict[str, str]] = []
-    for i, item in enumerate(raw):
-        if not isinstance(item, dict):
-            raise TypeError(f"examples[{i}] 必须是对象")
-        unknown = set(item.keys()) - {"input", "output"}
-        if unknown:
-            raise ValueError(f"examples[{i}] 含未知字段: {sorted(unknown)}")
-        pair: dict[str, str] = {}
-        for key in ("input", "output"):
-            value = item.get(key)
-            if not isinstance(value, str) or value.strip() == "":
-                raise ValueError(f"examples[{i}].{key} 必须是非空字符串")
-            if len(value) > MAX_EXAMPLE_CHARS:
-                raise ValueError(
-                    f"examples[{i}].{key} 超过 {MAX_EXAMPLE_CHARS} 字符"
-                )
-            pair[key] = value
-        out.append(pair)
-    return tuple(out)
-
-
-def _dump_examples(examples: tuple[dict[str, str], ...]) -> str:
-    return json.dumps(list(examples), ensure_ascii=False)
 
 
 async def _current_time_section(db: AsyncSession) -> str:
@@ -177,13 +140,6 @@ async def compose_persona(db: AsyncSession, agent: ResolvedAgent) -> str:
     format_hint = _OUTPUT_FORMAT_INSTRUCTIONS[agent.output_format]
     if format_hint != "":
         parts.append("## 输出格式\n" + format_hint)
-    if len(agent.examples) > 0:
-        blocks: list[str] = ["## 示例"]
-        for i, example in enumerate(agent.examples, start=1):
-            blocks.append(
-                f"### 示例 {i}\n用户：{example['input']}\n助理：{example['output']}"
-            )
-        parts.append("\n\n".join(blocks))
     scope = agent.knowledge_scope
     if not scope.is_empty:
         lines = ["## 知识范围"]
@@ -242,7 +198,6 @@ def agent_to_wire(
         "system_prompt": agent.system_prompt,
         "critical_reminder": agent.critical_reminder,
         "output_format": agent.output_format,
-        "examples": [dict(item) for item in agent.examples],
         "knowledge_scope": scope_to_wire(agent.knowledge_scope),
         "skills": list(agent.skills),
         "source": agent.source,
@@ -349,7 +304,6 @@ def _row_to_resolved(row: UserAgent) -> ResolvedAgent:
         context_compaction_threshold=row.context_compaction_threshold,
         source="user",
         output_format=row.output_format,
-        examples=_parse_examples_json(row.examples_json),
         knowledge_scope=_parse_scope_json(row.knowledge_scope_json),
         skills=_parse_skills_json(row.skills_json),
         builtin_tools=_parse_builtin_tools_json(row.builtin_tools_json),
@@ -488,10 +442,6 @@ def _parse_scope_json(raw: str) -> KnowledgeScope:
     return parse_scope(json.loads(raw))
 
 
-def _parse_examples_json(raw: str) -> tuple[dict[str, str], ...]:
-    return parse_examples(json.loads(raw))
-
-
 def _parse_skills_json(raw: str) -> list[str]:
     """技能勾选：JSON 数组 = 只装配这些（可为空数组 = 不装配任何技能）。"""
 
@@ -529,7 +479,6 @@ async def create_user_agent(
     max_tool_result_chars: int | None = None,
     context_compaction_threshold: int | None = None,
     output_format: str = "free",
-    examples: tuple[dict[str, str], ...] = (),
     knowledge_scope: KnowledgeScope = empty_scope(),
     skills: list[str],
     builtin_tools: list[str] = all_builtin_tool_names(),
@@ -567,7 +516,6 @@ async def create_user_agent(
         max_tool_result_chars=max_tool_result_chars,
         context_compaction_threshold=context_compaction_threshold,
         output_format=output_format,
-        examples_json=_dump_examples(examples),
         knowledge_scope_json=json.dumps(scope_to_wire(scope), ensure_ascii=False),
         skills_json=_dump_skills(skills),
         builtin_tools_json=_dump_builtin_tools(builtin_tools),
@@ -600,7 +548,6 @@ async def update_user_agent(
     max_tool_result_chars: int | None = None,
     context_compaction_threshold: int | None = None,
     output_format: str = "free",
-    examples: tuple[dict[str, str], ...] = (),
     knowledge_scope: KnowledgeScope = empty_scope(),
     skills: list[str],
     builtin_tools: list[str] = all_builtin_tool_names(),
@@ -635,7 +582,6 @@ async def update_user_agent(
     row.max_tool_result_chars = max_tool_result_chars
     row.context_compaction_threshold = context_compaction_threshold
     row.output_format = output_format
-    row.examples_json = _dump_examples(examples)
     row.knowledge_scope_json = json.dumps(scope_to_wire(scope), ensure_ascii=False)
     row.skills_json = _dump_skills(skills)
     row.builtin_tools_json = _dump_builtin_tools(builtin_tools)
@@ -661,7 +607,6 @@ async def resolve_draft_agent(
     max_tool_result_chars: int | None = None,
     context_compaction_threshold: int | None = None,
     output_format: str = "free",
-    examples: tuple[dict[str, str], ...] = (),
     knowledge_scope: KnowledgeScope = empty_scope(),
     skills: list[str],
     builtin_tools: list[str] = all_builtin_tool_names(),
@@ -702,7 +647,6 @@ async def resolve_draft_agent(
         max_tool_result_chars=max_tool_result_chars,
         source="user",
         output_format=output_format,
-        examples=examples,
         knowledge_scope=scope,
         skills=skills,
         builtin_tools=builtin_tools,

@@ -23,14 +23,6 @@ router = APIRouter(tags=["agents"])
 logger = logging.getLogger(__name__)
 
 
-class AgentExampleInput(BaseModel):
-    """少样本示例：一条用户输入及其期望输出。"""
-
-    # 空值与长度上限由 agent_service.parse_examples 统一校验，保证错误口径一致（400）
-    input: str = Field(description="示例的用户输入文本")
-    output: str = Field(description="示例对应的期望输出文本")
-
-
 class KnowledgeScopeInput(BaseModel):
     """助理可用的知识范围：知识库目录与文档 id 的并集。"""
 
@@ -64,7 +56,6 @@ class UserAgentInput(BaseModel):
     # 治理：上下文压缩触发 token 阈值；null = 继承全局默认，0 = 关闭
     context_compaction_threshold: int | None = Field(default=None, description="上下文压缩触发的 token 阈值；留空继承全局默认，0 关闭")
     output_format: str = Field(description="输出格式：free 自由文本、json JSON 对象、checklist 清单")
-    examples: list[AgentExampleInput] = Field(description="少样本示例列表")
     knowledge_scope: KnowledgeScopeInput = Field(description="助理可访问的知识范围")
     # 技能 key 列表；空数组 = 不装配任何技能
     skills: list[str] = Field(default_factory=list, description="要装配的技能 key 列表；空数组不装配任何技能")
@@ -90,7 +81,6 @@ def _agent_audit_detail(agent: object) -> dict:
         "disallowed_tools": list(getattr(agent, "disallowed_tools")),
         "system_prompt_chars": len(getattr(agent, "system_prompt")),
         "output_format": getattr(agent, "output_format"),
-        "examples": len(getattr(agent, "examples")),
         "knowledge_scope_paths": list(scope.paths),
         "knowledge_scope_docs": len(scope.doc_ids),
         "skills": getattr(agent, "skills"),
@@ -205,7 +195,6 @@ async def create_user_agent(
             max_tool_result_chars=body.max_tool_result_chars,
             context_compaction_threshold=body.context_compaction_threshold,
             output_format=body.output_format,
-            examples=tuple(item.model_dump() for item in body.examples),
             knowledge_scope=scope,
             skills=body.skills,
             builtin_tools=body.builtin_tools,
@@ -253,7 +242,6 @@ async def update_user_agent(
             max_tool_result_chars=body.max_tool_result_chars,
             context_compaction_threshold=body.context_compaction_threshold,
             output_format=body.output_format,
-            examples=tuple(item.model_dump() for item in body.examples),
             knowledge_scope=scope,
             skills=body.skills,
             builtin_tools=body.builtin_tools,
@@ -318,7 +306,6 @@ async def playground_stream(
             max_tool_result_chars=draft.max_tool_result_chars,
             context_compaction_threshold=draft.context_compaction_threshold,
             output_format=draft.output_format,
-            examples=tuple(item.model_dump() for item in draft.examples),
             knowledge_scope=scope,
             skills=draft.skills,
             builtin_tools=draft.builtin_tools,

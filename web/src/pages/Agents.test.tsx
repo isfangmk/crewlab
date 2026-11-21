@@ -31,7 +31,6 @@ const diskAgent = {
   permission_mode: 'read-only',
   critical_reminder: '',
   output_format: 'free',
-  examples: [],
   knowledge_scope: { paths: [], doc_ids: [] },
   skills: [],
   source: 'disk',
@@ -49,7 +48,6 @@ const userAgent = {
   permission_mode: '',
   critical_reminder: '禁止臆测。',
   output_format: 'checklist',
-  examples: [{ input: '慢查询怎么查？', output: '- 先看慢日志' }],
   knowledge_scope: { paths: ['数据库'], doc_ids: [] },
   skills: [],
   source: 'user',
@@ -246,7 +244,7 @@ describe('AgentsPage', () => {
     expect(within(dialog).getAllByText('已屏蔽 1').length).toBeGreaterThan(0);
   });
 
-  it('套用模板会同时填正文、关键提醒、输出格式与示例', async () => {
+  it('套用模板会同时填正文、关键提醒与输出格式', async () => {
     render(
       <MemoryRouter>
         <AgentsPage />
@@ -261,15 +259,13 @@ describe('AgentsPage', () => {
 
     expect(within(dialog).getByDisplayValue(/组织知识库助理/)).toBeInTheDocument();
     expect(within(dialog).getByDisplayValue(/不得用常识冒充知识库内容/)).toBeInTheDocument();
-    // 模板自带一条示例：输入与输出都要落进表单
-    expect(within(dialog).getByDisplayValue('DNS 解析失败通常先查什么？')).toBeInTheDocument();
     expect(within(dialog).getByText('自由文本')).toBeInTheDocument();
 
     await userEvent.click(within(dialog).getByRole('button', { name: 'SRE 排障' }));
     expect(within(dialog).getByText('清单')).toBeInTheDocument();
   });
 
-  it('保存时提交输出格式、示例与知识范围', async () => {
+  it('保存时提交输出格式与知识范围', async () => {
     let saved: Record<string, unknown> | null = null;
     server.use(
       http.post('/api/v1/agents/custom', async ({ request }) => {
@@ -313,7 +309,6 @@ describe('AgentsPage', () => {
     expect(payload.display_name).toBe('范围测试助理');
     expect(payload.output_format).toBe('checklist');
     expect(payload.critical_reminder).toMatch(/证据/);
-    expect((payload.examples as unknown[]).length).toBe(1);
     expect(payload.knowledge_scope).toEqual({ paths: ['数据库'], doc_ids: [] });
   });
 
@@ -606,7 +601,6 @@ describe('AgentsPage', () => {
     expect(within(dialog).getByText('知识范围')).toBeInTheDocument();
     expect(within(dialog).getByText('数据库')).toBeInTheDocument();
     expect(within(dialog).getByText('清单')).toBeInTheDocument();
-    expect(within(dialog).getByText('输出格式与示例')).toBeInTheDocument();
   });
 
   it('编辑器 footer 的试跑按钮打开草稿试跑面板', async () => {

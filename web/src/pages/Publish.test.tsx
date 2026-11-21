@@ -58,7 +58,6 @@ describe('PublishPage', () => {
               system_prompt: '',
               critical_reminder: '',
               output_format: 'free',
-              examples: [],
               knowledge_scope: { paths: [], doc_ids: [] },
               skills: [],
               source: 'builtin',
