@@ -173,6 +173,19 @@ def register_interrupt_hook(hook: Any) -> None:
     _interrupt_hooks.append(hook)
 
 
+def _set_local_flag(name: str, value: bool) -> None:
+    """同步本地镜像：真值写入，假值删除。
+
+    Redis 键有 TTL，但本地镜像没有；若假值也留条目，会随会话数无界增长。
+    所有本地镜像写入都经此，避免各写路径口径不一致。
+    """
+
+    if value:
+        _local_flags[name] = True
+    else:
+        _local_flags.pop(name, None)
+
+
 def _flag_key(name: str) -> str:
     return f"flag:{name}"
 
@@ -185,7 +198,7 @@ async def set_flag(name: str, value: bool) -> None:
         await redis.set(_flag_key(name), "1", ex=_FLAG_TTL)
     else:
         await redis.delete(_flag_key(name))
-    _local_flags[name] = value
+    _set_local_flag(name, value)
     await redis.publish(_FLAG_CHANNEL, json.dumps({"name": name, "value": value}))
 
 
@@ -199,7 +212,7 @@ async def sync_flag(name: str) -> bool:
     """异步权威读：从 Redis 刷新本地镜像后返回（控制路径用）。"""
 
     value = bool(await cast(Awaitable[int], get_redis().exists(_flag_key(name))))
-    _local_flags[name] = value
+    _set_local_flag(name, value)
     return value
 
 
@@ -263,8 +276,9 @@ async def _listen_stops() -> None:
             elif channel == _FLAG_CHANNEL:
                 name = payload.get("name")
                 if name:
-                    _local_flags[name] = bool(payload.get("value"))
-                    logger.info("收到跨 worker 共享标志 name=%s value=%s", name, payload.get("value"))
+                    flag_value = bool(payload.get("value"))
+                    _set_local_flag(name, flag_value)
+                    logger.info("收到跨 worker 共享标志 name=%s value=%s", name, flag_value)
                     # 插话中断：chat-interrupt:{session_id} 的置位触发本地回调
                     if name.startswith("chat-interrupt:") and payload.get("value"):
                         sid = name[len("chat-interrupt:"):]
