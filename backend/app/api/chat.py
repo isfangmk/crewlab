@@ -74,18 +74,28 @@ class UpdateQueueItemIn(BaseModel):
 def _require_session_owner(session, user: AuthUser) -> None:
     """校验会话属当前用户；admin 放行。
 
-    属主以 owner_user_id 为准；历史会话该列可能为空，回退到 adk_user_id（建会话时
-    置为 str(user.id)）判断，避免误伤老数据。
+    判定统一收口在 chat_service.session_is_owned，避免与列表 SQL 过滤口径漂移。
     """
 
-    if user.role == "admin":
-        return
-    owner_ok = session.owner_user_id == user.id or (
-        session.owner_user_id is None and session.adk_user_id == str(user.id)
-    )
-    if not owner_ok:
+    if not chat_service.session_is_owned(
+        session, user.id, is_admin=user.role == "admin"
+    ):
         raise HTTPException(status_code=403, detail="无权操作该会话")
 
+
+async def _get_owned_session(
+    session_id: str, user: AuthUser, db: AsyncSession
+) -> Any:
+    """所有带 session_id 端点的统一入口：先取会话、再校验属主。
+
+    缺失返回 404，存在但非本人返回 403；admin 放行。
+    """
+    try:
+        session = await chat_service.get_session(db, session_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    _require_session_owner(session, user)
+    return session
 
 def _session_out(s, stats: chat_service.SessionStats | None = None) -> ChatSessionOut:
     """会话出参；stats 缺失时按「新会话」处理（0 条消息、无摘要）。"""
@@ -135,7 +145,7 @@ async def list_sessions(
     limit: int = Query(default=20, ge=1, le=100, description="每页条数，范围 1~100"),
     offset: int = Query(default=0, ge=0, description="分页偏移量，从 0 开始"),
     db: AsyncSession = Depends(get_db),
-    _user: AuthUser = Depends(require_auth),
+    user: AuthUser = Depends(require_auth),
 ) -> dict:
     """分页列出当前用户的会话（含统计摘要）；支持关键字、助理、模型、时间与归档筛选。"""
 
@@ -152,6 +162,8 @@ async def list_sessions(
             sort_dir=sort_dir,
             limit=limit,
             offset=offset,
+            owner_user_id=user.id,
+            is_admin=user.role == "admin",
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -185,11 +197,15 @@ async def search_messages(
 @router.get("/chat/sessions/models")
 async def list_session_models(
     db: AsyncSession = Depends(get_db),
-    _user: AuthUser = Depends(require_auth),
+    user: AuthUser = Depends(require_auth),
 ) -> dict:
     """会话列表的模型筛选项；必须声明在 /chat/sessions/{id} 之前，否则会被当成 session_id。"""
 
-    return {"items": await chat_service.list_session_models(db)}
+    return {
+        "items": await chat_service.list_session_models(
+            db, owner_user_id=user.id, is_admin=user.role == "admin"
+        )
+    }
 
 
 @router.post("/chat/sessions/batch-delete")
@@ -198,11 +214,15 @@ async def batch_delete_sessions(
     db: AsyncSession = Depends(get_db),
     user: AuthUser = Depends(require_not_viewer),
 ) -> dict:
-    """批量硬删除多个会话；ids 必须全部存在，否则整批失败。"""
+    """批量硬删除多个会话；ids 必须全部存在且属本人，否则整批失败。"""
     try:
-        deleted = await chat_service.batch_delete_sessions(db, body.ids)
+        deleted = await chat_service.batch_delete_sessions(
+            db, body.ids, owner_user_id=user.id, is_admin=user.role == "admin"
+        )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     await write_audit(
@@ -221,13 +241,10 @@ async def batch_delete_sessions(
 async def get_session(
     session_id: str = Path(description="要查看的会话 id"),
     db: AsyncSession = Depends(get_db),
-    _user: AuthUser = Depends(require_auth),
+    user: AuthUser = Depends(require_auth),
 ) -> ChatSessionOut:
     """按 id 获取单个会话详情（含统计摘要）；无权或不存在返回 403/404。"""
-    try:
-        session = await chat_service.get_session(db, session_id)
-    except LookupError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    session = await _get_owned_session(session_id, user, db)
     stats = await chat_service.list_session_stats(db, [session.id])
     return _session_out(session, stats.get(session.id))
 
@@ -275,10 +292,8 @@ async def patch_session(
 ) -> dict:
     """重命名会话。前端 renameSession 只发 title，契约与之一一对应。"""
 
-    try:
-        await chat_service.rename_session(db, session_id, body.title)
-    except LookupError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    await _get_owned_session(session_id, user, db)
+    await chat_service.rename_session(db, session_id, body.title)
     await write_audit(
         actor_user_id=user.id,
         action="session.rename",
@@ -297,6 +312,7 @@ async def patch_session_flags(
     user: AuthUser = Depends(require_not_viewer),
 ) -> ChatSessionOut:
     """更新会话的置顶/归档标记，返回更新后的会话摘要。"""
+    await _get_owned_session(session_id, user, db)
     try:
         session = await chat_service.update_session_flags(
             db, session_id, pinned=body.pinned, archived=body.archived
@@ -324,6 +340,7 @@ async def patch_session_prefs(
 ) -> ChatSessionOut:
     """「思考 / 联网搜索」开关写回会话数据，换页面打开即同步。"""
 
+    await _get_owned_session(session_id, user, db)
     try:
         session = await chat_service.update_session_prefs(
             db,
@@ -356,6 +373,7 @@ async def fork_session(
     user: AuthUser = Depends(require_not_viewer),
 ) -> ChatSessionOut:
     """从源会话的某条消息分叉出新会话，消息复制到该消息（含）为止。"""
+    await _get_owned_session(session_id, user, db)
     try:
         session = await chat_service.fork_session(
             db,
@@ -385,13 +403,13 @@ async def export_session(
     session_id: str = Path(description="要导出的会话 id"),
     format: str = Query(default="markdown", pattern="^(markdown|json)$", description="导出格式：markdown 为文档，json 为结构化消息"),
     db: AsyncSession = Depends(get_db),
-    _user: AuthUser = Depends(require_auth),
+    user: AuthUser = Depends(require_auth),
 ) -> Response:
     """会话导出：markdown 为文档；json 为结构化消息（与只读分享同出参形状）。"""
+    session = await _get_owned_session(session_id, user, db)
 
     try:
         if format == "json":
-            session = await chat_service.get_session(db, session_id)
             messages = await chat_service.list_messages(db, session_id)
             items = await chat_service.messages_to_wire(db, messages)
             payload = {"session": _session_out(session), "items": items, "total": len(items)}
@@ -413,8 +431,8 @@ async def create_share(
     user: AuthUser = Depends(require_not_viewer),
 ) -> dict:
     """为会话创建只读分享链接，返回明文 token（仅此一次）、过期时间与会话 id。"""
+    await _get_owned_session(session_id, user, db)
     try:
-        await chat_service.get_session(db, session_id)
         raw, row = await share_service.create_share(
             db,
             session_id=session_id,
@@ -468,7 +486,7 @@ async def put_session_model(
     user: AuthUser = Depends(require_auth),
 ) -> dict:
     """切换会话模型；provider+model 必须在「配置-模型」中可反查。"""
-
+    await _get_owned_session(session_id, user, db)
     try:
         await chat_service.update_session_model(
             db, session_id, body.provider, body.model
@@ -494,6 +512,7 @@ async def patch_session_agent(
     user: AuthUser = Depends(require_auth),
 ) -> dict:
     """切换会话绑定的智能体，改变该会话可见的工具/技能面。"""
+    await _get_owned_session(session_id, user, db)
     try:
         await chat_service.update_session_agent(db, session_id, body.agent_id)
     except LookupError as exc:
@@ -516,6 +535,7 @@ async def delete_session(
     user: AuthUser = Depends(require_auth),
 ) -> dict:
     """删除单个会话（含其消息等关联数据），不可恢复。"""
+    await _get_owned_session(session_id, user, db)
     try:
         await chat_service.delete_session(db, session_id)
     except LookupError as exc:
@@ -537,6 +557,7 @@ async def upload_attachment(
     user: AuthUser = Depends(require_auth),
 ) -> dict:
     """上传会话图片附件；返回附件元数据，id 供发消息时引用。"""
+    await _get_owned_session(session_id, user, db)
 
     filename = file.filename
     if filename is None or filename == "":
@@ -572,13 +593,10 @@ async def upload_attachment(
 async def list_attachments(
     session_id: str = Path(description="要列出附件的会话 id"),
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(require_auth),
+    user: AuthUser = Depends(require_auth),
 ) -> dict:
     """列出会话下的全部图片附件元数据（不含图片内容）。"""
-    try:
-        await chat_service.get_session(db, session_id)
-    except LookupError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    await _get_owned_session(session_id, user, db)
     rows = await attachment_service.list_attachments(db, session_id)
     items = [attachment_service.attachment_to_wire(r) for r in rows]
     return {"items": items, "total": len(items)}
@@ -589,10 +607,10 @@ async def download_attachment(
     session_id: str = Path(description="附件所属会话 id"),
     attachment_id: str = Path(description="要下载的附件 id"),
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(require_auth),
+    user: AuthUser = Depends(require_auth),
 ) -> Response:
     """按 id 取附件原始字节，供前端渲染图片。"""
-
+    await _get_owned_session(session_id, user, db)
     try:
         row = await attachment_service.get_attachment(db, session_id, attachment_id)
     except LookupError as exc:
@@ -615,10 +633,7 @@ async def stop_session(
     user: AuthUser = Depends(require_auth),
 ) -> dict:
     """请求停止会话当前正在进行的回合。"""
-    try:
-        await chat_service.get_session(db, session_id)
-    except LookupError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    await _get_owned_session(session_id, user, db)
     result = await chat_service.stop_session(session_id)
     await write_audit(
         actor_user_id=user.id,
@@ -638,11 +653,7 @@ async def enqueue_message(
 ) -> dict:
     """回答进行中发送消息：入队等待当前回合结束后依次消费。"""
 
-    try:
-        session = await chat_service.get_session(db, session_id)
-    except LookupError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    _require_session_owner(session, user)
+    session = await _get_owned_session(session_id, user, db)
 
     item_id, position = await chat_queue.enqueue(
         session_id,
@@ -675,14 +686,10 @@ async def enqueue_message(
 async def list_queue(
     session_id: str = Path(description="要列出排队消息的会话 id"),
     db: AsyncSession = Depends(get_db),
-    _user: AuthUser = Depends(require_auth),
+    user: AuthUser = Depends(require_auth),
 ) -> dict:
     """列出会话排队消息（只读，按入队顺序）。"""
-
-    try:
-        await chat_service.get_session(db, session_id)
-    except LookupError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    await _get_owned_session(session_id, user, db)
     items = await chat_queue.list_items(session_id)
     return {
         "items": [
@@ -708,11 +715,7 @@ async def delete_queued_message(
 ) -> dict:
     """删除一条排队消息。"""
 
-    try:
-        session = await chat_service.get_session(db, session_id)
-    except LookupError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    _require_session_owner(session, user)
+    session = await _get_owned_session(session_id, user, db)
 
     # 删前先取位置写审计；找不到视为 404，与 DELETE 语义一致
     position = next(
@@ -751,11 +754,7 @@ async def update_queued_message(
 ) -> dict:
     """原地修改一条排队消息的正文；位置不变，轮到它时按新正文执行。"""
 
-    try:
-        session = await chat_service.get_session(db, session_id)
-    except LookupError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    _require_session_owner(session, user)
+    session = await _get_owned_session(session_id, user, db)
 
     if not await chat_queue.update_content(session_id, item_id, body.content):
         raise HTTPException(status_code=404, detail=f"队列项不存在: {item_id}")
@@ -784,11 +783,7 @@ async def interject_queued_message(
 ) -> dict:
     """插话：标记该队列项优先，并打断当前回合让它立即执行。"""
 
-    try:
-        session = await chat_service.get_session(db, session_id)
-    except LookupError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    _require_session_owner(session, user)
+    session = await _get_owned_session(session_id, user, db)
 
     if not await chat_queue.mark_interrupt(session_id, item_id, True):
         raise HTTPException(status_code=404, detail=f"队列项不存在: {item_id}")
@@ -819,10 +814,10 @@ async def interject_queued_message(
 async def get_messages(
     session_id: str = Path(description="要读取消息的会话 id"),
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(require_auth),
+    user: AuthUser = Depends(require_auth),
 ) -> dict:
     """返回与流式渲染同构的消息列表，避免刷新后结构/顺序不一致。"""
-
+    await _get_owned_session(session_id, user, db)
     try:
         messages = await chat_service.list_messages(db, session_id)
         items = await chat_service.messages_to_wire(db, messages)
@@ -842,7 +837,7 @@ async def stream_message(
     session_id: str = Path(description="要发送消息的会话 id"),
     body: StreamMessageRequest = Body(description="本回合消息内容与覆盖配置"),
     db: AsyncSession = Depends(get_db),
-    _user: AuthUser = Depends(require_not_viewer),
+    user: AuthUser = Depends(require_not_viewer),
 ):
     """发起流式回合：登记回合 + 后台生产，立即返回 turn_id。
 
@@ -850,10 +845,7 @@ async def stream_message(
     帧流，支持多标签页补发+续推。本端点不再持有 SSE 连接。
     """
     set_session_id(session_id)
-    try:
-        session = await chat_service.get_session(db, session_id)
-    except LookupError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    session = await _get_owned_session(session_id, user, db)
 
     turn_id = await chat_stream_orchestrator.begin_streamed_turn(
         session_id=session_id,
@@ -875,7 +867,7 @@ async def stream_message(
 async def get_active_turn(
     session_id: str = Path(description="要查询的会话 id"),
     db: AsyncSession = Depends(get_db),
-    _user: AuthUser = Depends(require_auth),
+    user: AuthUser = Depends(require_auth),
 ):
     """查会话当前进行中的回合；供第二个标签页打开时 attach 续流。
 
@@ -883,10 +875,7 @@ async def get_active_turn(
     """
 
     set_session_id(session_id)
-    try:
-        await chat_service.get_session(db, session_id)
-    except LookupError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    await _get_owned_session(session_id, user, db)
     active = await chat_stream_bus.active_turn(session_id)
     return {"turn_id": active.get("turn_id") if active else None}
 
@@ -898,7 +887,7 @@ async def stream_session_events(
     request: Request,
     turn_id: str = Query(..., description="要订阅的回合 id（POST /messages/stream 返回）"),
     db: AsyncSession = Depends(get_db),
-    _user: AuthUser = Depends(require_auth),
+    user: AuthUser = Depends(require_auth),
 ):
     """订阅某回合的帧流：Last-Event-ID 或 ?last_id 续传，先补发后实时续推。
 
@@ -906,10 +895,7 @@ async def stream_session_events(
     """
 
     set_session_id(session_id)
-    try:
-        await chat_service.get_session(db, session_id)
-    except LookupError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    await _get_owned_session(session_id, user, db)
 
     header_id = request.headers.get("last-event-id", "")
     query_id = request.query_params.get("last_id", "")
@@ -948,7 +934,7 @@ async def edit_and_resend(
     """编辑用户消息并截断后续后重发：登记回合 + 后台生产，返回 turn_id。"""
 
     set_session_id(session_id)
-    session = await chat_service.get_session(db, session_id)
+    session = await _get_owned_session(session_id, user, db)
 
     async def prepare(db: AsyncSession) -> None:
         await chat_service.prepare_resend_from_user_message(

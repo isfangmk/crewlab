@@ -22,6 +22,22 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["approvals"])
 
 
+async def _get_owned_approval(approval_id: str, user: AuthUser, db: AsyncSession):
+    """所有带 approval_id 端点的统一入口：取单据后校验其会话属主。
+
+    缺失返回 404，存在但非本人会话返回 403；admin 放行。异常转换在此收口，
+    调用端点无需各自处理 LookupError。
+    """
+    try:
+        row = await approval_service.get_approval(db, approval_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    is_admin = user.role == "admin"
+    if not await approval_service.approval_is_owned(db, row, user.id, is_admin=is_admin):
+        raise HTTPException(status_code=403, detail="无权操作该审批")
+    return row
+
+
 class RejectBody(BaseModel):
     """拒绝审批的请求体。"""
 
@@ -62,10 +78,14 @@ async def list_approvals(
     limit: int = Query(20, ge=1, le=200, description="每页条数，1~200"),
     offset: int = Query(0, ge=0, description="分页偏移量，从 0 开始"),
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(require_auth),
+    user: AuthUser = Depends(require_auth),
 ) -> dict:
-    """审批列表（管理页）：支持状态/关键字/时间筛选与服务端分页，并附各状态命中数。"""
+    """审批列表（管理页）：支持状态/关键字/时间筛选与服务端分页，并附各状态命中数。
 
+    非 admin 只能看到自己会话产生的审批。
+    """
+
+    is_admin = user.role == "admin"
     try:
         items, total = await approval_service.list_approvals(
             db,
@@ -76,6 +96,8 @@ async def list_approvals(
             sort_dir=sort_dir,
             limit=limit,
             offset=offset,
+            owner_user_id=user.id,
+            is_admin=is_admin,
         )
         # 统计与列表共用搜索与时间条件，但覆盖全部状态，供顶部指标卡使用。
         counts = await approval_service.approval_status_counts(
@@ -83,6 +105,8 @@ async def list_approvals(
             q=q,
             created_from=created_from,
             created_to=created_to,
+            owner_user_id=user.id,
+            is_admin=is_admin,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -97,23 +121,24 @@ async def list_approvals(
 @router.get("/approvals/count")
 async def approvals_count(
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(require_auth),
+    user: AuthUser = Depends(require_auth),
 ) -> dict:
-    """统计当前待审批（pending）条数，供首页角标使用。"""
-    return {"pending": await approval_service.pending_count(db)}
+    """统计当前用户待审批（pending）条数，供首页角标使用。"""
+    return {
+        "pending": await approval_service.pending_count(
+            db, owner_user_id=user.id, is_admin=user.role == "admin"
+        )
+    }
 
 
 @router.get("/approvals/{approval_id}")
 async def get_approval(
     approval_id: str = Path(description="要查看的审批 id"),
     db: AsyncSession = Depends(get_db),
-    _user: str = Depends(require_auth),
+    user: AuthUser = Depends(require_auth),
 ) -> dict:
-    """按 id 查看单条审批详情。"""
-    try:
-        row = await approval_service.get_approval(db, approval_id)
-    except LookupError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    """按 id 查看单条审批详情；非本人会话的审批返回 403。"""
+    row = await _get_owned_approval(approval_id, user, db)
     return approval_service.approval_to_wire(
         row, await approval_service.get_approval_timeout_hours(db)
     )
@@ -128,10 +153,8 @@ async def approve(
 ) -> dict:
     """批准一条审批：非管理员不得批准升级（escalate）审批。"""
     try:
-        row = await approval_service.get_approval(db, approval_id)
+        row = await _get_owned_approval(approval_id, user, db)
         approval_service.require_escalation_permission(row.payload, is_admin=user.role == "admin")
-    except LookupError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     try:
@@ -164,21 +187,19 @@ async def batch_decide(
     db: AsyncSession = Depends(get_db),
     user: AuthUser = Depends(require_not_viewer),
 ) -> dict:
-    """批量批准或拒绝多条审批；非管理员不得批量批准升级（escalate）审批。"""
+    """批量批准或拒绝多条审批；逐单校验属主，非管理员不得批量批准升级（escalate）审批。"""
     if len(body.ids) == 0:
         raise HTTPException(status_code=400, detail="ids 不能为空")
-    if body.confirmed:
-        # 批量批准前逐单校验升级限制：非 admin 不得批 escalate 单，整批拒绝
-        for rid in body.ids:
-            try:
-                row = await approval_service.get_approval(db, rid)
+    # 逐单校验属主；批准时额外校验升级限制，整批拒绝。
+    for rid in body.ids:
+        try:
+            row = await _get_owned_approval(rid, user, db)
+            if body.confirmed:
                 approval_service.require_escalation_permission(
                     row.payload, is_admin=user.role == "admin"
                 )
-            except LookupError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            except PermissionError as exc:
-                raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
     try:
         items = await approval_service.batch_decide(
             db, ids=body.ids, confirmed=body.confirmed, reason=body.reason
@@ -212,10 +233,8 @@ async def approve_stream(
     """批准并续跑：SSE 推送与聊天流同构的增量帧，前端可打字机渲染。"""
 
     try:
-        row = await approval_service.get_approval(db, approval_id)
+        row = await _get_owned_approval(approval_id, user, db)
         approval_service.require_escalation_permission(row.payload, is_admin=user.role == "admin")
-    except LookupError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 
@@ -269,9 +288,10 @@ async def reject(
     db: AsyncSession = Depends(get_db),
     user: AuthUser = Depends(require_not_viewer),
 ) -> dict:
-    """拒绝一条审批，拒绝原因必填。"""
+    """拒绝一条审批，拒绝原因必填；非本人会话的审批返回 403。"""
     if body.reason == "":
         raise HTTPException(status_code=400, detail="拒绝原因 reason 必填")
+    await _get_owned_approval(approval_id, user, db)
     try:
         await approval_service.reject(db, approval_id, body.reason)
     except LookupError as exc:

@@ -241,12 +241,17 @@ async def list_approvals(
     sort_dir: str = "desc",
     limit: int = 20,
     offset: int = 0,
+    owner_user_id: int | None = None,
+    is_admin: bool = False,
 ) -> tuple[list[Approval], int]:
     """分页查询审批单，返回当前页与命中总数。
 
     列表只按提交时间排序：sort_dir 控制升/降序，其他字段不开放排序。
+    非 admin 只能看到自己会话产生的审批；owner_user_id 必传，避免漏传导致跨用户泄露。
     """
 
+    if owner_user_id is None and not is_admin:
+        raise ValueError("list_approvals 必须提供 owner_user_id")
     if status is not None:
         if status == "":
             raise ValueError("status 不能为空字符串")
@@ -264,7 +269,14 @@ async def list_approvals(
     filters = _approval_filters(q=q, created_from=created_from, created_to=created_to)
     if status is not None:
         filters.append(Approval.status == status)
+    owner_cond = chat_service.session_owner_condition(
+        owner_user_id if owner_user_id is not None else 0, is_admin=is_admin
+    )
+    if owner_cond is not None:
+        # 审批单无属主列，属主经 session_id 关联会话判定
+        filters.append(owner_cond)
 
+    # admin 无需关联会话，保持全库视角；非 admin 才 join 会话做属主过滤。
     count_stmt = select(func.count()).select_from(Approval)
     # created_at 可能重复，补 id 保证分页顺序稳定。
     order = (
@@ -272,12 +284,11 @@ async def list_approvals(
         if sort_dir == "asc"
         else (Approval.created_at.desc(), Approval.id.desc())
     )
-    list_stmt = (
-        select(Approval)
-        .order_by(*order)
-        .limit(limit)
-        .offset(offset)
-    )
+    list_stmt = select(Approval).order_by(*order).limit(limit).offset(offset)
+    if owner_cond is not None:
+        join_clause = ChatSession.id == Approval.session_id
+        count_stmt = count_stmt.join(ChatSession, join_clause)
+        list_stmt = list_stmt.join(ChatSession, join_clause)
     if filters:
         count_stmt = count_stmt.where(*filters)
         list_stmt = list_stmt.where(*filters)
@@ -293,13 +304,26 @@ async def approval_status_counts(
     q: str | None = None,
     created_from: datetime | None = None,
     created_to: datetime | None = None,
+    owner_user_id: int | None = None,
+    is_admin: bool = False,
 ) -> dict[str, int]:
-    """按状态统计审批单数量，条件与列表一致（不含 status 过滤）。"""
+    """按状态统计审批单数量，条件与列表一致（不含 status 过滤）。
 
+    非 admin 只统计自己会话产生的审批；owner_user_id 必传，与 list_approvals 同口径。
+    """
+
+    if owner_user_id is None and not is_admin:
+        raise ValueError("approval_status_counts 必须提供 owner_user_id")
     filters = _approval_filters(q=q, created_from=created_from, created_to=created_to)
-    stmt = select(Approval.status, func.count()).group_by(Approval.status)
+    stmt = select(Approval.status, func.count()).select_from(Approval)
+    owner_cond = chat_service.session_owner_condition(
+        owner_user_id if owner_user_id is not None else 0, is_admin=is_admin
+    )
+    if owner_cond is not None:
+        stmt = stmt.join(ChatSession, Approval.session_id == ChatSession.id).where(owner_cond)
     if filters:
         stmt = stmt.where(*filters)
+    stmt = stmt.group_by(Approval.status)
     rows = (await db.execute(stmt)).all()
     counts = {status: 0 for status in APPROVAL_STATUSES}
     for status, n in rows:
@@ -312,6 +336,22 @@ async def get_approval(db: AsyncSession, approval_id: str) -> Approval:
     if row is None:
         raise LookupError(f"审批不存在: {approval_id}")
     return row
+
+
+async def approval_is_owned(
+    db: AsyncSession, row: Approval, user_id: int, *, is_admin: bool = False
+) -> bool:
+    """审批单属主判定：经 session_id 关联会话，复用会话属主口径；admin 放行。
+
+    审批单本身无属主列，proposed_by/approved_by 写死 1 不能当属主，只能看它的会话。
+    """
+
+    if is_admin:
+        return True
+    session = await db.get(ChatSession, row.session_id)
+    if session is None:
+        return False
+    return chat_service.session_is_owned(session, user_id)
 
 
 async def _claim_pending_approval(
@@ -342,9 +382,17 @@ async def _claim_pending_approval(
     return rowcount is not None and rowcount > 0
 
 
-async def pending_count(db: AsyncSession) -> int:
+async def pending_count(
+    db: AsyncSession, *, owner_user_id: int | None = None, is_admin: bool = False
+) -> int:
+    """当前用户待审批条数；owner_user_id 必传，与列表同口径（admin 全库）。"""
+
+    if owner_user_id is None and not is_admin:
+        raise ValueError("pending_count 必须提供 owner_user_id")
     await expire_stale_pending(db)
-    counts = await approval_status_counts(db)
+    counts = await approval_status_counts(
+        db, owner_user_id=owner_user_id, is_admin=is_admin
+    )
     return counts["pending"]
 
 

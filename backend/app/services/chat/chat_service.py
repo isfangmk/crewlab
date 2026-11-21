@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from google.adk.events import Event
 from google.genai import types
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import ColumnElement, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adk_runtime.context_compaction import resolve_context_compaction_threshold
@@ -326,6 +326,35 @@ async def get_session(db: AsyncSession, session_id: str) -> ChatSession:
     return session
 
 
+def session_is_owned(session: ChatSession, user_id: int, *, is_admin: bool = False) -> bool:
+    """会话是否属当前用户；admin 放行。
+
+    属主以 owner_user_id 为准；历史会话该列为空时回退 adk_user_id（建会话时置为
+    str(user.id)）。与 session_owner_condition 保持同一口径，避免 API 判定与 SQL
+    过滤漂移。
+    """
+    if is_admin:
+        return True
+    return session.owner_user_id == user_id or (
+        session.owner_user_id is None and session.adk_user_id == str(user_id)
+    )
+
+
+def session_owner_condition(
+    user_id: int, *, is_admin: bool = False
+) -> ColumnElement[bool] | None:
+    """会话属主过滤的 SQL 条件，供列表/计数查询复用；admin 放行返回 None。
+
+    口径与 session_is_owned 一致：owner_user_id 为主，历史空值回退 adk_user_id。
+    """
+    if is_admin:
+        return None
+    return or_(
+        ChatSession.owner_user_id == user_id,
+        (ChatSession.owner_user_id.is_(None) & (ChatSession.adk_user_id == str(user_id))),
+    )
+
+
 # 「最后一条消息时间」是相关子查询：发消息只写 chat_messages，不会 touch 会话行，
 # 直接用 chat_sessions.updated_at 会把「置顶/改名」当成「最近对话」。
 _LAST_MESSAGE_AT = (
@@ -587,8 +616,17 @@ async def list_sessions(
     sort_dir: str = "desc",
     limit: int = 20,
     offset: int = 0,
+    owner_user_id: int | None = None,
+    is_admin: bool = False,
 ) -> tuple[list[ChatSession], int]:
-    """按筛选条件分页列出会话；total 为同条件总数。"""
+    """按筛选条件分页列出会话；total 为同条件总数。
+
+    非 admin 只能看到自己的会话；owner_user_id 必传（admin 除外），避免漏传导致
+    跨用户泄露。
+    """
+
+    if owner_user_id is None and not is_admin:
+        raise ValueError("list_sessions 必须提供 owner_user_id")
 
     if limit < 1 or limit > 100:
         raise ValueError("limit 范围是 1..100")
@@ -624,6 +662,11 @@ async def list_sessions(
         filters.append(ChatSession.updated_at >= updated_from)
     if updated_to is not None:
         filters.append(ChatSession.updated_at <= updated_to)
+    owner_cond = session_owner_condition(
+        owner_user_id if owner_user_id is not None else 0, is_admin=is_admin
+    )
+    if owner_cond is not None:
+        filters.append(owner_cond)
 
     count_stmt = select(func.count()).select_from(ChatSession)
     list_stmt = select(ChatSession)
@@ -655,7 +698,9 @@ async def list_sessions(
     list_stmt = list_stmt.order_by(*order).offset(offset).limit(limit)
     items = list(await db.scalars(list_stmt))
     logger.info(
-        "列出会话 q=%s agent_id=%s model=%s archived=%s from=%s to=%s sort=%s/%s limit=%s offset=%s total=%s page=%s",
+        "列出会话 owner=%s admin=%s q=%s agent_id=%s model=%s archived=%s from=%s to=%s sort=%s/%s limit=%s offset=%s total=%s page=%s",
+        owner_user_id,
+        is_admin,
         q,
         agent_id,
         model,
@@ -706,13 +751,9 @@ async def search_messages(
         .order_by(ChatMessage.created_at.desc(), ChatMessage.id.desc())
         .limit(limit * 4)  # 多取一些以便按会话聚合后仍有足够条目
     )
-    if not is_admin:
-        stmt = stmt.where(
-            or_(
-                ChatSession.owner_user_id == owner_user_id,
-                (ChatSession.owner_user_id.is_(None) & (ChatSession.adk_user_id == str(owner_user_id))),
-            )
-        )
+    owner_cond = session_owner_condition(owner_user_id, is_admin=is_admin)
+    if owner_cond is not None:
+        stmt = stmt.where(owner_cond)
     rows = (await db.execute(stmt)).all()
 
     # 按会话聚合：每个会话只保留最近的一条命中，避免一条会话刷屏。
@@ -734,16 +775,23 @@ async def search_messages(
     return list(by_session.values())
 
 
-async def list_session_models(db: AsyncSession) -> list[str]:
+async def list_session_models(
+    db: AsyncSession, *, owner_user_id: int | None = None, is_admin: bool = False
+) -> list[str]:
     """会话里实际出现过的模型名，供列表筛选项使用。
 
     含归档会话：筛选与「含归档」开关是正交的，隐藏归档会让选项随开关跳变。
     模型筛选是精确匹配，选项必须来自真实数据，否则选了也查不到。
+    非 admin 只返回自己会话里出现过的模型，避免泄露他人用量信息。
     """
 
-    rows = await db.scalars(
-        select(ChatSession.model).distinct().order_by(ChatSession.model)
+    stmt = select(ChatSession.model).distinct()
+    owner_cond = session_owner_condition(
+        owner_user_id if owner_user_id is not None else 0, is_admin=is_admin
     )
+    if owner_cond is not None:
+        stmt = stmt.where(owner_cond)
+    rows = await db.scalars(stmt.order_by(ChatSession.model))
     return [m for m in rows.all() if m != ""]
 
 
@@ -1203,9 +1251,13 @@ async def delete_session(db: AsyncSession, session_id: str) -> None:
     logger.info("删除会话 session_id=%s", session_id)
 
 
-async def batch_delete_sessions(db: AsyncSession, ids: list[str]) -> int:
-    """批量硬删除：任一 id 不存在则整批失败，已删 0 条。"""
+async def batch_delete_sessions(
+    db: AsyncSession, ids: list[str], *, owner_user_id: int | None, is_admin: bool = False
+) -> int:
+    """批量硬删除：任一 id 不存在或非本人会话则整批失败，已删 0 条。"""
 
+    if owner_user_id is None and not is_admin:
+        raise ValueError("batch_delete_sessions 必须提供 owner_user_id")
     if len(ids) == 0:
         raise ValueError("ids 不能为空")
     if len(ids) > 100:
@@ -1215,9 +1267,11 @@ async def batch_delete_sessions(db: AsyncSession, ids: list[str]) -> int:
     if len(set(ids)) != len(ids):
         raise ValueError("ids 不能重复")
 
-    # 先全部校验存在，避免删到一半才 404
+    # 先全部校验存在与属主，避免删到一半才失败
     for session_id in ids:
-        await get_session(db, session_id)
+        session = await get_session(db, session_id)
+        if not session_is_owned(session, owner_user_id if owner_user_id is not None else 0, is_admin=is_admin):
+            raise PermissionError(f"无权删除会话: {session_id}")
     for session_id in ids:
         await delete_session(db, session_id)
     logger.info("批量删除会话 count=%s", len(ids))
