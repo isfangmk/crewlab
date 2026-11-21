@@ -174,10 +174,14 @@ async def create_pending_approval(
     return row
 
 
+def _is_expired(row: Approval, hours: int) -> bool:
+    """审批是否已超时；与 expire_stale_pending 同一口径（created_at + hours <= now）。"""
+
+    return row.created_at + timedelta(hours=hours) <= datetime.now(timezone.utc)
+
+
 async def expire_stale_pending(db: AsyncSession) -> int:
     """将超时未决审批标为 expired；绝不自动批准。"""
-
-    from datetime import timedelta
 
     hours = await get_approval_timeout_hours(db)
     cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
@@ -467,6 +471,13 @@ async def stream_decide(
     row = await get_approval(db, approval_id)
     if row.status != "pending":
         raise ValueError(f"审批状态不可决策: status={row.status}")
+    # 超时闸门收口在写路径：超时清理原本只在列表/角标读路径惰性触发，无人访问时
+    # 过期单仍是 pending，直接 /approve 会执行真实工具，违反「过期即失效」契约。
+    if _is_expired(row, await get_approval_timeout_hours(db)):
+        row.status = "expired"
+        await db.commit()
+        await db.refresh(row)
+        raise ValueError(f"审批已超时失效: {approval_id}")
     if answer is not None:
         if row.kind != "user_input":
             raise ValueError("仅澄清提问审批可携带 answer")
@@ -620,6 +631,12 @@ async def stream_decide(
         await db.commit()
         await db.refresh(row)
         logger.exception("审批后执行失败 approval_id=%s", approval_id)
+        # 失败也是终态：同样要通知所有标签页，否则角标/列表停在旧状态（取代轮询）。
+        await notification_bus.publish(
+            session.owner_user_id,
+            kind="approval_decided",
+            payload={"approval_id": row.id, "status": row.status, "session_id": session.id},
+        )
         raise
 
     row = await get_approval(db, approval_id)
