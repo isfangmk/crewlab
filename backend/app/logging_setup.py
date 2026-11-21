@@ -64,8 +64,11 @@ def is_secret_key(raw: str) -> bool:
 
 _REDACT_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"(Bearer\s+)(\S+)", re.IGNORECASE), r"\1***"),
-    (re.compile(r"(sk-[A-Za-z0-9]{8})[A-Za-z0-9_-]+"), r"\1***"),
+    # 裸 sk- 密钥：保留 sk- 前缀后打码，兼容 sk-proj-/sk-ant-api03- 等带连字符形态。
+    (re.compile(r"(sk-)[A-Za-z0-9][A-Za-z0-9_-]{7,}"), r"\1***"),
     (re.compile(r"(AUTH_TOKEN\s*[=:]\s*)(\S+)", re.IGNORECASE), r"\1***"),
+    # 裸连接串中的 userinfo 密码：postgres://user:pass@host、https://user:pass@host。
+    (re.compile(r"(://[^/\s:@]+:)[^@\s/]+(@)"), r"\1***\2"),
 )
 
 

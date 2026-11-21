@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from app.logging_setup import redact_secrets
 from app.services.observability.redaction import MASK, redact_url, redact_value
 
 
@@ -47,3 +48,19 @@ def test_redacts_bearer_token() -> None:
 def test_keeps_non_sensitive_values() -> None:
     detail = {"model": "glm-5", "max_turns": 8, "tools": ["get_current_time"]}
     assert redact_value(detail) == detail
+
+
+def test_redacts_log_bare_modern_tokens_and_url_password() -> None:
+    """日志 formatter 用的 redact_secrets 也要覆盖裸 token 与连接串密码。"""
+
+    for token in ("sk-proj-abcdefghijklmnopqrstuvwxyz", "sk-ant-api03-abcdefghijklmnopqrstuvwxyz"):
+        out = redact_secrets(f"key={token}")
+        assert token not in out
+        assert out.startswith("key=sk-***")
+
+    out = redact_secrets("postgres://user:supersecret@db.host/db")
+    assert "supersecret" not in out
+    assert "postgres://user:***@db.host/db" == out
+
+    # 非敏感字段不能被顺手抹掉
+    assert redact_secrets("model=glm-5 tokens=100") == "model=glm-5 tokens=100"
