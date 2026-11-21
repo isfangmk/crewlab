@@ -184,8 +184,13 @@ async def begin_streamed_turn(
 
     before_produce 在后台独立 session 内、生产开始前执行（如编辑重发的截断+审计），
     让这类前置操作也脱离请求作用域；失败会作为 error 帧发布。
+
+    同一会话只允许一个进行中回合：start_turn 在 Redis 上原子占位，已有活跃回合
+    时它抛 ValueError（API 层映射 409）。会话级共享状态（ADK session、消息 seq、
+    停止标记）都以 session_id 为键，并发回合会互相踩踏，必须在入口收口。
     """
 
+    # start_turn 原子 check-and-set：并发双提交只有一个能占位成功。
     turn_id = await chat_stream_bus.start_turn(session_id)
     _spawn(
         _produce(

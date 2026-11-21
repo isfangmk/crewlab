@@ -293,7 +293,11 @@ async def patch_session(
     """重命名会话。前端 renameSession 只发 title，契约与之一一对应。"""
 
     await _get_owned_session(session_id, user, db)
-    await chat_service.rename_session(db, session_id, body.title)
+    try:
+        await chat_service.rename_session(db, session_id, body.title)
+    except LookupError as exc:
+        # 属主校验与服务调用之间可能并发删除，显式映射 404，不漏成 500
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     await write_audit(
         actor_user_id=user.id,
         action="session.rename",
@@ -847,19 +851,23 @@ async def stream_message(
     set_session_id(session_id)
     session = await _get_owned_session(session_id, user, db)
 
-    turn_id = await chat_stream_orchestrator.begin_streamed_turn(
-        session_id=session_id,
-        content=body.content,
-        provider=body.provider,
-        model=body.model,
-        client_message_id=body.client_message_id,
-        thinking_enabled=body.thinking_enabled,
-        web_search_enabled=body.web_search_enabled,
-        attachment_ids=body.attachment_ids,
-        locale=body.locale,
-        mentions=[m.model_dump() for m in body.mentions],
-        owner_uid=session.owner_user_id,
-    )
+    try:
+        turn_id = await chat_stream_orchestrator.begin_streamed_turn(
+            session_id=session_id,
+            content=body.content,
+            provider=body.provider,
+            model=body.model,
+            client_message_id=body.client_message_id,
+            thinking_enabled=body.thinking_enabled,
+            web_search_enabled=body.web_search_enabled,
+            attachment_ids=body.attachment_ids,
+            locale=body.locale,
+            mentions=[m.model_dump() for m in body.mentions],
+            owner_uid=session.owner_user_id,
+        )
+    except ValueError as exc:
+        # 已有进行中回合：并发双提交显式拒绝，不静默起第二个踩踏会话状态。
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {"session_id": session_id, "turn_id": turn_id}
 
 
@@ -949,18 +957,21 @@ async def edit_and_resend(
             detail={"message_id": body.message_id},
         )
 
-    turn_id = await chat_stream_orchestrator.begin_streamed_turn(
-        session_id=session_id,
-        content=body.content,
-        provider=None,
-        model=None,
-        client_message_id=None,
-        thinking_enabled=body.thinking_enabled,
-        web_search_enabled=body.web_search_enabled,
-        attachment_ids=body.attachment_ids,
-        locale=None,
-        mentions=None,
-        owner_uid=session.owner_user_id,
-        before_produce=prepare,
-    )
+    try:
+        turn_id = await chat_stream_orchestrator.begin_streamed_turn(
+            session_id=session_id,
+            content=body.content,
+            provider=None,
+            model=None,
+            client_message_id=None,
+            thinking_enabled=body.thinking_enabled,
+            web_search_enabled=body.web_search_enabled,
+            attachment_ids=body.attachment_ids,
+            locale=None,
+            mentions=None,
+            owner_uid=session.owner_user_id,
+            before_produce=prepare,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {"session_id": session_id, "turn_id": turn_id}

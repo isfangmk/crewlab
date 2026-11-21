@@ -782,9 +782,12 @@ async def list_session_models(
 
     含归档会话：筛选与「含归档」开关是正交的，隐藏归档会让选项随开关跳变。
     模型筛选是精确匹配，选项必须来自真实数据，否则选了也查不到。
-    非 admin 只返回自己会话里出现过的模型，避免泄露他人用量信息。
+    非 admin 只返回自己会话里出现过的模型，避免泄露他人用量信息；owner_user_id
+    必传，与 list_sessions 同口径。
     """
 
+    if owner_user_id is None and not is_admin:
+        raise ValueError("list_session_models 必须提供 owner_user_id")
     stmt = select(ChatSession.model).distinct()
     owner_cond = session_owner_condition(
         owner_user_id if owner_user_id is not None else 0, is_admin=is_admin
@@ -1673,28 +1676,30 @@ class AdkFramePersister:
                 self._current_thinking_id = message_id
             self._buffer_delta("thinking", message_id, delta)
             return frame
-        if frame.event == "done":
-            # 插话打断：done 帧带 interrupted=True 时，本回合缓冲的正文段打标记落库
+        if frame.event in ("done", "error"):
+            # 终态帧统一收口：正常 done、停止合成的 done、ADK error 都在此 flush 缓冲正文。
+            # 落库不能绑定在"某个特定帧经过 persister"，否则停止/错误路径绕过时正文丢失。
             data = frame.data if isinstance(frame.data, dict) else {}
             self._interrupted = bool(data.get("interrupted"))
-            # 运行统计（耗时 / token）挂到本运行最后一条 assistant 气泡；缺失键不写，禁止假 0
+            # 运行统计（耗时 / token）只挂正常 done；缺失键不写，禁止假 0
             stats: dict = {}
-            duration_ms = data.get("duration_ms")
-            if isinstance(duration_ms, int):
-                stats["duration_ms"] = duration_ms
-            usage = data.get("usage")
-            if isinstance(usage, dict):
-                for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
-                    value = usage.get(key)
-                    if isinstance(value, int):
-                        stats[key] = value
+            if frame.event == "done":
+                duration_ms = data.get("duration_ms")
+                if isinstance(duration_ms, int):
+                    stats["duration_ms"] = duration_ms
+                usage = data.get("usage")
+                if isinstance(usage, dict):
+                    for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
+                        value = usage.get(key)
+                        if isinstance(value, int):
+                            stats[key] = value
             await self._flush_all(
                 stats_for=self._current_assistant_key,
                 stats=stats if stats else None,
             )
             if self._assistant_segments or self._thinking_segments:
                 raise RuntimeError(
-                    "done 时仍有未落库正文/思考段"
+                    "终态帧时仍有未落库正文/思考段"
                     f" assistant={list(self._assistant_segments)} thinking={list(self._thinking_segments)}"
                 )
         return frame
@@ -2021,6 +2026,10 @@ async def stream_session_message(
         )
 
     stopped = False
+    # 终态由实际发出的帧类型决定，不再由控制流推断：错误 Event 被转成 error 帧
+    # 而非异常，若按"没抛异常=成功"推断会把失败回合记成 ok。
+    terminal = "finished"
+    error_message: str | None = None
     last_usage: dict[str, int | None] | None = None
     try:
         async for frame in stream_adk_turn(
@@ -2055,7 +2064,8 @@ async def stream_session_message(
             if turn_control.is_stopped(session_id):
                 logger.info("回合被停止 session_id=%s", session_id)
                 stopped = True
-                yield SseFrame(
+                # 停止合成的 done 帧同样经过 persister：否则已缓冲的正文随 break 丢弃。
+                terminal_frame = SseFrame(
                     event="done",
                     data={
                         "session_id": session_id,
@@ -2063,11 +2073,17 @@ async def stream_session_message(
                         "trace_id": obs.trace_id,
                     },
                 )
+                yield await persister.persist(terminal_frame)
                 break
             if frame.event == "assistant_delta":
                 # 首个正文增量到达即记录 TTFT；思考增量不计入
                 obs.mark_first_token()
             out = frame
+            if frame.event in ("done", "error"):
+                terminal = frame.event
+                if frame.event == "error" and isinstance(frame.data, dict):
+                    raw_error = frame.data.get("error")
+                    error_message = str(raw_error) if raw_error else "回合执行失败"
             if frame.event == "done" and isinstance(frame.data, dict):
                 # 插话打断：abort_signal 被置位说明本回合是被中断收尾的，
                 # 给 done 帧打 interrupted=True，persister 据此把半句标记为 interrupted 落库。
@@ -2090,7 +2106,11 @@ async def stream_session_message(
                 )
             out = await persister.persist(out)
             yield out
-        if stopped:
+        if terminal == "error":
+            # ADK 错误 Event 被转成 error 帧而非异常：按帧类型收口为失败，
+            # 否则会落进 end_ok 把失败回合记成成功。
+            await obs.end_error_message(error_message or "回合执行失败")
+        elif stopped:
             await obs.end_stopped()
         else:
             await obs.end_ok(usage=last_usage)

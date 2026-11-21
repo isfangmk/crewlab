@@ -85,13 +85,18 @@ class ChatTurnObservation:
         )
 
     async def end_error(self, exc: BaseException) -> None:
+        await self.end_error_message(f"{type(exc).__name__}: {exc}")
+
+    async def end_error_message(self, message: str) -> None:
+        """以可读原因结束为失败；ADK 错误 Event 转 error 帧时无异常对象可传。"""
+
         await _finish_turn(
             self.trace_id,
             status=STATUS_ERROR,
             started_at=self._started_at,
             first_token_ms=self._first_token_ms,
             usage=None,
-            error_message=f"{type(exc).__name__}: {exc}",
+            error_message=message,
         )
 
     async def end_stopped(self) -> None:

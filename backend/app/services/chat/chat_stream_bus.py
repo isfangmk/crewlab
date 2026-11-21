@@ -42,28 +42,55 @@ def _turn_key(turn_id: str) -> str:
     return _TURN_KEY.format(turn_id=turn_id)
 
 
+# 原子占位：仅当活跃键不存在或当前回合已终结（非 running）时才登记新回合。
+# 两个并发 POST 各自生成 turn_id，但只有一个能写成功；避免"都通过检查、都覆盖登记"。
+_TRY_START_LUA = """
+local running = redis.call('HGET', KEYS[1], 'status')
+if running == 'running' then
+  return {0, redis.call('HGET', KEYS[1], 'turn_id')}
+end
+redis.call('HSET', KEYS[1], 'turn_id', ARGV[1], 'started_at', ARGV[2], 'status', 'running')
+redis.call('EXPIRE', KEYS[1], ARGV[3])
+return {1, ''}
+"""
+
+
 def _active_key(session_id: str) -> str:
     return _ACTIVE_KEY.format(sid=session_id)
 
 
-async def start_turn(session_id: str) -> str:
-    """登记一个进行中回合，返回 turn_id。新一轮覆盖上一轮登记。"""
+async def try_start_turn(session_id: str) -> tuple[str | None, str | None]:
+    """原子登记进行中回合：成功返回 (turn_id, None)，已有活跃回合返回 (None, 占用者 turn_id)。
+
+    用 Lua 把"查活跃 + 登记"合成一步，避免并发双提交都通过检查后互相覆盖。
+    """
 
     turn_id = str(uuid.uuid4())
     redis = get_redis()
-    await cast(
-        Awaitable[int],
-        redis.hset(
+    raw = await cast(
+        Awaitable[list],
+        redis.eval(
+            _TRY_START_LUA,
+            1,
             _active_key(session_id),
-            mapping={
-                "turn_id": turn_id,
-                "started_at": str(int(time.time())),
-                "status": "running",
-            },
+            turn_id,
+            str(int(time.time())),
+            str(_ACTIVE_TTL),
         ),
     )
-    await cast(Awaitable[bool], redis.expire(_active_key(session_id), _ACTIVE_TTL))
+    if not raw or int(raw[0]) == 0:
+        occupied = raw[1] if raw and len(raw) > 1 else ""
+        return None, str(occupied) if occupied else None
     logger.info("对话回合登记 session_id=%s turn_id=%s", session_id, turn_id)
+    return turn_id, None
+
+
+async def start_turn(session_id: str) -> str:
+    """登记一个进行中回合，返回 turn_id；已有活跃回合时拒绝（并发防护）。"""
+
+    turn_id, occupied = await try_start_turn(session_id)
+    if turn_id is None:
+        raise ValueError(f"会话已有进行中的回合: turn_id={occupied}")
     return turn_id
 
 
