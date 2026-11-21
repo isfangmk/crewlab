@@ -7,7 +7,8 @@ import json
 import pytest
 
 from app.adk_runtime.workflow_node_impl import SANDBOX_RESULT_MARKER
-from app.config import get_settings
+from app.db import SessionLocal
+from app.models.sandbox import SandboxExecution
 from app.tools.code_interpreter import (
     MAX_ARTIFACT_BYTES,
     MAX_ARTIFACTS,
@@ -148,14 +149,17 @@ def test_validate_artifacts_rejects_invalid_kind_and_oversize() -> None:
 async def test_run_python_failure_recorded_in_sandbox_executions() -> None:
     """执行记录进 sandbox_executions（source=chat），失败也留痕。"""
 
-    import sqlite3
+    from sqlalchemy import select
 
     await run_python("print('ok')", tool_context=None)
-    db_path = get_settings().database_url.replace("sqlite+aiosqlite:///", "")
-    conn = sqlite3.connect(db_path)
-    row = conn.execute(
-        "SELECT source, status FROM sandbox_executions ORDER BY started_at DESC LIMIT 1"
-    ).fetchone()
-    conn.close()
+    # 真业务库查询，不硬编码 SQLite 路径（业务库已切 PostgreSQL）
+    async with SessionLocal() as db:
+        row = (
+            await db.execute(
+                select(SandboxExecution)
+                .where(SandboxExecution.source == "chat")
+                .order_by(SandboxExecution.started_at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
     assert row is not None
-    assert row[0] == "chat"

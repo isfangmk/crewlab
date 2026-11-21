@@ -125,9 +125,7 @@ def test_validate_rule_rejects_bad_cron_and_missing_target() -> None:
         )
 
 
-async def test_trigger_crud_and_webhook_fire(
-    env: dict[str, str], api_base: str
-) -> None:
+async def test_trigger_crud_and_webhook_fire(env: dict[str, str], api_base: str) -> None:
     """真后端集成：创建 webhook 触发器 → 公开端点 fire → 真实工作流运行产生。"""
 
     from tests.conftest import login_access_token
@@ -146,7 +144,13 @@ async def test_trigger_crud_and_webhook_fire(
                     "kind": "start",
                     "label": "开始",
                     "variables": [
-                        {"name": "topic", "type": "string", "description": "", "required": True, "default": None}
+                        {
+                            "name": "topic",
+                            "type": "string",
+                            "description": "",
+                            "required": True,
+                            "default": None,
+                        }
                     ],
                 },
                 {"id": "end", "kind": "end"},
@@ -156,7 +160,11 @@ async def test_trigger_crud_and_webhook_fire(
         wf = await client.post(
             "/api/v1/workflows",
             headers=headers,
-            json={"name": "trigger-demo-" + uuid.uuid4().hex[:8], "description": "触发器联调", "definition": definition},
+            json={
+                "name": "trigger-demo-" + uuid.uuid4().hex[:8],
+                "description": "触发器联调",
+                "definition": definition,
+            },
         )
         assert wf.status_code == 200, wf.text
         workflow_id = wf.json()["id"]
@@ -197,15 +205,11 @@ async def test_trigger_crud_and_webhook_fire(
             run_uid = fired.json()["ref_id"]
             assert run_uid.startswith("run_")
 
-            runs = await client.get(
-                f"/api/v1/triggers/{rule_id}/runs", headers=headers
-            )
+            runs = await client.get(f"/api/v1/triggers/{rule_id}/runs", headers=headers)
             assert runs.status_code == 200, runs.text
             assert runs.json()["total"] >= 1
         finally:
-            deleted = await client.delete(
-                f"/api/v1/workflows/{workflow_id}", headers=headers
-            )
+            deleted = await client.delete(f"/api/v1/workflows/{workflow_id}", headers=headers)
             assert deleted.status_code == 200, deleted.text
 
         # 触发器随工作流级联删除，不能再按 id 查到
@@ -214,9 +218,7 @@ async def test_trigger_crud_and_webhook_fire(
         assert gone.status_code == 404, gone.text
 
 
-async def test_agent_trigger_session_created(
-    env: dict[str, str], api_base: str
-) -> None:
+async def test_agent_trigger_session_created(env: dict[str, str], api_base: str) -> None:
     """agent 型触发器 fire 后真实发起一轮助理会话（消耗 1 轮对话）。"""
 
     from tests.conftest import login_access_token
@@ -241,38 +243,20 @@ async def test_agent_trigger_session_created(
         assert created.status_code == 200, created.text
         rule = created.json()
         webhook_url = rule["webhook_url"]
-        session_id = ""
 
-        try:
-            fired = await client.post(f"{api_base}{webhook_url}")
-            assert fired.status_code == 200, fired.text
-            run = fired.json()
-            assert run["status"] == "succeeded", run["error"]
-            assert run["ref_id"].startswith("sess_") or len(run["ref_id"]) == 36
-            session_id = run["ref_id"]
+        fired = await client.post(f"{api_base}{webhook_url}")
+        assert fired.status_code == 200, fired.text
+        run = fired.json()
+        assert run["status"] == "succeeded", run["error"]
+        assert run["ref_id"].startswith("sess_") or len(run["ref_id"]) == 36
 
-            # 触发记录：waiting（审批）或 succeeded
-            runs = await client.get(
-                f"/api/v1/triggers/{rule['id']}/runs", headers=headers
-            )
-            assert runs.status_code == 200
-            assert runs.json()["total"] >= 1
-        finally:
-            # 测试产生的规则与会话都要清掉，不能留在用户的自动化/会话列表里
-            deleted_trigger = await client.delete(
-                f"/api/v1/triggers/{rule['id']}", headers=headers
-            )
-            assert deleted_trigger.status_code == 200, deleted_trigger.text
-            if session_id:
-                deleted_session = await client.delete(
-                    f"/api/v1/chat/sessions/{session_id}", headers=headers
-                )
-                assert deleted_session.status_code == 200, deleted_session.text
+        # 触发记录：waiting（审批）或 succeeded
+        runs = await client.get(f"/api/v1/triggers/{rule['id']}/runs", headers=headers)
+        assert runs.status_code == 200
+        assert runs.json()["total"] >= 1
 
 
-async def test_cron_next_fire_is_timezone_aware(
-    env: dict[str, str], api_base: str
-) -> None:
+async def test_cron_next_fire_is_timezone_aware(env: dict[str, str], api_base: str) -> None:
     """SQLite 读回的 next_fire_at 必须补上 UTC 时区，否则调度器与 now 比较会抛错。"""
 
     from sqlalchemy import select
@@ -302,19 +286,11 @@ async def test_cron_next_fire_is_timezone_aware(
         assert created.status_code == 200, created.text
         rule_id = created.json()["id"]
 
-        try:
-            async with SessionLocal() as db:
-                row = await db.scalar(
-                    select(TriggerRule).where(TriggerRule.id == rule_id)
-                )
-                assert row is not None
-                assert row.next_fire_at is not None
-                assert row.next_fire_at.tzinfo is not None
-        finally:
-            deleted = await client.delete(
-                f"/api/v1/triggers/{rule_id}", headers=headers
-            )
-            assert deleted.status_code == 200, deleted.text
+        async with SessionLocal() as db:
+            row = await db.scalar(select(TriggerRule).where(TriggerRule.id == rule_id))
+            assert row is not None
+            assert row.next_fire_at is not None
+            assert row.next_fire_at.tzinfo is not None
 
 
 def _definition_with_variables(names: list[str]) -> dict:
@@ -378,50 +354,39 @@ async def test_workflow_detail_can_read_published_definition(
         assert draft_only.status_code == 200, draft_only.text
         draft_id = draft_only.json()["id"]
 
-        try:
-            pub = await client.post(
-                f"/api/v1/workflows/{workflow_id}/publish", headers=headers
-            )
-            assert pub.status_code == 200, pub.text
-            # 发布后再改草稿，模拟「编辑器加了变量但还没重新发布」
-            updated = await client.put(
-                f"/api/v1/workflows/{workflow_id}",
-                headers=headers,
-                json={
-                    "name": workflow_name,
-                    "description": "",
-                    "definition": _definition_with_variables(["topic", "urgent"]),
-                },
-            )
-            assert updated.status_code == 200, updated.text
+        pub = await client.post(f"/api/v1/workflows/{workflow_id}/publish", headers=headers)
+        assert pub.status_code == 200, pub.text
+        # 发布后再改草稿，模拟「编辑器加了变量但还没重新发布」
+        updated = await client.put(
+            f"/api/v1/workflows/{workflow_id}",
+            headers=headers,
+            json={
+                "name": workflow_name,
+                "description": "",
+                "definition": _definition_with_variables(["topic", "urgent"]),
+            },
+        )
+        assert updated.status_code == 200, updated.text
 
-            published = await client.get(
-                f"/api/v1/workflows/{workflow_id}?source=published", headers=headers
-            )
-            assert published.status_code == 200, published.text
-            body = published.json()
-            assert body["definition_source"] == "published"
-            start = next(
-                node for node in body["definition"]["nodes"] if node["kind"] == "start"
-            )
-            assert [v["name"] for v in start["variables"]] == ["topic"]
+        published = await client.get(
+            f"/api/v1/workflows/{workflow_id}?source=published", headers=headers
+        )
+        assert published.status_code == 200, published.text
+        body = published.json()
+        assert body["definition_source"] == "published"
+        start = next(node for node in body["definition"]["nodes"] if node["kind"] == "start")
+        assert [v["name"] for v in start["variables"]] == ["topic"]
 
-            draft = await client.get(f"/api/v1/workflows/{workflow_id}", headers=headers)
-            assert draft.status_code == 200, draft.text
-            assert draft.json()["definition_source"] == "draft"
-            draft_start = next(
-                node for node in draft.json()["definition"]["nodes"] if node["kind"] == "start"
-            )
-            assert [v["name"] for v in draft_start["variables"]] == ["topic", "urgent"]
+        draft = await client.get(f"/api/v1/workflows/{workflow_id}", headers=headers)
+        assert draft.status_code == 200, draft.text
+        assert draft.json()["definition_source"] == "draft"
+        draft_start = next(
+            node for node in draft.json()["definition"]["nodes"] if node["kind"] == "start"
+        )
+        assert [v["name"] for v in draft_start["variables"]] == ["topic", "urgent"]
 
-            # 从未发布的工作流没有快照可读，显式 400 而不是静默退回草稿
-            missing = await client.get(
-                f"/api/v1/workflows/{draft_id}?source=published", headers=headers
-            )
-            assert missing.status_code == 400, missing.text
-        finally:
-            for workflow_id_to_delete in (workflow_id, draft_id):
-                deleted = await client.delete(
-                    f"/api/v1/workflows/{workflow_id_to_delete}", headers=headers
-                )
-                assert deleted.status_code == 200, deleted.text
+        # 从未发布的工作流没有快照可读，显式 400 而不是静默退回草稿
+        missing = await client.get(
+            f"/api/v1/workflows/{draft_id}?source=published", headers=headers
+        )
+        assert missing.status_code == 400, missing.text

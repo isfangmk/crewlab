@@ -39,12 +39,15 @@ async def test_rejects_too_many_packages() -> None:
 
 
 async def test_accepts_pinned_version() -> None:
-    """校验通过后不应在参数校验这一步失败（断网拦截是下一步）。"""
+    """断网下带固定版本的包名也要拦在起容器前，不能让 pip 报网络错。"""
 
     from app.config import get_settings
 
-    if get_settings().sandbox_executor != "docker":
+    settings = get_settings()
+    if settings.sandbox_executor != "docker":
         pytest.skip("断网拦截是 docker 执行器的规则，local 执行器直接拒绝装依赖")
+    if settings.sandbox_network_enabled:
+        pytest.skip("已开启沙盒联网，无断网拦截分支可验证")
     with pytest.raises(ValueError, match="断网"):
         await sandbox_service.run_code(
             code="print(1)", ctx=_ctx(), libraries=["requests==2.31.0"]

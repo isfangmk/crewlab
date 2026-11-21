@@ -56,7 +56,10 @@ def test_redacts_log_bare_modern_tokens_and_url_password() -> None:
     for token in ("sk-proj-abcdefghijklmnopqrstuvwxyz", "sk-ant-api03-abcdefghijklmnopqrstuvwxyz"):
         out = redact_secrets(f"key={token}")
         assert token not in out
-        assert out.startswith("key=sk-***")
+        assert out.startswith("key=sk-") and "***" in out
+
+    # 以 sk- 开头的普通文本不能被误伤（前缀后没有更长的密钥段）
+    assert redact_secrets("分享-sk-abcdefgh测试") == "分享-sk-abcdefgh测试"
 
     out = redact_secrets("postgres://user:supersecret@db.host/db")
     assert "supersecret" not in out

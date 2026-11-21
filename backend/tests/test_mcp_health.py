@@ -43,7 +43,7 @@ def _spawn_server() -> tuple[subprocess.Popen, str] | None:
             return None
         try:
             with socket.create_connection(("127.0.0.1", port), timeout=0.5):
-                return proc, f"http://127.0.0.1:{port}/sse"
+                return proc, f"http://127.0.0.1:{port}/mcp"
         except OSError:
             time.sleep(0.3)
     proc.terminate()
@@ -57,14 +57,6 @@ async def _add_server(name: str, endpoint: str, *, enabled: bool = True) -> int:
         await db.commit()
         await db.refresh(row)
         return row.id
-
-
-async def _drop_server(server_id: int) -> None:
-    async with SessionLocal() as db:
-        row = await db.get(McpServer, server_id)
-        if row is not None:
-            await db.delete(row)
-            await db.commit()
 
 
 def test_unhealthy_warn_dedups_per_state(caplog) -> None:
@@ -105,16 +97,13 @@ async def test_probe_unreachable_marks_error() -> None:
 
     name = f"health-probe-{uuid.uuid4().hex[:8]}"
     server_id = await _add_server(name, "http://127.0.0.1:9/mcp")
-    try:
-        async with SessionLocal() as db:
-            row = await db.get(McpServer, server_id)
-            ok = await probe_server_health(db, row)
-            assert ok is False
-            assert row.status == "error"
-            assert row.last_error != ""
-            assert row.last_probed_at is not None
-    finally:
-        await _drop_server(server_id)
+    async with SessionLocal() as db:
+        row = await db.get(McpServer, server_id)
+        ok = await probe_server_health(db, row)
+        assert ok is False
+        assert row.status == "error"
+        assert row.last_error != ""
+        assert row.last_probed_at is not None
 
 
 async def test_probe_live_server_marks_ok() -> None:
@@ -135,7 +124,6 @@ async def test_probe_live_server_marks_ok() -> None:
             assert row.last_error == ""
             assert row.last_probed_at is not None
     finally:
-        await _drop_server(server_id)
         proc.terminate()
 
 
@@ -145,16 +133,12 @@ async def test_round_probes_only_enabled() -> None:
     tag = uuid.uuid4().hex[:8]
     on_id = await _add_server(f"health-on-{tag}", "http://127.0.0.1:9/mcp", enabled=True)
     off_id = await _add_server(f"health-off-{tag}", "http://127.0.0.1:9/mcp", enabled=False)
-    try:
-        async with SessionLocal() as db:
-            await probe_enabled_servers_once(db)
-        async with SessionLocal() as db:
-            on_row = await db.get(McpServer, on_id)
-            assert on_row.status == "error"
-            assert on_row.last_probed_at is not None
-            off_row = await db.get(McpServer, off_id)
-            assert off_row.status == ""
-            assert off_row.last_probed_at is None
-    finally:
-        await _drop_server(on_id)
-        await _drop_server(off_id)
+    async with SessionLocal() as db:
+        await probe_enabled_servers_once(db)
+    async with SessionLocal() as db:
+        on_row = await db.get(McpServer, on_id)
+        assert on_row.status == "error"
+        assert on_row.last_probed_at is not None
+        off_row = await db.get(McpServer, off_id)
+        assert off_row.status == ""
+        assert off_row.last_probed_at is None

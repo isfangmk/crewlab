@@ -14,11 +14,8 @@ from unittest.mock import patch
 
 import pytest
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker
-from sqlalchemy.pool import NullPool
 
 from app.adk_runtime.sandbox_code_executor import SandboxCodeExecutor, _session_id
-from app.db import create_db_engine
 from app.services.sandbox import sandbox_service
 
 
@@ -35,25 +32,13 @@ def _sandbox_available() -> bool:
 
 @pytest.fixture
 def db_sessions():
-    """把落库用的 session 换成本用例自己的。
+    """返回执行记录专用的会话工厂。
 
-    技能执行器在自己的事件循环里跑（ADK 的接口是同步的），
-    模块级 engine 的连接池跨事件循环复用会报 Event loop is closed，
-    所以这里造一个用例自己的 engine 顶上。
+    应用侧 _record_sessionmaker 已用 NullPool 引擎解决执行器自开事件循环
+    与连接池跨循环复用的问题，这里直接用真实工厂，不再 patch 执行缝。
     """
 
-    import asyncio
-
-    from app.config import get_settings
-
-    engine = create_db_engine(get_settings().database_url, poolclass=NullPool)
-    maker = async_sessionmaker(engine, expire_on_commit=False)
-    try:
-        with patch.object(sandbox_service, "SessionLocal", maker):
-            with patch("app.db.SessionLocal", maker):
-                yield maker
-    finally:
-        asyncio.new_event_loop().run_until_complete(engine.dispose())
+    return sandbox_service._record_sessionmaker()
 
 
 def _invocation_context(session_id: str = "sess_skill_test"):
@@ -127,9 +112,14 @@ def test_skill_execution_is_recorded(db_sessions) -> None:
 
     async def _read() -> list[object]:
         async with db_sessions() as db:
+            # 按本次执行的 session_id 精确过滤，不能取「最后一条」——
+            # 其它测试也在写 skill 来源记录，顺序不确定。
             rows = (
                 await db.execute(
-                    select(SandboxExecution).where(SandboxExecution.source == "skill")
+                    select(SandboxExecution).where(
+                        SandboxExecution.source == "skill",
+                        SandboxExecution.session_id == "sess_skill_record",
+                    )
                 )
             ).scalars().all()
             return list(rows)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import AsyncGenerator
 from pathlib import Path
 
 import httpx
@@ -71,7 +72,38 @@ async def collect_turn_events(
 
 
 @pytest.fixture(autouse=True)
-async def _redis_connection() -> None:
+async def _cleanup_test_data() -> AsyncGenerator[None, None]:
+    """每个测试结束后删除它新增的数据库行，避免测试数据遗留。
+
+    通用做法：测试前快照各表主键，测试后按差集删除新增行。不依赖测试打标记，
+    只删本次测试新增的行，测试前已存在的数据（seed、真实数据）一律不动。
+    清理失败只记日志，不掩盖测试本身的失败。
+    """
+
+    from app.db import SessionLocal
+    from tests._data_cleanup import cleanup_new_rows, snapshot
+
+    before = None
+    async with SessionLocal() as db:
+        try:
+            before = await snapshot(db)
+        except Exception:  # noqa: BLE001 - 快照失败不能阻断测试
+            pass
+    try:
+        yield
+    finally:
+        if before is not None:
+            async with SessionLocal() as db:
+                try:
+                    deleted = await cleanup_new_rows(db, before)
+                    if deleted:
+                        print(f"\n[测试数据清理] 删除本次测试新增 {deleted} 行")
+                except Exception as exc:  # noqa: BLE001 - 清理失败不能掩盖测试失败
+                    print(f"\n[测试数据清理] 清理失败: {exc}")
+
+
+@pytest.fixture(autouse=True)
+async def _redis_connection() -> AsyncGenerator[None, None]:
     """直连服务的测试不经过 lifespan：这里显式连接真 Redis，结束关闭。
 
     强依赖约束不变——业务代码仍要求先 connect 才能 get_redis；只是测试夹具
@@ -106,9 +138,7 @@ def _stub_summary_llm(monkeypatch: pytest.MonkeyPatch) -> None:
         items: list[dict],
         gaps: list[str],
     ) -> str:
-        return auto_summary.compose_summary_fallback(
-            question=question, items=items, gaps=gaps
-        )
+        return auto_summary.compose_summary_fallback(question=question, items=items, gaps=gaps)
 
     monkeypatch.setattr(auto_summary, "_generate", fake_generate)
 

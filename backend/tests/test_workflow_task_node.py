@@ -11,13 +11,12 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from sqlalchemy import delete as sa_delete
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.config import get_settings
 from app.db import create_db_engine
-from app.models.workflow import Workflow, WorkflowNodeRun, WorkflowRun
+from app.models.workflow import Workflow, WorkflowNodeRun
 from app.schemas.workflow import (
     TaskSpec,
     WorkflowDefinition,
@@ -76,7 +75,6 @@ async def test_canvas_task_node_runs_with_default_runner() -> None:
     )
 
     engine = create_db_engine(get_settings().database_url)
-    workflow_id: int | None = None
     try:
         async with async_sessionmaker(engine, expire_on_commit=False)() as db:
             workflow = Workflow(
@@ -87,7 +85,6 @@ async def test_canvas_task_node_runs_with_default_runner() -> None:
             db.add(workflow)
             await db.commit()
             await db.refresh(workflow)
-            workflow_id = workflow.id
 
             run = await workflow_service.execute_run(
                 db,
@@ -99,54 +96,13 @@ async def test_canvas_task_node_runs_with_default_runner() -> None:
             assert run.status == "succeeded"
 
             node_runs = (
-                (
-                    await db.scalars(
-                        select(WorkflowNodeRun).where(WorkflowNodeRun.run_id == run.id)
-                    )
-                )
-                .all()
-            )
+                await db.scalars(select(WorkflowNodeRun).where(WorkflowNodeRun.run_id == run.id))
+            ).all()
             assert {r.node_kind for r in node_runs} == {"start", "task", "end"}
             task_run = next(r for r in node_runs if r.node_kind == "task")
             assert task_run.status == "succeeded"
             # 真模型产出写入共享状态：运行输出非空。
             assert (run.output_json or "").strip() not in ("", "{}")
     finally:
-        await _cleanup(workflow_id)
-        await engine.dispose()
-
-
-async def _cleanup(workflow_id: int | None) -> None:
-    """测试数据全清理：节点执行记录、运行记录、工作流行。"""
-
-    engine = create_db_engine(get_settings().database_url)
-    try:
-        async with async_sessionmaker(engine, expire_on_commit=False)() as db:
-            if workflow_id is not None:
-                runs = (
-                    (
-                        await db.scalars(
-                            select(WorkflowRun).where(
-                                WorkflowRun.workflow_id == workflow_id
-                            )
-                        )
-                    )
-                    .all()
-                )
-                if runs:
-                    await db.execute(
-                        sa_delete(WorkflowNodeRun).where(
-                            WorkflowNodeRun.run_id.in_([r.id for r in runs])
-                        )
-                    )
-                    await db.execute(
-                        sa_delete(WorkflowRun).where(
-                            WorkflowRun.id.in_([r.id for r in runs])
-                        )
-                    )
-                await db.execute(
-                    sa_delete(Workflow).where(Workflow.id == workflow_id)
-                )
-            await db.commit()
-    finally:
+        # 新增行的清理由 conftest 的 _cleanup_test_data fixture 统一负责
         await engine.dispose()

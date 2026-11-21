@@ -8,9 +8,9 @@ create_session(state=...) 后 key 不丢、不被改名——这条链路断则�
 from __future__ import annotations
 
 import pytest
+from google.adk.sessions.in_memory_session_service import InMemorySessionService
 
 from app.adk_runtime.headless import HEADLESS_SESSION_ID_KEY
-from google.adk.sessions.in_memory_session_service import InMemorySessionService
 
 
 @pytest.mark.asyncio

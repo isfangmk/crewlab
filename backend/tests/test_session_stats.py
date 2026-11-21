@@ -64,12 +64,6 @@ async def test_list_session_stats_counts_artifacts() -> None:
             assert stats[sid].artifact_count == 3
             # 没有产出物的会话按 0 计，不缺字段
             assert stats[other].artifact_count == 0
-
-            for row in rows:
-                await db.delete(row)
-            await db.delete(await db.get(ChatSession, sid))
-            await db.delete(await db.get(ChatSession, other))
-            await db.commit()
     finally:
         await engine.dispose()
 
@@ -95,12 +89,6 @@ async def test_list_session_stats_artifacts_are_per_session() -> None:
             stats = await list_session_stats(db, [sid_a, sid_b])
             assert stats[sid_a].artifact_count == 1
             assert stats[sid_b].artifact_count == 2
-
-            for row in rows:
-                await db.delete(row)
-            await db.delete(await db.get(ChatSession, sid_a))
-            await db.delete(await db.get(ChatSession, sid_b))
-            await db.commit()
     finally:
         await engine.dispose()
 
@@ -144,10 +132,5 @@ async def test_pending_approvals_and_inputs_count_separately() -> None:
             stats = await list_session_stats(db, [sid])
             assert stats[sid].pending_approvals == 2
             assert stats[sid].pending_inputs == 1
-
-            for row in rows:
-                await db.delete(row)
-            await db.delete(await db.get(ChatSession, sid))
-            await db.commit()
     finally:
         await engine.dispose()

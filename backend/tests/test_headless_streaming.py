@@ -7,13 +7,13 @@
 
 from __future__ import annotations
 
-import sqlite3
-from pathlib import Path
-
 import pytest
+from sqlalchemy import select
 
 from app.adk_runtime.agent_factory import build_chat_agent
 from app.adk_runtime.headless import WorkerBudget, run_headless_turn
+from app.db import SessionLocal
+from app.models.llm import LlmProvider
 from tests.conftest import default_llm
 
 
@@ -21,19 +21,18 @@ from tests.conftest import default_llm
 async def test_headless_streaming_deltas_match_conclusion() -> None:
     # 用系统默认 provider/model，不写死（默认变更时测试自动跟随）
     provider, model = await default_llm()
-    db_path = Path(__file__).resolve().parents[1] / "data" / "ai_workbench.db"
-    db = sqlite3.connect(db_path)
-    try:
-        row = db.execute(
-            "SELECT api_key, base_url, model_prefix FROM llm_providers "
-            "WHERE provider_id=? AND enabled=1 LIMIT 1",
-            (provider,),
-        ).fetchone()
-    finally:
-        db.close()
+    # 从真实业务库读 provider 配置，不硬编码 SQLite 路径（业务库已切 PostgreSQL）。
+    async with SessionLocal() as db:
+        row = (
+            await db.execute(
+                select(LlmProvider).where(
+                    LlmProvider.provider_id == provider, LlmProvider.enabled.is_(True)
+                )
+            )
+        ).scalar_one_or_none()
     if row is None:
         pytest.skip(f"无可用的默认 provider: {provider}")
-    api_key, base_url, model_prefix = row
+    api_key, base_url, model_prefix = row.api_key, row.base_url, row.model_prefix
 
     agent = build_chat_agent(
         provider_id=provider,

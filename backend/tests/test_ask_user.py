@@ -9,7 +9,6 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from google.adk.tools.tool_confirmation import ToolConfirmation
-from sqlalchemy import select
 
 from app.adk_runtime.tool_approval import (
     _PENDING_CONFIRMATION_ERROR,
@@ -56,9 +55,7 @@ async def test_ask_user_returns_confirmed_payload() -> None:
         confirmed=True, payload={"selected": "周三", "values": {}, "text": ""}
     )
     ctx, _ = _fake_tool_context(confirmation)
-    result = await ask_user(
-        question="想预订周几？", options=OPTIONS, tool_context=ctx
-    )
+    result = await ask_user(question="想预订周几？", options=OPTIONS, tool_context=ctx)
     assert result == {"selected": "周三", "values": {}, "text": ""}
 
 
@@ -125,9 +122,7 @@ def test_validate_answer_contract() -> None:
         )
     fields = [{"key": "title", "label": "主题", "required": True}]
     with pytest.raises(ValueError):
-        validate_answer(
-            normalize_user_answer({"values": {"title": ""}, "text": ""}), [], fields
-        )
+        validate_answer(normalize_user_answer({"values": {"title": ""}, "text": ""}), [], fields)
     # 无选项无表单：文本必填
     with pytest.raises(ValueError):
         validate_answer(normalize_user_answer({"text": " "}), [], [])
@@ -262,9 +257,6 @@ async def test_stream_decide_validates_answer_before_claim() -> None:
                     answer={"selected": "周三", "values": {}, "text": ""},
                 ):
                     pass
-
-            await db.delete(row)
-            await db.commit()
     finally:
         await engine.dispose()
 
@@ -399,24 +391,5 @@ async def test_ask_user_round_trip_in_live_chat() -> None:
     except httpx.ConnectError as exc:
         pytest.skip(f"无法连接后端 {base}: {exc}")
     finally:
-        if session_id != "":
-            try:
-                async with httpx.AsyncClient(base_url=base, timeout=30.0) as client:
-                    token = await login_access_token(client, env)
-                    client.headers["Authorization"] = f"Bearer {token}"
-                    await client.delete(f"/api/v1/chat/sessions/{session_id}")
-            except httpx.HTTPError:
-                pass
-        # 审批行不随会话删除级联，直接清掉
-        try:
-            async with sessionmaker() as db:
-                rows = (
-                    await db.scalars(
-                        select(Approval).where(Approval.session_id == session_id)
-                    )
-                ).all()
-                for row in rows:
-                    await db.delete(row)
-                await db.commit()
-        finally:
-            await engine.dispose()
+        # 新增行的清理由 conftest 的 _cleanup_test_data fixture 统一负责
+        await engine.dispose()

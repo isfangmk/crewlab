@@ -331,6 +331,7 @@ async def test_stream_entries_forward_rule_actions(monkeypatch) -> None:
         agent_description="演示",
         persona_instruction="",
         thinking_enabled=False,
+        skills=[],
         rule_actions=rule_actions,
     )
     with pytest.raises(_Stop):

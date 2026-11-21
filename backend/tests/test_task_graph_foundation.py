@@ -109,62 +109,44 @@ async def test_submit_and_update_graph_draft() -> None:
             )
         )
         await db.commit()
-    try:
-        spec = _mixed_spec()
-        budget = WorkerBudget(max_steps=3, timeout_seconds=30, token_budget=1000)
-        async with SessionLocal() as db:
-            graph = await task_graph_service.submit_graph(
-                db, session_id=session_id, spec=spec, budget=budget
-            )
-            graph_uid = graph.graph_uid
-            assert graph.status == "draft"
-
-        async with SessionLocal() as db:
-            nodes = (
-                await db.scalars(
-                    select(TaskGraphNode).where(TaskGraphNode.graph_id == graph.id)
-                )
-            ).all()
-            assert len(nodes) == 4
-            by_local = {n.local_id: n for n in nodes}
-            assert by_local["C"].local_id == "C"
-
-        # 整图替换：A → B（2 节点）
-        new_spec = TaskGraphSpec(
-            title="新图",
-            question="改图",
-            nodes=[
-                TaskGraphNodeSpec(id="A", target="x"),
-                TaskGraphNodeSpec(id="B", target="y", depends_on=["A"]),
-            ],
+    spec = _mixed_spec()
+    budget = WorkerBudget(max_steps=3, timeout_seconds=30, token_budget=1000)
+    async with SessionLocal() as db:
+        graph = await task_graph_service.submit_graph(
+            db, session_id=session_id, spec=spec, budget=budget
         )
-        async with SessionLocal() as db:
-            ok = await task_graph_service.update_spec(db, graph_uid, new_spec)
-            assert ok is True
-            nodes = (
-                await db.scalars(
-                    select(TaskGraphNode).where(
-                        TaskGraphNode.graph_id == (
-                            await db.scalars(
-                                select(TaskGraphRun.id).where(
-                                    TaskGraphRun.graph_uid == graph_uid
-                                )
-                            )
-                        ).first()
-                    )
+        assert graph.status == "draft"
+
+    async with SessionLocal() as db:
+        nodes = (
+            await db.scalars(select(TaskGraphNode).where(TaskGraphNode.graph_id == graph.id))
+        ).all()
+        assert len(nodes) == 4
+        by_local = {n.local_id: n for n in nodes}
+        assert by_local["C"].local_id == "C"
+
+    # 整图替换：A → B（2 节点）
+    new_spec = TaskGraphSpec(
+        title="新图",
+        question="改图",
+        nodes=[
+            TaskGraphNodeSpec(id="A", target="x"),
+            TaskGraphNodeSpec(id="B", target="y", depends_on=["A"]),
+        ],
+    )
+    async with SessionLocal() as db:
+        ok = await task_graph_service.update_spec(db, graph.graph_uid, new_spec)
+        assert ok is True
+        nodes = (
+            await db.scalars(
+                select(TaskGraphNode).where(
+                    TaskGraphNode.graph_id
+                    == (
+                        await db.scalars(
+                            select(TaskGraphRun.id).where(TaskGraphRun.graph_uid == graph.graph_uid)
+                        )
+                    ).first()
                 )
-            ).all()
-            assert len(nodes) == 2
-    finally:
-        async with SessionLocal() as db:
-            graph = (
-                await db.scalars(
-                    select(TaskGraphRun).where(TaskGraphRun.graph_uid == graph_uid)
-                )
-            ).first()
-            if graph is not None:
-                await db.delete(graph)  # 级联删节点
-            session = await db.get(ChatSession, session_id)
-            if session is not None:
-                await db.delete(session)
-            await db.commit()
+            )
+        ).all()
+        assert len(nodes) == 2

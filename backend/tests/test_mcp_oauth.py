@@ -106,21 +106,15 @@ async def _force_expire_token(server_id: int) -> None:
     from app.services.platform.secrets_service import decrypt_json, encrypt_json
 
     async with SessionLocal() as db:
-        row = await db.scalar(
-            select(McpOauthToken).where(McpOauthToken.server_id == server_id)
-        )
+        row = await db.scalar(select(McpOauthToken).where(McpOauthToken.server_id == server_id))
         assert row is not None
         payload = decrypt_json(row.payload_ciphertext)
-        payload["expires_at"] = (
-            datetime.now(timezone.utc) - timedelta(minutes=5)
-        ).isoformat()
+        payload["expires_at"] = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
         row.payload_ciphertext = encrypt_json(payload)
         await db.commit()
 
 
-async def test_oauth_full_flow_refresh_and_state_guard(
-    env: dict[str, str], api_base: str
-) -> None:
+async def test_oauth_full_flow_refresh_and_state_guard(env: dict[str, str], api_base: str) -> None:
     """授权码 + PKCE 全流程 → 刷新 → state 防护 → 解绑。"""
 
     as_port = _free_port()
@@ -203,9 +197,7 @@ async def test_oauth_full_flow_refresh_and_state_guard(
             assert expired.status_code == 400, expired.text
 
             # 解绑：状态归零、headers 不再注入
-            revoke = await client.delete(
-                f"/api/v1/mcp/servers/{server_id}/oauth", headers=headers
-            )
+            revoke = await client.delete(f"/api/v1/mcp/servers/{server_id}/oauth", headers=headers)
             assert revoke.status_code == 200, revoke.text
             status = await client.get(
                 f"/api/v1/mcp/servers/{server_id}/oauth/status", headers=headers
@@ -213,22 +205,12 @@ async def test_oauth_full_flow_refresh_and_state_guard(
             assert status.json()["authorized"] is False
             assert await _ensure_headers(server_id) is None
     finally:
-        if server_id:
-            async with httpx.AsyncClient(base_url=api_base, timeout=60.0) as client:
-                try:
-                    headers = await _login(client, env)
-                    await client.delete(
-                        f"/api/v1/mcp/servers/{server_id}", headers=headers
-                    )
-                except Exception:  # noqa: BLE001 - 清理失败不覆盖原始断言错误
-                    pass
+        # 新增行的清理由 conftest 的 _cleanup_test_data fixture 统一负责
         _kill(extras_proc)
         _kill(as_proc)
 
 
-async def test_manual_token_headers_and_expiry(
-    env: dict[str, str], api_base: str
-) -> None:
+async def test_manual_token_headers_and_expiry(env: dict[str, str], api_base: str) -> None:
     """手动粘贴 Token：注入 Bearer；过期且无刷新路径时显式报错。"""
 
     extras_port = _free_port()
@@ -254,22 +236,12 @@ async def test_manual_token_headers_and_expiry(
             assert saved.json()["authorized"] is True
             assert saved.json()["auth_source"] == "manual"
 
-            assert await _ensure_headers(server_id) == {
-                "Authorization": "Bearer manual-1"
-            }
+            assert await _ensure_headers(server_id) == {"Authorization": "Bearer manual-1"}
 
             # 手动 token 过期且无 refresh_token：显式失败，不静默放行
             await _force_expire_token(server_id)
             with pytest.raises(ValueError, match="过期"):
                 await _ensure_headers(server_id)
     finally:
-        if server_id:
-            async with httpx.AsyncClient(base_url=api_base, timeout=60.0) as client:
-                try:
-                    headers = await _login(client, env)
-                    await client.delete(
-                        f"/api/v1/mcp/servers/{server_id}", headers=headers
-                    )
-                except Exception:  # noqa: BLE001 - 清理失败不覆盖原始断言错误
-                    pass
+        # 新增行的清理由 conftest 的 _cleanup_test_data fixture 统一负责
         _kill(extras_proc)

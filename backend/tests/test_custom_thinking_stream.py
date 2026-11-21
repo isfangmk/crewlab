@@ -31,8 +31,30 @@ def _load_env() -> dict[str, str]:
     return out
 
 
+async def _custom_model() -> str:
+    """从真实配置读 custom 默认模型，不写死（白名单变更时测试自动跟随）。"""
+
+    from sqlalchemy import select
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from app.config import get_settings
+    from app.models.llm import LlmProvider
+
+    engine = create_db_engine(get_settings().database_url)
+    try:
+        async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+            provider = await db.scalar(
+                select(LlmProvider).where(LlmProvider.provider_id == "custom")
+            )
+            if provider is None:
+                pytest.skip("custom provider 未配置，跳过 thinking 校验")
+            return provider.default_model
+    finally:
+        await engine.dispose()
+
+
 async def _one_turn(
-    client: httpx.AsyncClient, *, thinking_enabled: bool
+    client: httpx.AsyncClient, *, thinking_enabled: bool, model: str
 ) -> dict[str, object]:
     cr = await client.post(
         "/api/v1/chat/sessions",
@@ -40,7 +62,7 @@ async def _one_turn(
             "title": f"thinking-test-{thinking_enabled}",
             "provider": "custom",
             # 须在 custom 配置的 models 白名单内（resolve_model 校验）
-            "model": "workbuddy/deepseek-v4.1-flash",
+            "model": model,
             "agent_id": "default",
         },
     )
@@ -149,6 +171,8 @@ async def test_custom_thinking_toggle_controls_thinking_delta() -> None:
         # 下面的「关思考过滤」失去对照组，跳过不假装通过
         pytest.skip("上游未按产品注入形态吐 reasoning_content（网关实现可能已变）")
 
+    model = await _custom_model()
+
     try:
         async with httpx.AsyncClient(base_url=base, timeout=120.0) as client:
             health = await client.get("/healthz")
@@ -159,14 +183,14 @@ async def test_custom_thinking_toggle_controls_thinking_delta() -> None:
 
             # 关思考：即便上游仍吐 reasoning_content，工作台也不得出 thinking_delta
             for _ in range(2):
-                off = await _one_turn(client, thinking_enabled=False)
+                off = await _one_turn(client, thinking_enabled=False, model=model)
                 assert off["thinking_n"] == 0, off
                 assert off["assistant_n"] >= 1, off
 
             # 开思考：上游偶发不吐 reasoning，最多重试 3 次
             on = None
             for _ in range(3):
-                candidate = await _one_turn(client, thinking_enabled=True)
+                candidate = await _one_turn(client, thinking_enabled=True, model=model)
                 on = candidate
                 if int(candidate["thinking_n"]) >= 1:
                     break

@@ -210,16 +210,13 @@ async def test_thinking_segments_persist_in_arrival_order(tmp_path) -> None:
 async def test_thinking_flushes_before_tool_card(tmp_path) -> None:
     """工具边界先落思考段：思考不能插到工具卡后面去。
 
-    工具帧要写观测记录，观测服务走独立会话（真实库）；沿用
-    test_session_stats 的口径：专属 id 进真库、用完即清。
+    工具帧要写观测记录，观测服务走独立会话（真实库）；新增行由 conftest 的
+    _cleanup_test_data fixture 统一清理。
     """
 
     import uuid as _uuid
 
-    from sqlalchemy import delete as sa_delete
-
     from app.config import get_settings
-    from app.models.observation import ObservationToolCall
 
     engine = create_db_engine(get_settings().database_url)
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
@@ -290,20 +287,6 @@ async def test_thinking_flushes_before_tool_card(tmp_path) -> None:
             assert rows[0].content == "调工具前想的"
             assert rows[2].content == "结论"
     finally:
-        async with session_factory() as db:
-            await db.execute(sa_delete(ChatMessage).where(ChatMessage.session_id == sid))
-            await db.execute(
-                sa_delete(ObservationToolCall).where(
-                    ObservationToolCall.trace_id == trace_id
-                )
-            )
-            turn = await db.get(ObservationTurn, trace_id)
-            if turn is not None:
-                await db.delete(turn)
-            session = await db.get(ChatSession, sid)
-            if session is not None:
-                await db.delete(session)
-            await db.commit()
         await engine.dispose()
 
 
@@ -335,6 +318,7 @@ def test_followups_instruction_gating() -> None:
         agent_description="演示",
         persona_instruction="",
         thinking_enabled=False,
+        skills=[],
     )
     root = build_chat_agent(include_followups=True, **common)
     assert "```suggestions" in root.instruction

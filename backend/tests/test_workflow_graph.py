@@ -99,9 +99,7 @@ def test_mcp_node_requires_server_and_tool() -> None:
     with pytest.raises(ValidationError, match="mcp_server"):
         WorkflowNode.model_validate({"id": "tool", "kind": "mcp"})
     with pytest.raises(ValidationError, match="mcp_tool"):
-        WorkflowNode.model_validate(
-            {"id": "tool", "kind": "mcp", "mcp_server": "ops"}
-        )
+        WorkflowNode.model_validate({"id": "tool", "kind": "mcp", "mcp_server": "ops"})
 
 
 def test_non_tool_node_rejects_tool_fields() -> None:
@@ -279,16 +277,12 @@ def test_default_type_mismatch_rejected() -> None:
     """默认值类型不匹配必须拒绝，不能悄悄转换。"""
 
     with pytest.raises(ValidationError) as exc:
-        WorkflowVariable.model_validate(
-            {"name": "n", "type": "number", "default": "5"}
-        )
+        WorkflowVariable.model_validate({"name": "n", "type": "number", "default": "5"})
     assert "数字" in str(exc.value)
 
     # bool 是 int 子类，不能被当成数字
     with pytest.raises(ValidationError):
-        WorkflowVariable.model_validate(
-            {"name": "n", "type": "number", "default": True}
-        )
+        WorkflowVariable.model_validate({"name": "n", "type": "number", "default": True})
 
 
 def test_initial_state_uses_default_for_optional_only() -> None:
@@ -421,7 +415,9 @@ def test_conditional_operators() -> None:
 # ---------------- 节点输入范围 ----------------
 
 
-def _built_node(node_payload: dict, definition: WorkflowDefinition, tools: dict | None = None) -> object:
+def _built_node(
+    node_payload: dict, definition: WorkflowDefinition, tools: dict | None = None
+) -> object:
     """按 kind 构造真实节点实例：输入快照必须由节点自己给出，不能靠猜配置。"""
 
     from app.adk_runtime.workflow_node_impl import NODE_BUILDERS
@@ -459,7 +455,9 @@ def _input_of(
 
 def test_start_node_input_is_submitted_values() -> None:
     definition = WorkflowDefinition.model_validate(_simple_flow())
-    built = _built_node({"id": "start", "kind": "start"}, definition, {"run_values": {"topic": "巡检"}})
+    built = _built_node(
+        {"id": "start", "kind": "start"}, definition, {"run_values": {"topic": "巡检"}}
+    )
     # 开始节点的输入就是这一轮提交的参数，人工节点回填的值同样算在内
     assert built.input_snapshot({}) == {"topic": "巡检"}  # type: ignore[attr-defined]
 
@@ -482,9 +480,7 @@ def test_node_input_is_what_the_node_reads() -> None:
         "topic": "磁盘告警"
     }
     # 固定查询串没读任何变量，输入就是这段查询
-    assert _input_of(_node("kb2", "knowledge", query="固定查询"), state) == {
-        "query": "固定查询"
-    }
+    assert _input_of(_node("kb2", "knowledge", query="固定查询"), state) == {"query": "固定查询"}
     assert _input_of(_node("search", "search", query="{{topic}} 公告"), state) == {
         "topic": "磁盘告警"
     }
@@ -522,9 +518,10 @@ def test_node_input_is_what_the_node_reads() -> None:
     assert _input_of(_node("gate", "approval", prompt="确认 {{topic}}"), state) == {
         "topic": "磁盘告警"
     }
-    assert _input_of(
-        _node("http", "http", method="POST", url="http://ops/{{topic}}"), state
-    ) == {"method": "POST", "topic": "磁盘告警"}
+    assert _input_of(_node("http", "http", method="POST", url="http://ops/{{topic}}"), state) == {
+        "method": "POST",
+        "topic": "磁盘告警",
+    }
     assert _input_of(
         _node("mcp", "mcp", mcp_server="ops", mcp_tool="restart", arguments={"q": "{{topic}}"}),
         state,
@@ -742,26 +739,20 @@ async def _run(definition_payload: dict, values: dict) -> tuple[object, list, ob
     engine, sessionmaker = _new_sessionmaker()
     name = f"__test_wf_{uuid.uuid4().hex[:8]}__"
     async with sessionmaker() as db:
-        row = WorkflowRow(
-            name=name, description="", definition_json=definition.model_dump_json()
-        )
+        row = WorkflowRow(name=name, description="", definition_json=definition.model_dump_json())
         db.add(row)
         await db.commit()
         await db.refresh(row)
-        try:
-            # 这些用例测的是图本身的执行语义，跑草稿即可（临时画布也不需要先发布）
-            run = await workflow_service.execute_run(
-                db,
-                workflow=row,
-                payload=values,
-                triggered_by="test@local",
-                source="draft",
-            )
-            nodes = await workflow_service.list_node_runs(db, run.id)
-            return run, nodes, db
-        finally:
-            await db.delete(row)
-            await db.commit()
+        # 这些用例测的是图本身的执行语义，跑草稿即可（临时画布也不需要先发布）
+        run = await workflow_service.execute_run(
+            db,
+            workflow=row,
+            payload=values,
+            triggered_by="test@local",
+            source="draft",
+        )
+        nodes = await workflow_service.list_node_runs(db, run.id)
+        return run, nodes, db
     await engine.dispose()
 
 
@@ -845,25 +836,19 @@ async def test_stream_events_carry_node_input_and_output() -> None:
         events.append(event)
 
     async with sessionmaker() as db:
-        row = WorkflowRow(
-            name=name, description="", definition_json=definition.model_dump_json()
-        )
+        row = WorkflowRow(name=name, description="", definition_json=definition.model_dump_json())
         db.add(row)
         await db.commit()
         await db.refresh(row)
-        try:
-            run = await workflow_service.execute_run(
-                db,
-                workflow=row,
-                payload={"topic": "磁盘告警"},
-                triggered_by="test@local",
-                source="draft",
-                on_event=collect,
-            )
-            nodes = await workflow_service.list_node_runs(db, run.id)
-        finally:
-            await db.delete(row)
-            await db.commit()
+        run = await workflow_service.execute_run(
+            db,
+            workflow=row,
+            payload={"topic": "磁盘告警"},
+            triggered_by="test@local",
+            source="draft",
+            on_event=collect,
+        )
+        nodes = await workflow_service.list_node_runs(db, run.id)
     await engine.dispose()
 
     assert run.status == "succeeded", run.error
@@ -969,18 +954,14 @@ async def test_waiting_run_emits_pause_event_not_finish() -> None:
         db.add(row)
         await db.commit()
         await db.refresh(row)
-        try:
-            run = await workflow_service.execute_run(
-                db,
-                workflow=row,
-                payload={"x": "v1"},
-                triggered_by="test@local",
-                source="draft",
-                on_event=collect,
-            )
-        finally:
-            await db.delete(row)
-            await db.commit()
+        run = await workflow_service.execute_run(
+            db,
+            workflow=row,
+            payload={"x": "v1"},
+            triggered_by="test@local",
+            source="draft",
+            on_event=collect,
+        )
     await engine.dispose()
 
     assert run.status == "waiting"
@@ -1011,6 +992,7 @@ async def test_node_event_input_hides_internal_bookkeeping() -> None:
 @pytest.mark.asyncio
 async def test_run_waits_at_approval_then_resumes() -> None:
     from app.services.workflow import workflow_service
+
     payload = {
         "nodes": [
             _node("start", "start", variables=[{"name": "x", "required": True}]),
@@ -1037,31 +1019,25 @@ async def test_run_waits_at_approval_then_resumes() -> None:
         db.add(row)
         await db.commit()
         await db.refresh(row)
-        try:
-            run = await workflow_service.execute_run(
-                db,
-                workflow=row,
-                payload={"x": "v1"},
-                triggered_by="test@local",
-                source="draft",
-            )
-            assert run.status == "waiting"
-            # 停在人工节点：文案里的变量要渲染，且下游不得执行
-            assert "v1" in run.output_json
-            before = {n.node_id for n in await workflow_service.list_node_runs(db, run.id)}
-            assert "after" not in before
+        run = await workflow_service.execute_run(
+            db,
+            workflow=row,
+            payload={"x": "v1"},
+            triggered_by="test@local",
+            source="draft",
+        )
+        assert run.status == "waiting"
+        # 停在人工节点：文案里的变量要渲染，且下游不得执行
+        assert "v1" in run.output_json
+        before = {n.node_id for n in await workflow_service.list_node_runs(db, run.id)}
+        assert "after" not in before
 
-            resumed = await workflow_service.resume_run(
-                db, run=run, decision="approve", payload={}
-            )
-            assert resumed.status == "succeeded", resumed.error
-            assert "post-v1" in resumed.output_json
-            after = [n.node_id for n in await workflow_service.list_node_runs(db, run.id)]
-            # 恢复后节点表不重复
-            assert after == ["start", "gate", "after", "end"]
-        finally:
-            await db.delete(row)
-            await db.commit()
+        resumed = await workflow_service.resume_run(db, run=run, decision="approve", payload={})
+        assert resumed.status == "succeeded", resumed.error
+        assert "post-v1" in resumed.output_json
+        after = [n.node_id for n in await workflow_service.list_node_runs(db, run.id)]
+        # 恢复后节点表不重复
+        assert after == ["start", "gate", "after", "end"]
 
 
 @pytest.mark.asyncio
@@ -1096,29 +1072,25 @@ async def test_resume_in_background_records_approved_gate() -> None:
         db.add(row)
         await db.commit()
         await db.refresh(row)
-        try:
-            run = await workflow_service.execute_run(
-                db,
-                workflow=row,
-                payload={"x": "v1"},
-                triggered_by="test@local",
-                source="draft",
-            )
-            assert run.status == "waiting"
+        run = await workflow_service.execute_run(
+            db,
+            workflow=row,
+            payload={"x": "v1"},
+            triggered_by="test@local",
+            source="draft",
+        )
+        assert run.status == "waiting"
 
-            # 后台续跑：只准备状态就返回
-            resumed = await workflow_service.resume_run(
-                db, run=run, decision="approve", payload={}, background=True
-            )
-            assert resumed.status == "running"
+        # 后台续跑：只准备状态就返回
+        resumed = await workflow_service.resume_run(
+            db, run=run, decision="approve", payload={}, background=True
+        )
+        assert resumed.status == "running"
 
-            # 续跑状态已落库：后台任务从这里读回已通过的节点
-            stored = json.loads(resumed.input_json)
-            assert "__approved_gates" in stored
-            assert stored["__approved_gates"] == ["gate"]
-        finally:
-            await db.delete(row)
-            await db.commit()
+        # 续跑状态已落库：后台任务从这里读回已通过的节点
+        stored = json.loads(resumed.input_json)
+        assert "__approved_gates" in stored
+        assert stored["__approved_gates"] == ["gate"]
     await engine.dispose()
 
 
@@ -1150,18 +1122,14 @@ async def _probe(definition_payload: dict, node_id: str, values: dict) -> dict:
         db.add(row)
         await db.commit()
         await db.refresh(row)
-        try:
-            return await workflow_service.run_single_node(
-                db,
-                workflow=row,
-                definition=definition,
-                node_id=node_id,
-                payload=values,
-                triggered_by="test@local",
-            )
-        finally:
-            await db.delete(row)
-            await db.commit()
+        return await workflow_service.run_single_node(
+            db,
+            workflow=row,
+            definition=definition,
+            node_id=node_id,
+            payload=values,
+            triggered_by="test@local",
+        )
     await engine.dispose()
 
 
@@ -1393,36 +1361,30 @@ async def test_resume_twice_keeps_earlier_gate_and_input() -> None:
         db.add(row)
         await db.commit()
         await db.refresh(row)
-        try:
-            run = await workflow_service.execute_run(
-                db,
-                workflow=row,
-                payload={"x": "v1"},
-                triggered_by="test@local",
-                source="draft",
-            )
-            assert run.status == "waiting"
-            assert '"gate": "gate"' in run.output_json
+        run = await workflow_service.execute_run(
+            db,
+            workflow=row,
+            payload={"x": "v1"},
+            triggered_by="test@local",
+            source="draft",
+        )
+        assert run.status == "waiting"
+        assert '"gate": "gate"' in run.output_json
 
-            run = await workflow_service.resume_run(
-                db, run=run, decision="approve", payload={}
-            )
-            # 第一次审批通过后停在人工输入；第一次的审批不能要求重批
-            assert run.status == "waiting", run.error
-            assert '"gate": "note"' in run.output_json
+        run = await workflow_service.resume_run(db, run=run, decision="approve", payload={})
+        # 第一次审批通过后停在人工输入；第一次的审批不能要求重批
+        assert run.status == "waiting", run.error
+        assert '"gate": "note"' in run.output_json
 
-            run = await workflow_service.resume_run(
-                db, run=run, decision="approve", payload={"note": "先摘流量"}
-            )
-            assert run.status == "succeeded", run.error
-            # 人工输入的值要真的带着走完整条链路，而不是被透传节点覆盖
-            assert "先摘流量" in run.output_json
+        run = await workflow_service.resume_run(
+            db, run=run, decision="approve", payload={"note": "先摘流量"}
+        )
+        assert run.status == "succeeded", run.error
+        # 人工输入的值要真的带着走完整条链路，而不是被透传节点覆盖
+        assert "先摘流量" in run.output_json
 
-            nodes = [n.node_id for n in await workflow_service.list_node_runs(db, run.id)]
-            assert nodes == ["start", "gate", "note", "end"]
-        finally:
-            await db.delete(row)
-            await db.commit()
+        nodes = [n.node_id for n in await workflow_service.list_node_runs(db, run.id)]
+        assert nodes == ["start", "gate", "note", "end"]
 
 
 @pytest.mark.asyncio
@@ -1449,9 +1411,7 @@ async def test_passthrough_keeps_submitted_input_value() -> None:
     )
     run_ctx = RunContext(definition=definition, db=cast(Any, None))
     input_node = next(n for n in definition.nodes if n.id == "note")
-    passthrough = PassThroughNode.build(
-        node=input_node, run_ctx=run_ctx, name=input_node.id
-    )
+    passthrough = PassThroughNode.build(node=input_node, run_ctx=run_ctx, name=input_node.id)
     ctx = SimpleNamespace(state={})
 
     keep = await passthrough.execute(ctx=ctx, state={"note": "先摘流量"})
@@ -1552,20 +1512,16 @@ async def test_execute_run_records_source_and_snapshot() -> None:
         db.add(row)
         await db.commit()
         await db.refresh(row)
-        try:
-            run = await workflow_service.execute_run(
-                db,
-                workflow=row,
-                payload={"topic": "巡检"},
-                triggered_by="test@local",
-                source="published",
-            )
-            assert run.status == "succeeded", run.error
-            assert run.workflow_status == "published"
-            # 跑的是快照：prep 节点还在
-            nodes = await workflow_service.list_node_runs(db, run.id)
-            assert [n.node_id for n in nodes] == ["start", "prep", "end"]
-        finally:
-            await db.delete(row)
-            await db.commit()
+        run = await workflow_service.execute_run(
+            db,
+            workflow=row,
+            payload={"topic": "巡检"},
+            triggered_by="test@local",
+            source="published",
+        )
+        assert run.status == "succeeded", run.error
+        assert run.workflow_status == "published"
+        # 跑的是快照：prep 节点还在
+        nodes = await workflow_service.list_node_runs(db, run.id)
+        assert [n.node_id for n in nodes] == ["start", "prep", "end"]
     await engine.dispose()

@@ -56,9 +56,7 @@ async def _login(client: httpx.AsyncClient, env: dict[str, str]) -> dict[str, st
     return {"Authorization": f"Bearer {token}"}
 
 
-async def test_resources_prompts_probe_and_read(
-    api_base: str, env: dict[str, str]
-) -> None:
+async def test_resources_prompts_probe_and_read(api_base: str, env: dict[str, str]) -> None:
     spawned = _spawn_server()
     if spawned is None:
         pytest.skip("本地 MCP Server 子进程起不来")
@@ -105,9 +103,7 @@ async def test_resources_prompts_probe_and_read(
                 assert resources[0]["name"] == "greeting"
                 assert resources[0]["mime_type"] == "text/plain"
                 templates = json.loads(row.resource_templates_cache_json)
-                assert [t["uri_template"] for t in templates] == [
-                    "demo://notes/{note_id}"
-                ]
+                assert [t["uri_template"] for t in templates] == ["demo://notes/{note_id}"]
                 prompts = json.loads(row.prompts_cache_json)
                 assert [p["name"] for p in prompts] == ["summarize"]
                 arg_names = [a["name"] for a in prompts[0]["arguments"]]
@@ -115,9 +111,7 @@ async def test_resources_prompts_probe_and_read(
                 assert prompts[0]["arguments"][0]["required"] is True
 
             # 实时资源清单
-            resp = await client.get(
-                f"/api/v1/mcp/servers/{server_id}/resources", headers=headers
-            )
+            resp = await client.get(f"/api/v1/mcp/servers/{server_id}/resources", headers=headers)
             assert resp.status_code == 200, resp.text
             items = resp.json()["items"]
             assert items[0]["uri"] == "demo://greeting"
@@ -145,9 +139,7 @@ async def test_resources_prompts_probe_and_read(
             assert templates[0]["uri_template"] == "demo://notes/{note_id}"
 
             # 提示词清单与按参取消息
-            resp = await client.get(
-                f"/api/v1/mcp/servers/{server_id}/prompts", headers=headers
-            )
+            resp = await client.get(f"/api/v1/mcp/servers/{server_id}/prompts", headers=headers)
             assert resp.status_code == 200, resp.text
             prompts = resp.json()["items"]
             assert prompts[0]["name"] == "summarize"
@@ -178,15 +170,7 @@ async def test_resources_prompts_probe_and_read(
             )
             assert resp.status_code == 400, resp.text
     finally:
-        if server_id:
-            async with httpx.AsyncClient(base_url=api_base, timeout=60.0) as client:
-                try:
-                    headers = await _login(client, env)
-                    await client.delete(
-                        f"/api/v1/mcp/servers/{server_id}", headers=headers
-                    )
-                except Exception:  # noqa: BLE001 - 清理失败不覆盖原始断言错误
-                    pass
+        # 新增行的清理由 conftest 的 _cleanup_test_data fixture 统一负责
         proc.terminate()
         try:
             proc.wait(timeout=5)

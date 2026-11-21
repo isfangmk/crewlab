@@ -43,6 +43,7 @@ def test_chat_agent_registers_tool_error_callback() -> None:
         agent_description="",
         persona_instruction="",
         thinking_enabled=False,
+        skills=[],
     )
     assert len(agent.canonical_on_tool_error_callbacks) == 1
 

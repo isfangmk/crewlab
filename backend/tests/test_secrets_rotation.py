@@ -10,7 +10,6 @@ import uuid
 
 import httpx
 import pytest
-from sqlalchemy import select
 
 from app.db import create_db_engine
 from tests.conftest import login_access_token
@@ -43,80 +42,74 @@ async def test_rotate_secret_and_export_inventory(env: dict[str, str], api_base:
         secret_id = created.json()["id"]
         assert created.json()["field_keys"] == ["GITHUB_TOKEN", "org"]
 
-        try:
-            health = await client.get("/api/v1/secrets/health", headers=headers)
-            assert health.status_code == 200, health.text
-            item = next(i for i in health.json()["items"] if i["id"] == secret_id)
-            assert item["ok"] is True, item
+        health = await client.get("/api/v1/secrets/health", headers=headers)
+        assert health.status_code == 200, health.text
+        item = next(i for i in health.json()["items"] if i["id"] == secret_id)
+        assert item["ok"] is True, item
 
-            usage = await client.get(f"/api/v1/secrets/{secret_id}/usage", headers=headers)
-            assert usage.status_code == 200, usage.text
-            assert usage.json()["total"] == 0
+        usage = await client.get(f"/api/v1/secrets/{secret_id}/usage", headers=headers)
+        assert usage.status_code == 200, usage.text
+        assert usage.json()["total"] == 0
 
-            # 只换一个字段：未提交的字段必须保持原值（增量轮换）。
-            rotated = await client.post(
-                f"/api/v1/secrets/{secret_id}/rotate",
-                headers=headers,
-                json={"fields": {"GITHUB_TOKEN": "new-token-value"}},
-            )
-            assert rotated.status_code == 200, rotated.text
-            body = rotated.json()
-            assert body["field_keys"] == ["GITHUB_TOKEN", "org"]
-            assert body["updated_at"] >= created.json()["updated_at"]
+        # 只换一个字段：未提交的字段必须保持原值（增量轮换）。
+        rotated = await client.post(
+            f"/api/v1/secrets/{secret_id}/rotate",
+            headers=headers,
+            json={"fields": {"GITHUB_TOKEN": "new-token-value"}},
+        )
+        assert rotated.status_code == 200, rotated.text
+        body = rotated.json()
+        assert body["field_keys"] == ["GITHUB_TOKEN", "org"]
+        assert body["updated_at"] >= created.json()["updated_at"]
 
-            rows = await client.get(
-                "/api/v1/audit",
-                headers=headers,
-                params={"action": "secret.rotate", "resource_id": str(secret_id)},
-            )
-            assert rows.status_code == 200, rows.text
-            items = rows.json()["items"]
-            assert len(items) == 1, items
-            detail = items[0]["detail"]
-            assert detail["name"] == name
-            assert detail["rotated_fields"] == ["GITHUB_TOKEN"]
-            # 审计只记字段名，绝不落新值
-            assert "new-token-value" not in json.dumps(detail, ensure_ascii=False)
+        rows = await client.get(
+            "/api/v1/audit",
+            headers=headers,
+            params={"action": "secret.rotate", "resource_id": str(secret_id)},
+        )
+        assert rows.status_code == 200, rows.text
+        items = rows.json()["items"]
+        assert len(items) == 1, items
+        detail = items[0]["detail"]
+        assert detail["name"] == name
+        assert detail["rotated_fields"] == ["GITHUB_TOKEN"]
+        # 审计只记字段名，绝不落新值
+        assert "new-token-value" not in json.dumps(detail, ensure_ascii=False)
 
-            # 空 fields 显式失败，不能静默当成功
-            empty = await client.post(
-                f"/api/v1/secrets/{secret_id}/rotate",
-                headers=headers,
-                json={"fields": {}},
-            )
-            assert empty.status_code == 400, empty.text
+        # 空 fields 显式失败，不能静默当成功
+        empty = await client.post(
+            f"/api/v1/secrets/{secret_id}/rotate",
+            headers=headers,
+            json={"fields": {}},
+        )
+        assert empty.status_code == 400, empty.text
 
-            unknown = await client.post(
-                "/api/v1/secrets/999999/rotate",
-                headers=headers,
-                json={"fields": {"token": "x"}},
-            )
-            assert unknown.status_code == 404, unknown.text
+        unknown = await client.post(
+            "/api/v1/secrets/999999/rotate",
+            headers=headers,
+            json={"fields": {"token": "x"}},
+        )
+        assert unknown.status_code == 404, unknown.text
 
-            exported = await client.get("/api/v1/secrets/export", headers=headers)
-            assert exported.status_code == 200, exported.text
-            assert exported.headers["content-type"].startswith("text/csv")
-            text = exported.content.decode("utf-8")
-            assert text.startswith("\ufeff")
-            assert "名称,类型,说明,字段" in text
-            assert name in text
-            assert "GITHUB_TOKEN,org" in text
-            # 清单只有元数据：新旧值都不得出现在导出里
-            assert "old-token-value" not in text
-            assert "new-token-value" not in text
+        exported = await client.get("/api/v1/secrets/export", headers=headers)
+        assert exported.status_code == 200, exported.text
+        assert exported.headers["content-type"].startswith("text/csv")
+        text = exported.content.decode("utf-8")
+        assert text.startswith("\ufeff")
+        assert "名称,类型,说明,字段" in text
+        assert name in text
+        assert "GITHUB_TOKEN,org" in text
+        # 清单只有元数据：新旧值都不得出现在导出里
+        assert "old-token-value" not in text
+        assert "new-token-value" not in text
 
-            export_audit = await client.get(
-                "/api/v1/audit",
-                headers=headers,
-                params={"action": "secret.export"},
-            )
-            assert export_audit.status_code == 200, export_audit.text
-            assert export_audit.json()["total"] >= 1
-        finally:
-            deleted = await client.delete(
-                f"/api/v1/secrets/{secret_id}", headers=headers
-            )
-            assert deleted.status_code == 200, deleted.text
+        export_audit = await client.get(
+            "/api/v1/audit",
+            headers=headers,
+            params={"action": "secret.export"},
+        )
+        assert export_audit.status_code == 200, export_audit.text
+        assert export_audit.json()["total"] >= 1
 
 
 @pytest.mark.asyncio
@@ -139,34 +132,30 @@ async def test_secret_rotation_requires_admin(env: dict[str, str], api_base: str
             },
         )
         assert created_user.status_code == 200, created_user.text
-        user_id = created_user.json()["id"]
-        try:
-            login = await client.post(
-                "/api/v1/auth/login", json={"email": email, "password": "view-pass-123"}
-            )
-            assert login.status_code == 200, login.text
-            viewer_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
-            # 元数据只读：MCP 配置需要凭证名，允许登录用户查看名称与字段名。
-            for path in ("/api/v1/secrets", "/api/v1/credential-types"):
-                resp = await client.get(path, headers=viewer_headers)
-                assert resp.status_code == 200, (path, resp.status_code, resp.text)
-            # 健康自检、清单导出、写入动作全部收口到管理员。
-            for path in ("/api/v1/secrets/health", "/api/v1/secrets/export"):
-                resp = await client.get(path, headers=viewer_headers)
-                assert resp.status_code == 403, (path, resp.status_code, resp.text)
-            created_secret = await client.post(
-                "/api/v1/secrets",
-                headers=viewer_headers,
-                json={
-                    "name": f"viewer-{uuid.uuid4().hex[:6]}",
-                    "type": "custom",
-                    "description": "viewer must not create",
-                    "fields": {"token": "x"},
-                },
-            )
-            assert created_secret.status_code == 403, created_secret.text
-        finally:
-            await client.delete(f"/api/v1/users/{user_id}", headers=headers)
+        login = await client.post(
+            "/api/v1/auth/login", json={"email": email, "password": "view-pass-123"}
+        )
+        assert login.status_code == 200, login.text
+        viewer_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        # 元数据只读：MCP 配置需要凭证名，允许登录用户查看名称与字段名。
+        for path in ("/api/v1/secrets", "/api/v1/credential-types"):
+            resp = await client.get(path, headers=viewer_headers)
+            assert resp.status_code == 200, (path, resp.status_code, resp.text)
+        # 健康自检、清单导出、写入动作全部收口到管理员。
+        for path in ("/api/v1/secrets/health", "/api/v1/secrets/export"):
+            resp = await client.get(path, headers=viewer_headers)
+            assert resp.status_code == 403, (path, resp.status_code, resp.text)
+        created_secret = await client.post(
+            "/api/v1/secrets",
+            headers=viewer_headers,
+            json={
+                "name": f"viewer-{uuid.uuid4().hex[:6]}",
+                "type": "custom",
+                "description": "viewer must not create",
+                "fields": {"token": "x"},
+            },
+        )
+        assert created_secret.status_code == 403, created_secret.text
 
 
 @pytest.mark.asyncio
@@ -184,9 +173,7 @@ async def test_settings_snapshot_masks_secrets(env: dict[str, str], api_base: st
 
         # llm 分类里的 *_api_key 必须是 ***，不能出现种子密钥明文
         api_key_rows = [
-            line
-            for line in text.splitlines()
-            if line.startswith("llm,") and "_api_key" in line
+            line for line in text.splitlines() if line.startswith("llm,") and "_api_key" in line
         ]
         if api_key_rows:
             assert all(line.split(",")[2] == "***" for line in api_key_rows), api_key_rows
@@ -276,11 +263,4 @@ async def test_audit_export_redacts_stored_detail(env: dict[str, str], api_base:
             assert audits.status_code == 200, audits.text
             assert audits.json()["total"] >= 1
     finally:
-        async with async_sessionmaker(engine, expire_on_commit=False)() as db:
-            row = await db.scalar(
-                select(AuditLog).where(AuditLog.resource_id == resource_id)
-            )
-            if row is not None:
-                await db.delete(row)
-                await db.commit()
         await engine.dispose()

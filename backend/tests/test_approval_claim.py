@@ -64,8 +64,6 @@ async def test_claim_pending_approval_is_one_shot() -> None:
             await db.refresh(row)
             assert row.status == "approved"
             assert row.decision_reason == "ok"
-            await db.delete(row)
-            await db.commit()
     finally:
         await engine.dispose()
 
@@ -86,8 +84,6 @@ async def test_claim_rejects_already_decided() -> None:
                 db, approval_id=row.id, confirmed=False, reason="再拒一次"
             )
             assert claimed is False
-            await db.delete(row)
-            await db.commit()
     finally:
         await engine.dispose()
 
