@@ -2011,6 +2011,10 @@ export default function ChatThreadPage() {
 
       if (activeSessionRef.current === turnSessionID) {
 
+        // 回合结束统一收口 pending：done 路径已清过，这里兜住 error/stop
+        // 两条不清 pending 的路径，避免建议卡被 !pending 门长期禁用。
+        setMessages((prev) => clearAllPending(prev));
+
         submittingRef.current = false;
 
         setSubmitting(false);

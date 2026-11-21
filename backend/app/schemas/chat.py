@@ -6,6 +6,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+# @ 提及类型的单一来源，供请求校验与后端检索共用，避免两处列表漂移。
+MentionType = Literal["file", "server", "skill", "workflow", "agent", "session"]
+
 
 class PageContextIn(BaseModel):
     """全局助理引用的当前页快照。
@@ -149,7 +152,7 @@ class MentionIn(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    type: Literal["file", "server"] = Field(description="被提及对象类型，只能是 file（文件）或 server（服务）")
+    type: MentionType = Field(description="被提及对象类型，与 MentionType 的六种取值一致")
     id: str = Field(min_length=1, description="被提及对象的 id，后端据此反查真实对象")
     label: str = Field(min_length=1, description="被提及对象的展示名称")
 

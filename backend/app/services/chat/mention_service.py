@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from typing import get_args
 
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,13 +14,12 @@ from app.models.knowledge import KnowledgeDoc
 from app.models.mcp import McpServer
 from app.models.skill import UserSkill
 from app.models.workflow import Workflow
+from app.schemas.chat import MentionType
 
 logger = logging.getLogger(__name__)
 
-# 提及类型：与前端 chat.ts 的 MentionType 对齐
-MENTION_TYPES: frozenset[str] = frozenset(
-    {"file", "server", "skill", "workflow", "agent", "session"}
-)
+# 从请求契约派生提及类型集合，避免检索白名单与校验规则各写一份。
+MENTION_TYPES: frozenset[str] = frozenset(get_args(MentionType))
 MAX_MENTION_RESULTS = 50
 
 
