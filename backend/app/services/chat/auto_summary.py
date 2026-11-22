@@ -78,9 +78,13 @@ def build_summary_prompt(
         for gap in gaps:
             parts.append(f"- {gap}")
     parts.append("")
+    # 尾部要求整理为 markdown 分段：保留 parts.append 的拼接结构与 {cite_note}
+    # 动态占位，只把静态文字拆成主题标题 + 条目，规则原样不增不减。
     parts.append(
-        "请写一段汇总结论：归纳核心结论，最后标注证据缺口。"
-        f"{cite_note}简洁，不要复述执行过程，不要复述完成情况（标题已说明）。"
+        "## 汇总结论要求\n"
+        "- 请写一段汇总结论：归纳核心结论，最后标注证据缺口。\n"
+        f"- {cite_note}\n"
+        "- 简洁，不要复述执行过程，不要复述完成情况（标题已说明）。"
     )
     return [
         {"role": "system", "content": "你是汇总结论撰写者，只输出汇总结论正文。"},

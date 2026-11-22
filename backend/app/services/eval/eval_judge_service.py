@@ -35,12 +35,20 @@ class JudgeDimension:
 def build_judge_prompt(*, rubric: str, case_input: str, output: str, tool_names: list[str]) -> list[dict]:
     """组装裁判消息：系统提示给评分口径，用户消息给被评内容。"""
 
+    # markdown 分段：静态要求按主题组织。rubric 占位与默认值原样保留；
+    # JSON 模板用普通字符串承载，避免 f-string 花括号转义，键名与结构不动，
+    # parse_judge_response 的强校验口径不变。
     system = (
-        "你是评测裁判。请对下面的助理回答质量打分。\n"
-        "评分标准（rubric）：\n"
+        """你是评测裁判。请对下面的助理回答质量打分。
+
+## 评分标准
+- 评分标准（rubric）：
+"""
         f"{rubric if rubric.strip() else '按正确性、完整性、相关性打分。'}\n\n"
-        f"每个维度给 0-{int(MAX_SCORE)} 的整数分，附一句中文理由。\n"
-        "只输出一个 JSON 对象，不要 Markdown 代码块：\n"
+        f"""## 打分与输出要求
+- 每个维度给 0-{int(MAX_SCORE)} 的整数分，附一句中文理由。
+- 只输出一个 JSON 对象，不要 Markdown 代码块：
+"""
         '{"dimensions": [{"dimension": "维度名", "score": 0, "reason": "理由"}]}'
     )
     tools = "、".join(tool_names) if tool_names else "无"
