@@ -5,15 +5,21 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>运行轨迹 · DeepSeek 风格原型</title>
 <style>
-  /* 设计令牌：dsw 低强调锌色系 + color-mix 精神 */
+  /* 设计令牌：对齐正式版的主题 token（明暗各自解析），避免硬编码亮色在浅色下发虚 */
   :root{
+    --accent:#6366f1; --info:#0e7490; --warn:#b45309; --err:#b91c1c; --ok:#047857;
     --bg:#0b0b0e; --panel:#101014; --panel-2:#141419; --line:#232329;
     --line-soft:#1b1b21; --txt:#e7e7ea; --muted:#8b8b96; --dim:#5c5c67;
-    --accent:#6366f1; --accent-soft:color-mix(in srgb,var(--accent) 22%,transparent);
+    --accent-soft:color-mix(in srgb,var(--accent) 22%,transparent);
     --rail:color-mix(in srgb,var(--accent) 22%,transparent);
-    --ok:#4ade80; --warn:#fbbf24; --err:#f87171; --tool:#38bdf8;
     --mono:"SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace;
     --row-h:30px;
+  }
+  /* 浅色主题：与正式版 index.css 的 :root.light token 对齐 */
+  :root.light{
+    --accent:#6d57d9; --info:#0e7490; --warn:#b45309; --err:#b91c1c; --ok:#047857;
+    --bg:#f4f5f8; --panel:#ffffff; --panel-2:#fafafc; --line:#d1d5db;
+    --line-soft:#e2e8f0; --txt:#111827; --muted:#475569; --dim:#64748b;
   }
   *{box-sizing:border-box}
   html,body{height:100%;margin:0}
@@ -68,10 +74,10 @@
   .ov-tracks{flex:1;display:flex;flex-direction:column;justify-content:space-around;position:relative}
   .track{position:relative;height:8px;border-radius:4px;background:var(--line-soft);overflow:hidden}
   .bar{position:absolute;top:0;height:8px;border-radius:4px;cursor:pointer;transition:opacity .12s}
-  .bar.input{background:var(--rail)}
-  .bar.tool{background:var(--tool);opacity:.85}
-  .bar.model{background:linear-gradient(90deg,var(--accent),color-mix(in srgb,var(--accent) 35%,var(--tool)))}
-  .bar.faded{opacity:.18}
+  .bar.input{background:color-mix(in srgb,var(--accent) 40%,transparent)}
+  .bar.model{background:linear-gradient(90deg,var(--accent),color-mix(in srgb,var(--accent) 35%,transparent))}
+  /* 用 info token 而非硬编码亮蓝：明暗主题各自解析，浅色下不发虚 */
+  .bar.tool{background:color-mix(in srgb,var(--info) 85%,transparent)}
 
   /* ---------- 账本表 ---------- */
   .ledger{flex:1;overflow-y:auto;position:relative}
@@ -90,7 +96,8 @@
   .turn.selected::before{width:3px;background:var(--accent)}
   .turn-start{
     position:relative;height:24px;display:flex;align-items:center;
-    padding-left:34px;font-size:10px;color:var(--dim);
+    /* 轮次标签提高对比度与字号：text-faint/10px 在浅色下发虚 */
+    padding-left:34px;font-size:11px;font-weight:500;color:var(--muted);
   }
   .turn-start::before{
     content:"";position:absolute;left:14px;width:10px;height:10px;border-radius:50%;
@@ -102,21 +109,24 @@
   }
   .row:hover{background:var(--panel-2)}
   .row.selected{background:var(--accent-soft)}
-  .row.faded{opacity:.24}
+  /* 选中态只用背景标识，不把其他行/条压灰 */
   .row .c1{
     width:132px;flex:none;padding:4px 12px 4px 34px;display:flex;align-items:center;gap:6px;
+    min-width:0;overflow:hidden;
   }
   .row .c2{padding:4px 12px;min-width:0;flex:1;overflow:hidden}
   .badge{
     font-size:10px;padding:1px 6px;border-radius:4px;border:1px solid var(--line);
-    color:var(--muted);white-space:nowrap;
+    color:var(--muted);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
   }
-  .b-user{color:#c4b5fd;border-color:color-mix(in srgb,#a78bfa 40%,transparent)}
+  /* 徽章颜色走主题 token，明暗主题各自解析 */
+  .b-user{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 40%,transparent)}
   .b-thinking{color:var(--muted)}
   .b-message{color:var(--txt)}
-  .b-tool{color:var(--tool);border-color:color-mix(in srgb,var(--tool) 40%,transparent)}
-  .b-artifact{color:var(--warn)}
+  .b-tool{color:var(--info);border-color:color-mix(in srgb,var(--info) 40%,transparent)}
+  .b-artifact{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 40%,transparent)}
   .b-system{color:var(--dim)}
+  .b-error{color:var(--err);border-color:color-mix(in srgb,var(--err) 40%,transparent)}
   .content{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px}
   .content .name{color:var(--txt)}
   .content .meta{color:var(--dim);font-size:11px;margin-left:8px}
@@ -150,8 +160,8 @@
   <h1>故障诊断 · 会话 #4a740d20</h1>
   <div class="sub">deepseek 风格运行轨迹原型 · 实时事件投影</div>
   <div class="tabs">
-    <div class="tab" onclick="switchTab(this)">对话</div>
-    <div class="tab active" onclick="switchTab(this)">运行轨迹</div>
+    <div class="tab" onclick="switchTab(this,'chat')">对话</div>
+    <div class="tab active" onclick="switchTab(this,'trajectory')">运行轨迹</div>
   </div>
 </div>
 
@@ -204,7 +214,6 @@
       input:{chart:'CPU 与内存对照'},output:{type:'echarts',series:2}},
     {turn:4,id:'d1',kind:'system',label:'完成',text:'done · 4 轮 · 6 工具调用',ok:true,ts:3000,dur:0},
   ];
-  const TOTAL = 3000;
   let selected=null, folded=false, query='';
 
   /* 分类 → 轨道 */
@@ -213,13 +222,21 @@
   function buildTracks(){
     const root=document.getElementById('tracks');
     root.innerHTML='';
+    const timed=EVENTS.filter(e=>e.dur>0);
+    const start=Math.min(...timed.map(e=>e.ts));
+    const end=Math.max(...timed.map(e=>e.ts+e.dur));
+    const span=Math.max(end-start,1);
+    const MIN=1.2;
     ['input','model','tool'].forEach(kind=>{
       const t=document.createElement('div');t.className='track';
-      EVENTS.filter(e=>TRACK_OF[e.kind]===kind && e.dur>0).forEach(e=>{
+      // 所有事件都画条：瞬时事件（user/done）给最小宽度标记，保证三轨都不空。
+      EVENTS.filter(e=>TRACK_OF[e.kind]===kind).forEach(e=>{
         const b=document.createElement('div');
+        const w=Math.min(Math.max((e.dur/span*100),MIN),100);
+        const l=Math.max(0,Math.min(100-w,((e.ts-start)/span)*100));
         b.className='bar '+kind+' bar-'+e.id;
-        b.style.left=(e.ts/TOTAL*100)+'%';
-        b.style.width=Math.max((e.dur/TOTAL*100),1.2)+'%';
+        b.style.left=l+'%';
+        b.style.width=w+'%';
         b.title=e.label;
         b.onclick=()=>select(e.id);
         t.appendChild(b);
@@ -236,7 +253,7 @@
       const wrap=document.createElement('div');
       wrap.className='turn'+(selected&&EVENTS.find(e=>e.id===selected)?.turn===turn?' selected':'');
       const start=document.createElement('div');start.className='turn-start';
-      start.textContent='Round '+turn;
+      start.textContent='轮次 '+turn;
       wrap.appendChild(start);
       EVENTS.filter(e=>e.turn===turn).forEach(e=>{
         const row=document.createElement('div');
@@ -255,21 +272,19 @@
       if(folded && turn!==1) wrap.style.display='none';
       root.appendChild(wrap);
     });
+    // 自动滚到最新轮次
+    const box=document.querySelector('.ledger');
+    if(box) box.scrollTop=box.scrollHeight;
   }
   function hl(s){return s.replace(new RegExp('('+query+')','ig'),'<mark>$1</mark>')}
 
   function select(id){
     selected=id;
     buildLedger();
-    syncFade();
     renderInspector(EVENTS.find(e=>e.id===id));
   }
-  function syncFade(){
-    document.querySelectorAll('.row').forEach(r=>r.classList.toggle('faded',!!selected&&!r.classList.contains('row-'+selected)));
-    document.querySelectorAll('.bar').forEach(b=>b.classList.toggle('faded',!!selected&&!b.classList.contains('bar-'+selected)));
-  }
   function clearSel(){
-    selected=null;buildLedger();syncFade();
+    selected=null;buildLedger();
     document.getElementById('inspector').innerHTML='<div class="empty">选择一条事件查看详情</div>';
   }
   function renderInspector(e){
@@ -290,7 +305,24 @@
   function esc(s){return String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))}
   function applySearch(){query=document.getElementById('search').value.trim().toLowerCase();buildLedger()}
   function toggleFold(){folded=!folded;document.getElementById('foldBtn').classList.toggle('on',folded);buildLedger()}
-  function switchTab(el){document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));el.classList.add('active')}
+  function switchTab(el,which){
+    document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));
+    el.classList.add('active');
+    const body=document.querySelector('.body');
+    const toolbar=document.querySelector('.toolbar');
+    const chat=document.getElementById('chatStub');
+    if(which==='chat'){
+      body.style.display='none'; toolbar.style.display='none';
+      if(!chat){
+        const d=document.createElement('div');d.id='chatStub';d.className='empty';
+        d.style.flex='1';d.textContent='对话视图（原型只演示运行轨迹；正式版此处为消息列表）';
+        document.body.appendChild(d);
+      } else chat.style.display='';
+    }else{
+      body.style.display=''; toolbar.style.display='';
+      if(chat) chat.style.display='none';
+    }
+  }
 
   buildTracks();buildLedger();
 </script>
