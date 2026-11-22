@@ -1,4 +1,4 @@
-// 图表锚点解析：按 [[图:关键词]] 把图表插到正文对应段落，未匹配的兜底末尾。
+// 图表锚点解析：按 [[图:关键词]] 把图表插到正文对应段落，无锚点则不渲染图表。
 import { describe, expect, it } from 'vitest';
 import { segmentBodyWithCharts } from '@/lib/chartAnchors';
 
@@ -11,7 +11,8 @@ const arts = [
 describe('segmentBodyWithCharts', () => {
   it('把锚点替换为标题命中的图表段', () => {
     const segs = segmentBodyWithCharts('先看速率。\n[[图:异常状态码速率]]\n再看水位。', arts);
-    expect(segs.map((s) => s.type)).toEqual(['text', 'chart', 'text', 'chart', 'chart']);
+    // 只有锚点命中的那张图出现在对应段落，其余产出物不再兜底堆到末尾
+    expect(segs.map((s) => s.type)).toEqual(['text', 'chart', 'text']);
     const charts = segs.filter((s) => s.type === 'chart');
     expect(charts[0]).toMatchObject({ artifact: { title: '支付异常状态码速率（近1h）' } });
   });
@@ -21,12 +22,11 @@ describe('segmentBodyWithCharts', () => {
       'A[[图:水位]]B[[图:慢查询]]C',
       arts,
     );
-    const charts = segs.filter((s) => s.type === 'chart');
-    // 两个锚点各取一张，未用的第 1 张兜底到末尾
-    expect(charts.map((s: any) => s.artifact.title)).toEqual([
+    // 两个锚点各取一张；第三张无锚点引用，不渲染
+    expect(segs.map((s) => s.type)).toEqual(['text', 'chart', 'text', 'chart', 'text']);
+    expect(segs.filter((s) => s.type === 'chart').map((s: any) => s.artifact.title)).toEqual([
       '各环节水位与告警阈值对比',
       '慢查询速率趋势',
-      '支付异常状态码速率（近1h）',
     ]);
   });
 
@@ -49,15 +49,13 @@ describe('segmentBodyWithCharts', () => {
     expect(segs.every((s) => s.type === 'text')).toBe(true);
   });
 
-  it('没有锚点时全部产出物按原顺序追加末尾', () => {
+  it('没有锚点时不渲染任何产出物，位置由模型写的锚点决定', () => {
     const segs = segmentBodyWithCharts('纯文字正文', arts);
-    expect(segs[0]).toEqual({ type: 'text', text: '纯文字正文' });
-    expect(segs.slice(1).map((s: any) => s.artifact.title)).toEqual(arts.map((a) => a.title));
+    expect(segs).toEqual([{ type: 'text', text: '纯文字正文' }]);
   });
 
-  it('空正文只有产出物段', () => {
+  it('空正文不渲染产出物', () => {
     const segs = segmentBodyWithCharts('', arts);
-    expect(segs.every((s) => s.type === 'chart')).toBe(true);
-    expect(segs).toHaveLength(3);
+    expect(segs).toHaveLength(0);
   });
 });

@@ -28,7 +28,7 @@ function keywordMatches(keyword: string, title: string): boolean {
  *
  * - 每个锚点按关键词匹配一个标题命中的、尚未使用的产出物（按出现顺序）；
  * - 匹配不到就把锚点原文保留在文本里，不吞内容；
- * - 未被任何锚点使用的产出物按原顺序追加到末尾，保证旧行为兜底。
+ * - 没有锚点就没有图表段：图表位置完全由模型写的锚点决定，代码不猜、不兜底。
  */
 export function segmentBodyWithCharts<T extends { title?: string }>(
   body: string,
@@ -60,8 +60,5 @@ export function segmentBodyWithCharts<T extends { title?: string }>(
   if (cursor < body.length) {
     segments.push({ type: 'text', text: body.slice(cursor) });
   }
-  artifacts.forEach((artifact, i) => {
-    if (!used.has(i)) segments.push({ type: 'chart', artifact });
-  });
   return segments;
 }

@@ -481,7 +481,7 @@ function AssistantBubble({ message, onConfirmConfigDraft, followupsActive, onUse
           className={cn('md-body text-zinc-100', isSummary && 'border-t-2 border-accent/70 pt-2.5')}
         >
           {chartArtifacts.length > 0 ? (
-            // 正文按 [[图:关键词]] 锚点把图表插到对应段落，未命中的兜底末尾
+            // 图表只在模型写的 [[图:关键词]] 锚点位置出现，无锚点则不渲染
             chartSegments.map((seg, i) =>
               seg.type === 'text' ? (
                 seg.text.trim() !== '' && (

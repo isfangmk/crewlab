@@ -973,7 +973,7 @@ describe('MessageBubble 失败工具原始错误', () => {
 });
 
 describe('MessageBubble plan summary inline artifact', () => {
-  it('renders the chart from a summary message single tool_call', () => {
+  it('renders the chart at the model-written anchor in a summary message', () => {
     const toolCall: ToolCallSummary = {
       id: 'summary-py-plan-1',
       name: 'run_python',
@@ -992,15 +992,47 @@ describe('MessageBubble plan summary inline artifact', () => {
       },
     };
 
-    render(<MessageBubble message={{
+    const { container } = render(<MessageBubble message={{
       id: 'auto-summary-plan-1',
+      role: 'assistant',
+      kind: 'message',
+      content: '计划执行已全部完成 · 2 步收口\n\n7 个工作流共 22 节点。\n[[图:节点数与连线数]]\n\n以上为全图汇总。',
+      tool_call: toolCall,
+    }} />);
+
+    expect(screen.getByText('各工作流节点数与连线数对比')).toBeInTheDocument();
+    // 锚点已被图表替换，不残留为正文文本；位置由锚点决定
+    expect(container.textContent).not.toContain('[[图:');
+  });
+
+  it('does not render charts without anchors, even when artifacts exist', () => {
+    const toolCall: ToolCallSummary = {
+      id: 'summary-py-plan-2',
+      name: 'run_python',
+      status: 'success',
+      arguments: {},
+      result: {
+        artifacts: [
+          {
+            id: 'artifact-2',
+            kind: 'chart',
+            title: '各工作流节点数与连线数对比',
+            mime: 'application/json',
+            payload: { xAxis: { type: 'category' }, series: [] },
+          },
+        ],
+      },
+    };
+
+    render(<MessageBubble message={{
+      id: 'auto-summary-plan-2',
       role: 'assistant',
       kind: 'message',
       content: '计划执行已全部完成 · 2 步收口\n\n7 个工作流共 22 节点。',
       tool_call: toolCall,
     }} />);
 
-    expect(screen.getByText('各工作流节点数与连线数对比')).toBeInTheDocument();
+    expect(screen.queryByText('各工作流节点数与连线数对比')).not.toBeInTheDocument();
   });
 });
 
