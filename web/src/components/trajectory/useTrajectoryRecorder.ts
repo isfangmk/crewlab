@@ -21,8 +21,6 @@ import type { TrajectoryEvent } from './trajectoryTypes';
 
 /** 相邻事件的合成时间间隔（ms），仅作时间轴坐标，不是真实耗时。 */
 const STEP_MS = 400;
-/** 文本/思考事件的合成条宽，保证时间轴上可见。 */
-const TEXT_DURATION_MS = 220;
 
 export function useTrajectoryRecorder() {
   const [events, setEvents] = useState<TrajectoryEvent[]>([]);
@@ -93,7 +91,6 @@ export function useTrajectoryRecorder() {
       const ts = nextTs();
       const start = msgStartRef.current[key] ?? ts;
       msgStartRef.current[key] = start;
-      const durationMs = Math.max(ts - start + TEXT_DURATION_MS, TEXT_DURATION_MS);
       upsert(
         {
           key,
@@ -102,14 +99,12 @@ export function useTrajectoryRecorder() {
           wallTime: wall(),
           type,
           text: e.delta,
-          durationMs: TEXT_DURATION_MS,
           messageId: e.message_id,
         },
         (cur) => ({
           ...cur,
           type,
           text: `${cur.text ?? ''}${e.delta}`,
-          durationMs,
           ts: start,
         }),
       );
@@ -235,7 +230,6 @@ export function useTrajectoryRecorder() {
         upsert({
           key: `msg:${m.id}`, id: m.id, ts: nextTs(), wallTime: wall(m.created_at), type,
           text: m.content, messageId: m.id,
-          durationMs: TEXT_DURATION_MS,
         });
       }
     }
