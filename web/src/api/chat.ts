@@ -550,6 +550,8 @@ export type AssistantDeltaStreamEvent = {
   message_id: string;
   delta: string;
   partial?: boolean;
+  /** 自该气泡首帧起的真实流入时长（ms），后端 monotonic 计时。 */
+  elapsed_ms?: number;
 };
 
 export type UserMessageStreamEvent = {

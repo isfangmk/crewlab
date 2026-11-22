@@ -126,10 +126,12 @@ describe('formatTimestamp / statusOf', () => {
       .toBe('2026/01/05 09:07:03');
   });
 
-  it('状态：纯文本事件无状态；工具/完成/错误有状态', () => {
+  it('状态：用户输入无状态；文本流式有状态；工具/完成/错误有状态', () => {
     expect(statusOf(ev({ key: 'x', type: 'user' }))).toBe(null);
-    expect(statusOf(ev({ key: 'x', type: 'thinking' }))).toBe(null);
-    expect(statusOf(ev({ key: 'x', type: 'assistant', durationMs: 220 }))).toBe(null);
+    // 思考/正文：显式 running/success/error（流入中/收口）优先透出
+    expect(statusOf(ev({ key: 'x', type: 'thinking', status: 'running' }))).toBe('running');
+    expect(statusOf(ev({ key: 'x', type: 'assistant', status: 'success' }))).toBe('success');
+    expect(statusOf(ev({ key: 'x', type: 'assistant', status: 'error' }))).toBe('error');
     expect(statusOf(ev({ key: 'x', type: 'tool', status: 'timeout', durationMs: 1 }))).toBe('timeout');
     expect(statusOf(ev({ key: 'x', type: 'error' }))).toBe('error');
     expect(statusOf(ev({ key: 'x', type: 'done' }))).toBe('success');
@@ -163,8 +165,9 @@ describe('matchesTrajectoryFilter', () => {
   it('按状态过滤', () => {
     expect(events.filter((e) => matchesTrajectoryFilter(e, f({ status: 'error' }))).map((e) => e.key))
       .toEqual(['t1']);
+    // t2 工具成功；a 正文带 durationMs 且无显式状态 → 推导为 success
     expect(events.filter((e) => matchesTrajectoryFilter(e, f({ status: 'success' }))).map((e) => e.key))
-      .toEqual(['t2']);
+      .toEqual(['t2', 'a']);
   });
 
   it('按时间范围过滤（自定义 from/to，真实发生时间）', () => {

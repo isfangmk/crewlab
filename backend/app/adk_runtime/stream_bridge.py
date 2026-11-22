@@ -84,6 +84,9 @@ class _TurnBuffer:
     pending_tool_args: dict[str, dict[str, Any]] = field(default_factory=dict)
     # tool_call_id → monotonic 起点，用于统计耗时
     pending_tool_started_at: dict[str, float] = field(default_factory=dict)
+    # 正文/思考气泡的 monotonic 起点：首帧 delta 时置位，帧内带 elapsed_ms 供前端算流入耗时
+    answer_started_at: float | None = None
+    thinking_started_at: float | None = None
 
 
 def _answer_text_from_content(content: types.Content | None) -> str:
@@ -149,12 +152,16 @@ def _answer_delta_frame(buf: _TurnBuffer, text: str, *, is_partial: bool) -> Sse
         buf.final_partial_seen = True
     buf.answer_streamed_in_bubble = True
     buf.had_answer_text = True
+    now = time.monotonic()
+    if buf.answer_started_at is None:
+        buf.answer_started_at = now
     return SseFrame(
         event="assistant_delta",
         data={
             "message_id": buf.assistant_message_id,
             "delta": text,
             "partial": is_partial,
+            "elapsed_ms": round((now - buf.answer_started_at) * 1000),
         },
     )
 
@@ -174,12 +181,16 @@ def _thought_delta_frame(
         return None
     if is_partial:
         buf.final_thought_partial_seen = True
+    now = time.monotonic()
+    if buf.thinking_started_at is None:
+        buf.thinking_started_at = now
     return SseFrame(
         event="thinking_delta",
         data={
             "message_id": buf.thinking_message_id,
             "delta": text,
             "partial": is_partial,
+            "elapsed_ms": round((now - buf.thinking_started_at) * 1000),
         },
     )
 
@@ -192,9 +203,11 @@ def _begin_tool_cards(buf: _TurnBuffer) -> None:
     buf.assistant_message_id = str(uuid4())
     buf.answer_streamed_in_bubble = False
     buf.final_partial_seen = False
+    buf.answer_started_at = None
     # 新气泡后思考另起一段，避免工具后的推理叠进工具前的思考卡
     buf.thinking_message_id = str(uuid4())
     buf.final_thought_partial_seen = False
+    buf.thinking_started_at = None
 
 
 def _tool_start_frame(

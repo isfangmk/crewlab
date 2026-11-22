@@ -57,4 +57,65 @@ describe('useTrajectoryRecorder 去重', () => {
     expect(msgs).toHaveLength(1);
     expect(msgs[0].text).toBe('已在库，流式追加');
   });
+
+  it('历史 seed 的文本消息显式收口为 success，不显示进行中', () => {
+    const { result } = renderHook(() => useTrajectoryRecorder());
+    act(() => {
+      result.current.seedFromMessages([
+        { id: 'a1', role: 'assistant', kind: 'message', content: '正文' },
+        { id: 't1', role: 'assistant', kind: 'thinking', content: '思考' },
+      ]);
+    });
+    const texts = result.current.events.filter((e) => e.type === 'assistant' || e.type === 'thinking');
+    expect(texts).toHaveLength(2);
+    expect(texts.every((e) => e.status === 'success')).toBe(true);
+  });
+});
+
+describe('useTrajectoryRecorder 文本流式耗时与状态', () => {
+  const done = {
+    session_id: 's',
+    assistant_message: { id: 'a1', content: '', created_at: '' },
+    tool_calls: [],
+    usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+    iterations: 1,
+    duration_ms: 7343,
+  };
+
+  it('delta 合并后端 elapsed_ms：首帧 0、后续递增，流入中状态为 running', () => {
+    const { result } = renderHook(() => useTrajectoryRecorder());
+    act(() => {
+      result.current.recordDelta({ message_id: 'a1', delta: '你', elapsed_ms: 0 }, 'assistant');
+      result.current.recordDelta({ message_id: 'a1', delta: '好', elapsed_ms: 120 }, 'assistant');
+    });
+    const msg = result.current.events.find((e) => e.type === 'assistant');
+    expect(msg?.text).toBe('你好');
+    expect(msg?.durationMs).toBe(120);
+    expect(msg?.status).toBe('running');
+  });
+
+  it('done 收口本轮所有流入文本为 success', () => {
+    const { result } = renderHook(() => useTrajectoryRecorder());
+    act(() => {
+      result.current.recordDelta({ message_id: 't1', delta: '思考', elapsed_ms: 30 }, 'thinking');
+      result.current.recordDelta({ message_id: 'a1', delta: '正文', elapsed_ms: 90 }, 'assistant');
+      result.current.recordDone(done);
+    });
+    const texts = result.current.events.filter((e) => e.type === 'thinking' || e.type === 'assistant');
+    expect(texts).toHaveLength(2);
+    expect(texts.every((e) => e.status === 'success')).toBe(true);
+    // 耗时定格在最后一帧
+    expect(texts.find((e) => e.type === 'thinking')?.durationMs).toBe(30);
+    expect(texts.find((e) => e.type === 'assistant')?.durationMs).toBe(90);
+  });
+
+  it('error 收口本轮所有流入文本为 error', () => {
+    const { result } = renderHook(() => useTrajectoryRecorder());
+    act(() => {
+      result.current.recordDelta({ message_id: 'a1', delta: '正文', elapsed_ms: 50 }, 'assistant');
+      result.current.finalizeStreamingText('error');
+    });
+    const msg = result.current.events.find((e) => e.type === 'assistant');
+    expect(msg?.status).toBe('error');
+  });
 });

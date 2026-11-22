@@ -2033,11 +2033,17 @@ export default function ChatThreadPage() {
 
       if (ac.signal.aborted || (err as Error).name === 'AbortError') {
 
+        // 手动中断：文本气泡不再流入，按与 turn_done 一致的语义收口为成功（内容已持久化）。
+        if (activeSessionRef.current === turnSessionID) traj.finalizeStreamingText('success');
+
         return false;
 
       }
 
       if (activeSessionRef.current !== turnSessionID) return false;
+
+      // 所有失败路径（含 onError 抛出的）在此单点收口文本气泡状态。
+      traj.finalizeStreamingText('error');
 
       const msg = (err as Error).message || tr('请求失败', 'Request failed');
 

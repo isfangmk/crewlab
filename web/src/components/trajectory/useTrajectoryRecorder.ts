@@ -98,12 +98,17 @@ export function useTrajectoryRecorder() {
           ts: start,
           wallTime: wall(),
           type,
+          status: 'running',
+          durationMs: e.elapsed_ms,
           text: e.delta,
           messageId: e.message_id,
         },
         (cur) => ({
           ...cur,
           type,
+          // 流入中：状态进行中；耗时取后端最新 elapsed_ms（首帧为 0）。
+          status: 'running',
+          durationMs: e.elapsed_ms ?? cur.durationMs,
           text: `${cur.text ?? ''}${e.delta}`,
           ts: start,
         }),
@@ -182,8 +187,22 @@ export function useTrajectoryRecorder() {
     });
   }, [upsert, nextTs]);
 
+  /**
+   * 文本气泡终态收口：把仍在流入（status=running）的思考/正文统一改为终态。
+   * 历史 seed / 已完成的气泡不带 running，不会被误伤。
+   */
+  const finalizeStreamingText = useCallback((status: 'success' | 'error') => {
+    setEvents((prev) => prev.map((e) =>
+      (e.type === 'thinking' || e.type === 'assistant') && e.status === 'running'
+        ? { ...e, status }
+        : e,
+    ));
+  }, []);
+
   const recordDone = useCallback(
     (reply: PostMessageResponse | undefined) => {
+      // done 帧到达：本轮文本气泡流入结束，耗时定格在最后一帧 elapsed_ms，状态收口成功。
+      finalizeStreamingText('success');
       const key = `done:${seqRef.current}`;
       const duration = reply?.duration_ms ?? undefined;
       upsert({
@@ -197,7 +216,7 @@ export function useTrajectoryRecorder() {
         durationMs: duration,
       });
     },
-    [upsert, nextTs],
+    [upsert, nextTs, finalizeStreamingText],
   );
 
   /** 历史消息 seed：只补 knownKeysRef 里没有的 key，不覆盖实时已合并的内容。 */
@@ -229,6 +248,8 @@ export function useTrajectoryRecorder() {
         const type = m.kind === 'thinking' ? 'thinking' : 'assistant';
         upsert({
           key: `msg:${m.id}`, id: m.id, ts: nextTs(), wallTime: wall(m.created_at), type,
+          // 历史消息已落库、流入结束，显式收口为 success，不显示进行中。
+          status: 'success',
           text: m.content, messageId: m.id,
         });
       }
@@ -244,6 +265,7 @@ export function useTrajectoryRecorder() {
     recordToolEnd,
     recordArtifact,
     recordDone,
+    finalizeStreamingText,
     seedFromMessages,
   };
 }

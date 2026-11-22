@@ -125,12 +125,12 @@ export function formatTimestamp(e: TrajectoryEvent): string {
 }
 
 /**
- * 事件状态：只有执行类事件（工具 / 完成 / 错误）有状态语义。
- * 用户输入、思考、正文是纯文本事件，没有成功/失败概念，返回 null（账本状态列留空）。
- * 显式 status 优先；工具无耗时视为 running，其余成功。
+ * 事件状态：流式文本（思考/正文）有进行中/成功/失败语义，用户输入没有。
+ * 显式 status 优先（recorder 在流入中置 running、done/error 收口）；
+ * 否则 error/done 由类型推导，工具无耗时视为 running、其余成功。
  */
 export function statusOf(e: TrajectoryEvent): TrajectoryStatus | null {
-  if (e.type === 'user' || e.type === 'thinking' || e.type === 'assistant') return null;
+  if (e.type === 'user') return null;
   if (e.status) return e.status;
   if (e.type === 'error') return 'error';
   if (e.type === 'done') return 'success';
