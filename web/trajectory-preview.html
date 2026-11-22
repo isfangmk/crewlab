@@ -249,13 +249,17 @@
     const root=document.getElementById('ledger');
     root.innerHTML='';
     const turns=[...new Set(EVENTS.map(e=>e.turn))];
+    // 搜索真正过滤：只显示命中事件与含命中事件的轮次（与正式版一致）。
+    const match=e=>!query||(e.label+e.text).toLowerCase().includes(query);
     turns.forEach(turn=>{
+      const matched=EVENTS.filter(e=>e.turn===turn&&match(e));
+      if(matched.length===0) return;
       const wrap=document.createElement('div');
       wrap.className='turn'+(selected&&EVENTS.find(e=>e.id===selected)?.turn===turn?' selected':'');
       const start=document.createElement('div');start.className='turn-start';
       start.textContent='轮次 '+turn;
       wrap.appendChild(start);
-      EVENTS.filter(e=>e.turn===turn).forEach(e=>{
+      matched.forEach(e=>{
         const row=document.createElement('div');
         row.className='row row-'+e.id+(selected===e.id?' selected':'');
         row.onclick=()=>select(e.id);

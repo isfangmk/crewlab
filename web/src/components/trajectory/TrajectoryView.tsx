@@ -20,6 +20,7 @@ type Props = {
 export function TrajectoryView({ events }: Props) {
   const { tr: t } = useI18n();
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
 
   const turns = useMemo(() => groupByTurns(events), [events]);
   const bars = useMemo(() => buildTimelineBars(events), [events]);
@@ -33,6 +34,13 @@ export function TrajectoryView({ events }: Props) {
   return (
     <div className="traj-view">
       <div className="traj-toolbar">
+        <input
+          className="traj-search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder={t('搜索事件 / 工具…', 'Search events / tools…')}
+          aria-label={t('搜索事件', 'Search events')}
+        />
         <span className="traj-stat">
           {turns.length} {t('轮', 'rounds')} · {events.length} {t('事件', 'events')} · {toolCount} {t('工具', 'tools')}
         </span>
@@ -52,7 +60,7 @@ export function TrajectoryView({ events }: Props) {
           <TrajectoryLedger
             turns={turns}
             selectedKey={selectedKey}
-            query=""
+            query={query}
             onSelect={(e) => setSelectedKey(e.key)}
             t={t}
           />

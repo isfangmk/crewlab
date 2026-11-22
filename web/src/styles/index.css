@@ -1082,6 +1082,7 @@ html.light .og-chip[data-tone="accent"] { color: rgb(67 56 202); }
 .traj-view { @apply flex h-full min-h-0 w-full flex-col bg-bg text-text; font-size: 12px; }
   .traj-toolbar { @apply flex shrink-0 items-center gap-2 border-b border-border px-4 py-2; }
   .traj-toolbar-spacer { @apply flex-1; }
+  .traj-search { @apply rounded-md border border-border bg-bg px-2.5 py-1 text-[11px] text-text outline-none placeholder:text-text-faint focus:border-accent; }
   .traj-stat { @apply text-[11px] text-text-faint; font-variant-numeric: tabular-nums; }
   .traj-chip { @apply rounded-full border border-border px-3 py-1 text-[11px] text-text-muted transition-colors hover:border-text-faint hover:text-text; }
 
@@ -1139,6 +1140,11 @@ html.light .og-chip[data-tone="accent"] { color: rgb(67 56 202); }
   .traj-insp-title-text { @apply min-w-0 flex-1 truncate; }
   .traj-insp-close { @apply border-0 bg-transparent text-lg leading-none text-text-faint hover:text-text; }
   .traj-insp-id { @apply mt-1 break-all text-[10px] text-text-faint; font-variant-numeric: tabular-nums; }
+  /* 检查器三页签（详情 / 输入输出 / 原始）；button 需重置默认边框与背景 */
+  .traj-insp-tabs { @apply flex shrink-0 gap-0.5 border-b border-border px-2.5; }
+  .traj-insp-tab { @apply cursor-pointer border-0 border-b-2 border-transparent bg-transparent px-2.5 py-2 text-[11px] text-text-muted; }
+  .traj-insp-tab:hover { color: rgb(var(--text)); }
+  .traj-insp-tab.active { @apply border-accent text-text; }
   .traj-insp-body { @apply min-h-0 flex-1 overflow-auto px-3.5 py-3 text-xs; }
   .traj-insp-hint { @apply mt-2 text-text-faint; }
   .traj-kv { @apply mb-3 grid grid-cols-[80px_1fr] gap-x-2.5 gap-y-1.5; }

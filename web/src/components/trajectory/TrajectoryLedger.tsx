@@ -28,7 +28,13 @@ function highlight(text: string, q: string) {
 }
 
 export function TrajectoryLedger({ turns, selectedKey, query, onSelect, t }: Props) {
-  const q = query.trim();
+  const q = query.trim().toLowerCase();
+  // 搜索真正过滤：只保留命中事件与含命中事件的轮次，空查询显示全部。
+  const match = (e: TrajectoryEvent) =>
+    !q || `${kindLabel(e)} ${e.text ?? ''} ${e.title ?? ''} ${e.name ?? ''}`.toLowerCase().includes(q);
+  const visibleTurns = turns
+    .map((turn) => ({ ...turn, events: turn.events.filter(match) }))
+    .filter((turn) => turn.events.length > 0);
   // 新事件到达时自动滚到最新轮次（事件总数变化才触发，选行/折叠不打断）。
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const eventCount = turns.reduce((n, turn) => n + turn.events.length, 0);
@@ -42,7 +48,12 @@ export function TrajectoryLedger({ turns, selectedKey, query, onSelect, t }: Pro
         <div className="traj-col-key">{t('事件', 'Event')}</div>
         <div className="traj-col-content">{t('内容', 'Content')}</div>
       </div>
-      {turns.map((turn) => (
+      {visibleTurns.length === 0 && (
+        <div className="traj-insp-hint" style={{ padding: 16 }}>
+          {t('没有匹配的事件', 'No matching events')}
+        </div>
+      )}
+      {visibleTurns.map((turn) => (
         <div
           className={`traj-turn${selectedKey && turn.events.some((e) => e.key === selectedKey) ? ' traj-turn-selected' : ''}`}
           key={turn.index}
