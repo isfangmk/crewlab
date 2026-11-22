@@ -40,7 +40,7 @@ export function TrajectoryInspector({ event, onClose, t }: Props) {
   const hasIO = event.input != null || event.output != null;
   const tabs: { key: Tab; label: string }[] = [
     { key: 'detail', label: t('详情', 'Details') },
-    { key: 'io', label: t('输入输出', 'Input / Output') },
+    { key: 'io', label: t('输入/输出', 'Input / Output') },
     { key: 'raw', label: t('原始', 'Raw') },
   ];
 
