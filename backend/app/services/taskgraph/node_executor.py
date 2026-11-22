@@ -124,7 +124,10 @@ async def execute_node(
         target = node.target
         instruction = node.instruction
         tools = tuple(json.loads(node.tools_json or "[]"))
-        skills = tuple(json.loads(node.skills_json or "[]"))
+        # skills 留空传 None = 继承助理自带技能；显式声明才按 key 覆盖（空数组表示不挂）。
+        # 传 tuple() 会走 resolve_skills([]) 覆盖成空，导致助理默认技能被吞掉。
+        skills_raw = json.loads(node.skills_json or "[]")
+        skills = tuple(skills_raw) if skills_raw else None
         prior_context = _build_prior_context(node, all_nodes)
         prompt = build_node_prompt(
             question=question,

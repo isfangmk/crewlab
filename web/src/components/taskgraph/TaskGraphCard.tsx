@@ -380,7 +380,7 @@ export function TaskGraphCard({
               <dd className="text-zinc-200">
                 {selectedNode.tools.length > 0
                   ? selectedNode.tools.join(', ')
-                  : tr('由助理自带口径决定', 'Determined by the assistant')}
+                  : tr('助理自带工具', 'Assistant default tools')}
               </dd>
             </div>
             <div>

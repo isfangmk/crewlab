@@ -415,7 +415,7 @@ function NodeRow({
               <span className="text-zinc-200">
                 {node.tools.length > 0
                   ? node.tools.join(', ')
-                  : tr('由助理自带口径决定', 'Determined by the assistant')}
+                  : tr('助理自带工具', 'Assistant default tools')}
               </span>
             </div>
             {node.instruction && (
