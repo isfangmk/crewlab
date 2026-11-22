@@ -124,8 +124,13 @@ export function formatTimestamp(e: TrajectoryEvent): string {
     `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
-/** 事件状态：显式 status 优先，error 类型归 error，无耗时且非终态归 running，其余成功。 */
-export function statusOf(e: TrajectoryEvent): TrajectoryStatus {
+/**
+ * 事件状态：只有执行类事件（工具 / 完成 / 错误）有状态语义。
+ * 用户输入、思考、正文是纯文本事件，没有成功/失败概念，返回 null（账本状态列留空）。
+ * 显式 status 优先；工具无耗时视为 running，其余成功。
+ */
+export function statusOf(e: TrajectoryEvent): TrajectoryStatus | null {
+  if (e.type === 'user' || e.type === 'thinking' || e.type === 'assistant') return null;
   if (e.status) return e.status;
   if (e.type === 'error') return 'error';
   if (e.type === 'done') return 'success';

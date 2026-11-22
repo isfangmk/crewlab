@@ -126,7 +126,10 @@ describe('formatTimestamp / statusOf', () => {
       .toBe('2026/01/05 09:07:03');
   });
 
-  it('状态：显式优先；error 类型→error，done→success，无耗时→running', () => {
+  it('状态：纯文本事件无状态；工具/完成/错误有状态', () => {
+    expect(statusOf(ev({ key: 'x', type: 'user' }))).toBe(null);
+    expect(statusOf(ev({ key: 'x', type: 'thinking' }))).toBe(null);
+    expect(statusOf(ev({ key: 'x', type: 'assistant', durationMs: 220 }))).toBe(null);
     expect(statusOf(ev({ key: 'x', type: 'tool', status: 'timeout', durationMs: 1 }))).toBe('timeout');
     expect(statusOf(ev({ key: 'x', type: 'error' }))).toBe('error');
     expect(statusOf(ev({ key: 'x', type: 'done' }))).toBe('success');
@@ -161,7 +164,7 @@ describe('matchesTrajectoryFilter', () => {
     expect(events.filter((e) => matchesTrajectoryFilter(e, f({ status: 'error' }))).map((e) => e.key))
       .toEqual(['t1']);
     expect(events.filter((e) => matchesTrajectoryFilter(e, f({ status: 'success' }))).map((e) => e.key))
-      .toEqual(['t2', 'a']);
+      .toEqual(['t2']);
   });
 
   it('按时间范围过滤（自定义 from/to，真实发生时间）', () => {

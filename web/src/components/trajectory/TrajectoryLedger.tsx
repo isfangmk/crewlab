@@ -82,7 +82,9 @@ export function TrajectoryLedger({ turns, filter, selectedKey, onSelect, t }: Pr
                 </div>
                 <div className="traj-col-time traj-mono">{formatTimestamp(e)}</div>
                 <div className="traj-col-dur traj-mono">{formatDuration(e.durationMs)}</div>
-                <div className={`traj-col-status traj-status-${status}`}>{statusLabel(status, t)}</div>
+                <div className={`traj-col-status${status ? ` traj-status-${status}` : ''}`}>
+                  {status ? statusLabel(status, t) : ''}
+                </div>
               </div>
             );
           })}
