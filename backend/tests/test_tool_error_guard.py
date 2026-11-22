@@ -9,6 +9,7 @@ from __future__ import annotations
 import pytest
 
 from app.adk_runtime.agent_factory import build_chat_agent, tool_error_as_result
+from app.adk_runtime.naming import split_tools_and_toolsets
 from app.adk_runtime.web_search_tool import build_web_search_tool
 from app.services.platform.web_search_service import deepseek_web_search
 
@@ -46,6 +47,25 @@ def test_chat_agent_registers_tool_error_callback() -> None:
         skills=[],
     )
     assert len(agent.canonical_on_tool_error_callbacks) == 1
+
+
+def test_chat_agent_without_skills_does_not_mount_skill_toolset() -> None:
+    """无技能时不挂 SkillToolset：否则 load_skill 可见，空技能节点会空转调用。"""
+
+    agent = build_chat_agent(
+        provider_id="custom",
+        model="m",
+        model_prefix="openai/",
+        base_url="https://example.com/v1",
+        api_key="k",
+        agent_name="t",
+        agent_description="",
+        persona_instruction="",
+        thinking_enabled=False,
+        skills=[],
+    )
+    _, toolsets = split_tools_and_toolsets(list(getattr(agent, "tools", []) or []))
+    assert not any("skill" in name.lower() for name in toolsets)
 
 
 def test_web_search_description_states_char_limit() -> None:

@@ -212,7 +212,10 @@ def build_chat_agent(
         else []
     )
     # SkillToolset(EAGER)：目录可见，正文仍 load_skill 按需加载。
-    tools.append(build_skill_toolset(skills))
+    # skills 为空时不挂——否则 load_skill/list_skills 仍可见，没技能的节点
+    # 会空转调用检索技能却什么都加载不到。
+    if skills:
+        tools.append(build_skill_toolset(skills))
     if knowledge_scope is not None and not knowledge_scope.is_empty:
         logger.info(
             "装配知识范围 agent=%s paths=%s doc_ids=%s",
