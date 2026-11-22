@@ -1422,6 +1422,9 @@ class AdkFramePersister:
         self._assistant_segments: dict[str, list[str]] = {}
         self._current_assistant_id: str | None = None
         self._current_assistant_key: str | None = None
+        # 最后一个落库的正文分段 key：done 帧 assistant_message.id 需与之对齐，
+        # 否则前端拿无后缀的 buf id 找不到落库气泡（stats 挂错/丢失）。
+        self._last_persisted_assistant_key: str | None = None
         self._thinking_segments: dict[str, list[str]] = {}
         self._current_thinking_id: str | None = None
         # (kind, message_id) 首次到达顺序：跨类型刷库时按此序落行，时间线不乱序
@@ -1560,6 +1563,9 @@ class AdkFramePersister:
             len(content),
         )
         self._written_ids.add(message_id)
+        if kind == "message":
+            # 记住最后落库的正文分段 key，done 帧据此对齐 assistant_message.id
+            self._last_persisted_assistant_key = message_id
         # 中断标记取两处并集：done 帧显式带 interrupted，或 abort_signal 已置位。
         # 后者覆盖「段落因段切换在 done 前提前 flush、done 时 buffer 已空」的情形。
         interrupted = self._interrupted or (
@@ -1783,12 +1789,20 @@ class AdkFramePersister:
                 self._anchor_scan_buffer = ""
                 self._anchor_scan_message_id = None
                 self._emitted_anchors = set()
-            self._current_assistant_key = self._buffer_delta("message", message_id, delta)
+            # 分段 key（落库行 id）与 _current_assistant_key 同源；后者供 done 挂统计。
+            segment_key = self._buffer_delta("message", message_id, delta)
+            self._current_assistant_key = segment_key
             if self._anchor_scan_message_id is None:
                 self._anchor_scan_message_id = message_id
             self._anchor_scan_buffer += delta
-            self._emit_anchored_artifacts(message_id)
-            return frame
+            # artifact_inline 与正文气泡用同一分段 id，锚点图表才能定位到对应气泡
+            self._emit_anchored_artifacts(segment_key)
+            # 分段 key（落库行 id）写回下发帧，前端实时/历史/轨迹三方 id 统一；
+            # _current_assistant_id 仍存原始 id，段切换检测不受影响。
+            return SseFrame(
+                event=frame.event,
+                data={**frame.data, "message_id": segment_key},
+            )
         if frame.event == "thinking_delta":
             message_id = frame.data["message_id"]
             if not isinstance(message_id, str) or message_id == "":
@@ -1799,8 +1813,12 @@ class AdkFramePersister:
             if message_id != self._current_thinking_id:
                 await self._flush_all()
                 self._current_thinking_id = message_id
-            self._buffer_delta("thinking", message_id, delta)
-            return frame
+            segment_key = self._buffer_delta("thinking", message_id, delta)
+            # 与正文同理：下发帧带落库分段 id，前端实时与 seed 去重 key 一致
+            return SseFrame(
+                event=frame.event,
+                data={**frame.data, "message_id": segment_key},
+            )
         if frame.event in ("done", "error"):
             # 终态帧统一收口：正常 done、停止合成的 done、ADK error 都在此 flush 缓冲正文。
             # 落库不能绑定在"某个特定帧经过 persister"，否则停止/错误路径绕过时正文丢失。
@@ -1826,6 +1844,18 @@ class AdkFramePersister:
                 raise RuntimeError(
                     "终态帧时仍有未落库正文/思考段"
                     f" assistant={list(self._assistant_segments)} thinking={list(self._thinking_segments)}"
+                )
+            # done 的 assistant_message.id 与最后落库的正文分段 key 对齐，
+            # 否则前端按 id 挂 stats 时找不到气泡。仅在有正文落库时替换。
+            if (
+                isinstance(data.get("assistant_message"), dict)
+                and self._last_persisted_assistant_key is not None
+            ):
+                assistant_message = dict(data["assistant_message"])
+                assistant_message["id"] = self._last_persisted_assistant_key
+                return SseFrame(
+                    event=frame.event,
+                    data={**frame.data, "assistant_message": assistant_message},
                 )
         return frame
 

@@ -119,3 +119,59 @@ describe('useTrajectoryRecorder 文本流式耗时与状态', () => {
     expect(msg?.status).toBe('error');
   });
 });
+
+describe('useTrajectoryRecorder 分段 id 与落库对齐', () => {
+  // 真实场景：后端 persist 把落库分段 key（~2/~3）写回 SSE 帧 id，
+  // 实时帧 id 与历史 seed 的落库 id 完全一致，去重 key 才能对上。
+
+  it('同一 base id 的多段 thinking 各自独立入账，顺序稳定', () => {
+    const { result } = renderHook(() => useTrajectoryRecorder());
+    act(() => {
+      // 三段思考，对应落库 t1 / t1~2 / t1~3，各自带完整分段 id
+      result.current.recordDelta({ message_id: 't1', delta: '先想', elapsed_ms: 0 }, 'thinking');
+      result.current.recordDelta({ message_id: 't1~2', delta: '再想', elapsed_ms: 0 }, 'thinking');
+      result.current.recordDelta({ message_id: 't1~3', delta: '最后想', elapsed_ms: 0 }, 'thinking');
+    });
+    const thinks = result.current.events.filter((e) => e.type === 'thinking');
+    expect(thinks).toHaveLength(3);
+    expect(thinks.map((e) => e.text)).toEqual(['先想', '再想', '最后想']);
+    // 顺序按入账先后单调递增
+    expect(thinks[0].ts).toBeLessThan(thinks[1].ts);
+    expect(thinks[1].ts).toBeLessThan(thinks[2].ts);
+  });
+
+  it('实时分段帧 id 与历史 seed 落库 id 一致时不重复入账', () => {
+    const { result } = renderHook(() => useTrajectoryRecorder());
+    act(() => {
+      result.current.recordUser({ message_id: 'u1', content: '查看所有的助理' });
+      result.current.recordDelta({ message_id: 't1', delta: '先想', elapsed_ms: 0 }, 'thinking');
+      result.current.recordDelta({ message_id: 't1~2', delta: '后想', elapsed_ms: 0 }, 'thinking');
+      result.current.recordDone(undefined);
+    });
+    const afterLive = result.current.events.length;
+
+    // refetch 回来的历史消息：id 与实时帧完全一致（含 ~2 分段）
+    const history: ChatMessage[] = [
+      { id: 'u1', role: 'user', content: '查看所有的助理' },
+      { id: 't1', role: 'assistant', kind: 'thinking', content: '先想' },
+      { id: 't1~2', role: 'assistant', kind: 'thinking', content: '后想' },
+    ];
+    act(() => result.current.seedFromMessages(history));
+
+    expect(result.current.events).toHaveLength(afterLive);
+    // 只有一个 user → 只有一轮
+    expect(result.current.events.filter((e) => e.type === 'user')).toHaveLength(1);
+  });
+
+  it('同一分段内连续 delta 合并进一条事件，文本累加', () => {
+    const { result } = renderHook(() => useTrajectoryRecorder());
+    act(() => {
+      result.current.recordDelta({ message_id: 't1~2', delta: '你', elapsed_ms: 0 }, 'thinking');
+      result.current.recordDelta({ message_id: 't1~2', delta: '好', elapsed_ms: 20 }, 'thinking');
+    });
+    const thinks = result.current.events.filter((e) => e.type === 'thinking');
+    expect(thinks).toHaveLength(1);
+    expect(thinks[0].text).toBe('你好');
+    expect(thinks[0].durationMs).toBe(20);
+  });
+});

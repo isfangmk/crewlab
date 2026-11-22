@@ -1,0 +1,155 @@
+"""SSE 下发帧 id 与落库分段 id 一致性测试。
+
+根因回归：persist 此前丢弃 _buffer_delta 的分段 key（~N），下发帧始终带
+无后缀原始 id，导致前端实时按 msg:A 合并、历史 seed 按 msg:A~2 补进 →
+轨迹账本重复事件 + 乱序。此处验证下发帧 id 与落库行 id 逐段相等。
+纯函数/临时 SQLite 回放真实 persister，不 mock、不打桩执行缝。
+"""
+
+from __future__ import annotations
+
+import uuid
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+from app.adk_runtime.stream_bridge import SseFrame
+from app.config import get_settings
+from app.db import create_db_engine
+from app.models.chat import ChatMessage, ChatSession
+from app.models.observation import ObservationTurn
+from app.services.chat.chat_service import AdkFramePersister
+
+
+async def _replay(frames: list[SseFrame], tag: str):
+    """真库回放帧序列，返回 (落库行, persist 后的下发帧列表)。
+
+    工具帧的观测记录走独立 DB 会话，必须用真库（与 test_message_stats 同口径）；
+    新增行由 conftest 的 _cleanup_test_data 按主键快照清理。
+    """
+    engine = create_db_engine(get_settings().database_url)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    sid = f"s_seg_{tag}_{uuid.uuid4().hex[:8]}"
+    trace_id = f"trace-seg-{tag}-{uuid.uuid4().hex[:8]}"
+    try:
+        async with session_factory() as db:
+            db.add(ChatSession(
+                id=sid, title="分段 id 测试", provider="deepseek",
+                model="deepseek-flash", adk_user_id="user-1",
+            ))
+            db.add(ObservationTurn(
+                id=trace_id, session_id=sid, agent_id="agent-1",
+                provider="deepseek", model="deepseek-flash", status="running",
+            ))
+            await db.commit()
+        async with session_factory() as db:
+            persister = AdkFramePersister(db, sid, trace_id=trace_id)
+            out_frames = []
+            for frame in frames:
+                out_frames.append(await persister.persist(frame))
+            rows = list((
+                await db.execute(
+                    select(ChatMessage)
+                    .where(ChatMessage.session_id == sid)
+                    .order_by(ChatMessage.seq.asc())
+                )
+            ).scalars().all())
+            return rows, out_frames
+    finally:
+        await engine.dispose()
+
+
+def _delta(mid: str, text: str) -> SseFrame:
+    return SseFrame(event="assistant_delta", data={"message_id": mid, "delta": text, "partial": True})
+
+
+def _think(mid: str, text: str) -> SseFrame:
+    return SseFrame(event="thinking_delta", data={"message_id": mid, "delta": text, "partial": True})
+
+
+def _tool_start(cid: str) -> SseFrame:
+    return SseFrame(event="tool_start", data={
+        "tool_call_id": cid, "name": "query_metric", "status": "pending", "arguments": {},
+    })
+
+
+def _tool_end(cid: str) -> SseFrame:
+    return SseFrame(event="tool_end", data={
+        "tool_call_id": cid, "name": "query_metric", "status": "success",
+        "duration_ms": 1, "result": {"ok": True}, "error": "",
+    })
+
+
+@pytest.mark.asyncio
+async def test_thinking_delta_frame_id_matches_persisted_segment() -> None:
+    """同一 thinking base id 跨工具 flush 后落为 t1 / t1~2，下发帧 id 逐段对齐。"""
+    frames = [
+        _think("t1", "先想"),
+        _tool_start("c1"), _tool_end("c1"),
+        _think("t1", "后想"),
+        SseFrame(event="done", data={}),
+    ]
+    rows, out = await _replay(frames, "think")
+
+    thinking_rows = [r for r in rows if r.kind == "thinking"]
+    assert [r.id for r in thinking_rows] == ["t1", "t1~2"]
+    # 两段思考下发帧的 message_id 必须与各自落库行 id 一致
+    think_frames = [f for f in out if f.event == "thinking_delta"]
+    assert [f.data["message_id"] for f in think_frames] == ["t1", "t1~2"]
+
+
+@pytest.mark.asyncio
+async def test_assistant_delta_frame_id_matches_persisted_segment() -> None:
+    """正文段同样写回分段 key，下发帧 id 与落库行 id 一致。"""
+    frames = [
+        _delta("m1", "段一"),
+        _tool_start("c1"), _tool_end("c1"),
+        _delta("m1", "段二"),
+        SseFrame(event="done", data={}),
+    ]
+    rows, out = await _replay(frames, "answer")
+
+    msg_rows = [r for r in rows if r.kind == "message"]
+    assert [r.id for r in msg_rows] == ["m1", "m1~2"]
+    delta_frames = [f for f in out if f.event == "assistant_delta"]
+    assert [f.data["message_id"] for f in delta_frames] == ["m1", "m1~2"]
+
+
+@pytest.mark.asyncio
+async def test_done_assistant_id_matches_last_persisted_segment() -> None:
+    """done 帧 assistant_message.id 对齐最后落库的正文分段 key。"""
+    done = SseFrame(event="done", data={
+        "assistant_message": {"id": "raw-buf-id", "content": "", "created_at": ""},
+        "duration_ms": 100,
+    })
+    frames = [
+        _delta("m1", "段一"),
+        _tool_start("c1"), _tool_end("c1"),
+        _delta("m1", "段二"),
+        done,
+    ]
+    rows, out = await _replay(frames, "done")
+
+    done_out = [f for f in out if f.event == "done"]
+    assert len(done_out) == 1
+    assert done_out[0].data["assistant_message"]["id"] == "m1~2"
+    # 该 id 确实存在对应落库行
+    assert any(r.id == "m1~2" and r.kind == "message" for r in rows)
+
+
+@pytest.mark.asyncio
+async def test_same_segment_deltas_share_one_key() -> None:
+    """同一段内连续 delta 必须映射到同一分段 key，气泡不被撕成多条。"""
+    frames = [
+        _delta("m1", "你"),
+        _delta("m1", "好"),
+        SseFrame(event="done", data={}),
+    ]
+    rows, out = await _replay(frames, "same")
+
+    msg_rows = [r for r in rows if r.kind == "message"]
+    assert [r.id for r in msg_rows] == ["m1"]
+    assert msg_rows[0].content == "你好"
+    delta_frames = [f for f in out if f.event == "assistant_delta"]
+    assert [f.data["message_id"] for f in delta_frames] == ["m1", "m1"]
