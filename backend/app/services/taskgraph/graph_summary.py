@@ -166,7 +166,9 @@ async def run_graph_summary(
         body = turn.conclusion.strip() or "（汇总未产出结论）"
         content = f"{header}\n\n{body}"
 
-        # 汇总自己没画新图时复用节点已落库的产物，保证"说有图就有图"。
+        # 汇总自己没画新图时复用节点已落库的产物作为数据源：这里只提供
+        # 可供正文锚点匹配的产出物，渲染位置仍由模型写的 [[图:]] 锚点决定，
+        # 代码不摆位、不在末尾兜底堆图。
         display_rows = saved_artifact_rows
         if not display_rows:
             node_rows = (
