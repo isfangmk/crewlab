@@ -28,6 +28,7 @@ import { requestChatRefetch } from '@/lib/chatLiveBus';
 import { isConfigDraftConfirmationMessage } from '@/lib/configDraftConfirmation';
 import { parseFollowups } from '@/lib/followups';
 import { segmentBodyWithCharts } from '@/lib/chartAnchors';
+import { escapeRangeTildes } from '@/lib/escapeRangeTildes';
 import { useI18n } from '@/i18n/locale';
 import { useTimeout } from '@/lib/useTimeout';
 import { Button, Chip, ChoiceChip, CodeBlock, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Label, RowActionIcon, StatusPill, Textarea } from '@/components/ui';
@@ -80,6 +81,8 @@ type Props = {
   onLocatePlan?(target: TaskGraphLocateTarget): void;
   /** 会话内任务图发现的最大编号：>0 时正文 [n] 渲染为引用角标 */
   findingCount?: number;
+  /** 正文锚点命中的内联图表：键为 [[图:关键词]]，由 artifact_inline 事件填充。 */
+  inlineArtifacts?: Record<string, InterpreterArtifact>;
 };
 
 export function MessageBubble({
@@ -95,6 +98,7 @@ export function MessageBubble({
   onLocate,
   onLocatePlan,
   findingCount,
+  inlineArtifacts,
 }: Props) {
   if ((message.kind === 'tool_card' || message.role === 'tool') && message.tool_call) {
     return (
@@ -141,6 +145,7 @@ export function MessageBubble({
       onLocate={onLocate}
       onLocatePlan={onLocatePlan}
       findingCount={findingCount}
+      inlineArtifacts={inlineArtifacts}
     />
   );
 }
@@ -163,8 +168,10 @@ function fromSummary(tc: ToolCallSummary) {
 
 /** 把正文里的独立 [n] 引用标记换成 #cite-n 链接（渲染层转角标）；超出发现数的不动。 */
 function decorateCitations(text: string, maxN: number): string {
-  if (maxN <= 0) return text;
-  return text.replace(/\[(\d{1,2})\](?!\()/g, (m, nStr: string) => {
+  // 先转义数值/时间范围里的单 ~，否则 GFM 会把两段范围配对成删除线划掉中间文字
+  const safe = escapeRangeTildes(text);
+  if (maxN <= 0) return safe;
+  return safe.replace(/\[(\d{1,2})\](?!\()/g, (m, nStr: string) => {
     const n = Number(nStr);
     if (n < 1 || n > maxN) return m;
     return `[${n}](#cite-${n})`;
@@ -407,7 +414,7 @@ function compactUserContent(
   return tr('确认创建这条告警规则', 'Confirm creating this alert rule');
 }
 
-function AssistantBubble({ message, onConfirmConfigDraft, followupsActive, onUseSuggestion, onLocate, onLocatePlan, findingCount = 0 }: Props) {
+function AssistantBubble({ message, onConfirmConfigDraft, followupsActive, onUseSuggestion, onLocate, onLocatePlan, findingCount = 0, inlineArtifacts }: Props) {
   // Codex-style: no rounded card around assistant prose. Render markdown
   // flush against the column so headings/lists/code blocks read like a
   // document. Tool calls (when attached) appear as their own rows inside
@@ -420,16 +427,20 @@ function AssistantBubble({ message, onConfirmConfigDraft, followupsActive, onUse
   const body = useMemo(() => decorateCitations(rawBody, findingCount), [rawBody, findingCount]);
   // 自动汇总是后端补写的 assistant 消息：按普通正文渲染，只用一条细顶线标识收口
   const isSummary = message.id.startsWith('auto-summary-');
-  // 汇总的内联图表：按正文 [[图:关键词]] 锚点插到对应段落，未命中的兜底末尾。
-  const summaryArtifacts = useMemo(
-    () => (isSummary && !message.tool_calls?.length && message.tool_call
-      ? interpreterArtifactsOf(fromSummary(message.tool_call))
-      : []),
-    [isSummary, message.tool_calls, message.tool_call],
-  );
-  const summarySegments = useMemo(
-    () => segmentBodyWithCharts(body, summaryArtifacts),
-    [body, summaryArtifacts],
+  // 内联图表只按正文里的 [[图:关键词]] 锚点归位，位置由模型决定：
+  // 新事件按 message_id 缓存命中锚点；旧汇总消息仍从 tool_call 取，兼容历史数据。
+  const chartArtifacts = useMemo(() => {
+    const fromEvents = inlineArtifacts === undefined ? [] : Object.values(inlineArtifacts);
+    if (fromEvents.length > 0) return fromEvents;
+    if (isSummary && !message.tool_calls?.length && message.tool_call) {
+      return interpreterArtifactsOf(fromSummary(message.tool_call));
+    }
+    return [];
+  }, [inlineArtifacts, isSummary, message.tool_calls, message.tool_call]);
+  // 正文按 [[图:关键词]] 锚点切成 text/chart 交错段；流式每帧重算，锚点到即可就地渲染。
+  const chartSegments = useMemo(
+    () => segmentBodyWithCharts(body, chartArtifacts),
+    [body, chartArtifacts],
   );
   const mdComponents = useMemo(() => ({
     a({ href, children }: { href?: string; children?: React.ReactNode }) {
@@ -465,13 +476,13 @@ function AssistantBubble({ message, onConfirmConfigDraft, followupsActive, onUse
   const fmtTokens = (n: number) => n.toLocaleString('en-US');
   return (
     <div className="flex flex-col items-stretch gap-2">
-      {(body !== '' || (isSummary && summaryArtifacts.length > 0)) && (
+      {(body !== '' || chartArtifacts.length > 0) && (
         <div
           className={cn('md-body text-zinc-100', isSummary && 'border-t-2 border-accent/70 pt-2.5')}
         >
-          {isSummary && summaryArtifacts.length > 0 ? (
-            // 汇总：正文按 [[图:关键词]] 锚点把图表插到对应段落，未命中的兜底末尾
-            summarySegments.map((seg, i) =>
+          {chartArtifacts.length > 0 ? (
+            // 正文按 [[图:关键词]] 锚点把图表插到对应段落，未命中的兜底末尾
+            chartSegments.map((seg, i) =>
               seg.type === 'text' ? (
                 seg.text.trim() !== '' && (
                   <ReactMarkdown key={`t-${i}`} remarkPlugins={[remarkGfm]} components={mdComponents}>
@@ -647,7 +658,7 @@ function ToolCallBlock({
   if (call.name === 'submit_task_graph') {
     return <TaskGraphCard call={call} pending={pending} interactive={onLocatePlan !== undefined} />;
   }
-  const artifacts = interpreterArtifactsOf(call);
+  // 工具卡只展示输入/输出；产出物图表由 artifact_inline 事件在正文锚点位置渲染。
   const searchResults = showSearchResults ? extractSources(call.name, call.result) : [];
   return (
     <div className="flex w-full flex-col gap-2">
@@ -655,7 +666,6 @@ function ToolCallBlock({
         call={call}
         onConfirmConfigDraft={onConfirmConfigDraft}
       />
-      {artifacts.length > 0 && <InterpreterArtifacts artifacts={artifacts} />}
       <SearchResults sources={searchResults} />
     </div>
   );
@@ -1162,6 +1172,7 @@ function PendingApprovalCard({ approvalID, kind, toolName, command }: { approval
           onAssistantDelta: (event) => emitChatLive({ type: 'assistant_delta', event }),
           onToolStart: (event) => emitChatLive({ type: 'tool_start', event }),
           onToolEnd: (event) => emitChatLive({ type: 'tool_end', event }),
+          onArtifactInline: (event) => emitChatLive({ type: 'artifact_inline', event }),
           onApprovalPending: (event) => emitChatLive({ type: 'approval_pending', event }),
         },
         { trustScope },
@@ -1468,6 +1479,7 @@ function UserInputCard({
           onAssistantDelta: (event) => emitChatLive({ type: 'assistant_delta', event }),
           onToolStart: (event) => emitChatLive({ type: 'tool_start', event }),
           onToolEnd: (event) => emitChatLive({ type: 'tool_end', event }),
+          onArtifactInline: (event) => emitChatLive({ type: 'artifact_inline', event }),
           onApprovalPending: (event) => emitChatLive({ type: 'approval_pending', event }),
         },
         { answer },

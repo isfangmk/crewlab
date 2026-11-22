@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -42,6 +43,34 @@ logger = logging.getLogger(__name__)
 # 页面快照字段条数上限：防止超大快照把 prompt 撑爆。
 _MAX_PAGE_CONTEXT_FIELDS = 50
 _MAX_PAGE_CONTEXT_FIELD_LEN = 200
+
+# 正文图表锚点：模型在讨论到某张图的段落末尾写 [[图:标题关键词]]。
+# 后端在正文流里检测锚点，把已落库的图表作为 artifact_inline 事件就地推给前端。
+_ANCHOR_RE = re.compile(r"\[\[图[:：]\s*([^\]]+?)\s*\]\]")
+
+
+def _normalize_anchor_text(value: str) -> str:
+    """归一化锚点关键词与图表标题：剥离标点空白，便于宽松匹配。"""
+
+    return re.sub(r"[\s，,。.（）()·、:：\-_]", "", value).lower()
+
+
+def _keyword_matches_artifact(keyword: str, title: str) -> bool:
+    """关键词按顺序出现在标题里即命中（子序列），与前端 chartAnchors 同口径。"""
+
+    normalized_keyword = _normalize_anchor_text(keyword)
+    normalized_title = _normalize_anchor_text(title)
+    if normalized_keyword == "":
+        return False
+    if normalized_keyword in normalized_title:
+        return True
+    cursor = 0
+    for char in normalized_title:
+        if char == normalized_keyword[cursor]:
+            cursor += 1
+            if cursor == len(normalized_keyword):
+                return True
+    return False
 
 
 def _serialize_page_context(page_context: dict | None) -> str | None:
@@ -1405,6 +1434,93 @@ class AdkFramePersister:
         # flush 时实时判定（中断信号可能在 done 帧之前到达，缓冲已落库则 done 标记不到）。
         self._interrupted: bool = False
         self._abort_signal = abort_signal
+        # 本回合 run_python 落库的产出物，按出现顺序保留；正文检测到 [[图:]] 时按标题匹配发内联帧。
+        self._inline_artifacts: list[dict] = []
+        # 跨 assistant_delta 累积的正文，用于检测可能被 delta 切分的锚点。
+        self._anchor_scan_buffer: str = ""
+        self._anchor_scan_message_id: str | None = None
+        # 已发过内联帧的锚点关键词，避免终包回放时重复发帧（一图一锚点）。
+        self._emitted_anchors: set[str] = set()
+        # persist 之外待发的补充帧（artifact_inline），由生成器 drain 后按序下发。
+        self._extra_frames: list[SseFrame] = []
+
+    def _cache_inline_artifacts(self, saved: list[Artifact]) -> None:
+        """缓存本回合 run_python 产出物，供正文锚点匹配后发内联帧。"""
+
+        if not saved:
+            return
+        self._inline_artifacts.extend(
+            {
+                "id": row.id,
+                "kind": row.kind,
+                "title": row.title,
+                "mime": row.mime,
+                "payload": json.loads(row.payload_json) if row.payload_json else None,
+                "file_name": row.file_name,
+                "size": len(row.data_bytes) if row.data_bytes else 0,
+                "tool_call_id": row.tool_call_id,
+            }
+            for row in saved
+        )
+
+    def _emit_anchored_artifacts(self, message_id: str) -> None:
+        """扫描累积正文里新出现的完整锚点，命中产出物则排入 artifact_inline 帧。"""
+
+        if not self._inline_artifacts:
+            # 没有本回合产出物时不必扫描，锚点原文保留在正文即可
+            return
+        for match in _ANCHOR_RE.finditer(self._anchor_scan_buffer):
+            keyword = (match.group(1) or "").strip()
+            if keyword == "" or keyword in self._emitted_anchors:
+                continue
+            found = next(
+                (
+                    item
+                    for item in self._inline_artifacts
+                    if _keyword_matches_artifact(keyword, item["title"])
+                ),
+                None,
+            )
+            if found is None:
+                continue
+            self._emitted_anchors.add(keyword)
+            self._extra_frames.append(
+                SseFrame(
+                    event="artifact_inline",
+                    data={
+                        "message_id": message_id,
+                        "tool_call_id": found["tool_call_id"],
+                        "anchor": keyword,
+                        "artifact": {
+                            key: found[key]
+                            for key in (
+                                "id",
+                                "kind",
+                                "title",
+                                "mime",
+                                "payload",
+                                "file_name",
+                                "size",
+                            )
+                        },
+                    },
+                )
+            )
+            logger.info(
+                "图表锚点命中，推送内联帧 session_id=%s message_id=%s anchor=%s artifact_id=%s title=%s",
+                self._session_id,
+                message_id,
+                keyword,
+                found["id"],
+                found["title"],
+            )
+
+    def drain_extra_frames(self) -> list[SseFrame]:
+        """取走并清空本帧派生出的补充帧（artifact_inline）。"""
+
+        frames = self._extra_frames
+        self._extra_frames = []
+        return frames
 
     def _buffer_delta(self, kind: str, message_id: str, delta: str) -> str:
         """缓冲正文/思考增量，返回本段实际行 id；首次到达记序保证跨类型落库顺序。"""
@@ -1576,6 +1692,7 @@ class AdkFramePersister:
                     if saved:
                         artifacts_update = artifact_service.tool_result_update(saved)
                         result = {**result, **artifacts_update}
+                        self._cache_inline_artifacts(saved)
             await _update_tool_card(
                 self._db,
                 session_id=self._session_id,
@@ -1662,7 +1779,15 @@ class AdkFramePersister:
                 # 新段开写：先按到达顺序落库此前缓冲的段（含思考段）
                 await self._flush_all()
                 self._current_assistant_id = message_id
+                # 锚点是单条正文气泡内的位置标记，换气泡重置扫描状态
+                self._anchor_scan_buffer = ""
+                self._anchor_scan_message_id = None
+                self._emitted_anchors = set()
             self._current_assistant_key = self._buffer_delta("message", message_id, delta)
+            if self._anchor_scan_message_id is None:
+                self._anchor_scan_message_id = message_id
+            self._anchor_scan_buffer += delta
+            self._emit_anchored_artifacts(message_id)
             return frame
         if frame.event == "thinking_delta":
             message_id = frame.data["message_id"]
@@ -2074,6 +2199,8 @@ async def stream_session_message(
                     },
                 )
                 yield await persister.persist(terminal_frame)
+                for extra in persister.drain_extra_frames():
+                    yield extra
                 break
             if frame.event == "assistant_delta":
                 # 首个正文增量到达即记录 TTFT；思考增量不计入
@@ -2106,6 +2233,9 @@ async def stream_session_message(
                 )
             out = await persister.persist(out)
             yield out
+            # 本帧派生的图表内联事件按序补发，保证锚点出现时图已可就地渲染
+            for extra in persister.drain_extra_frames():
+                yield extra
         if terminal == "error":
             # ADK 错误 Event 被转成 error 帧而非异常：按帧类型收口为失败，
             # 否则会落进 end_ok 把失败回合记成成功。

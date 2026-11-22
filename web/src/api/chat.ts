@@ -557,12 +557,29 @@ export type UserMessageStreamEvent = {
   content: string;
 };
 
+// 正文图表锚点命中后，后端补发的图表帧；前端据此在正文锚点位置就地渲染。
+export type ArtifactInlineStreamEvent = {
+  message_id: string;
+  tool_call_id: string;
+  anchor: string;
+  artifact: {
+    id: string;
+    kind: string;
+    title: string;
+    mime: string;
+    payload: unknown;
+    file_name: string;
+    size: number;
+  };
+};
+
 export type StreamCallbacks = {
   onUserMessage?: (e: UserMessageStreamEvent) => void;
   onAssistantDelta?: (e: AssistantDeltaStreamEvent) => void;
   onThinkingDelta?: (e: AssistantDeltaStreamEvent) => void;
   onToolStart?: (e: ToolStreamEvent) => void;
   onToolEnd?: (e: ToolStreamEvent) => void;
+  onArtifactInline?: (e: ArtifactInlineStreamEvent) => void;
   onApprovalPending?: (e: ApprovalPendingStreamEvent) => void;
   onDone?: (reply: PostMessageResponse) => void;
   onApprovalDone?: (payload: unknown) => void;
@@ -811,6 +828,9 @@ function dispatchFrame(event: string, data: string, cbs: StreamCallbacks) {
       break;
     case 'tool_end':
       cbs.onToolEnd?.(payload as ToolStreamEvent);
+      break;
+    case 'artifact_inline':
+      cbs.onArtifactInline?.(payload as ArtifactInlineStreamEvent);
       break;
     case 'approval_pending':
       cbs.onApprovalPending?.(payload as ApprovalPendingStreamEvent);

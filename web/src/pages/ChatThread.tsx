@@ -88,7 +88,10 @@ import {
 
   type StreamCallbacks,
 
+  type ArtifactInlineStreamEvent,
 } from '@/api/chat';
+
+import type { InterpreterArtifact } from '@/components/InterpreterArtifacts';
 
 import { listAgents, type AgentSummary } from '@/api/agents';
 
@@ -199,6 +202,17 @@ export default function ChatThreadPage() {
   // Artifacts 侧栏：开关 + 刷新信号（代码解释器 tool_end 后递增触发重新拉取）
   const [showArtifacts, setShowArtifacts] = useState(false);
   const [artifactTick, setArtifactTick] = useState(0);
+
+  // 正文内联图表：后端在正文锚点命中时发 artifact_inline，按 message_id + anchor 缓存，
+  // 让 AssistantBubble 在正文流式写到锚点时就地渲染，不等回答结束。
+  const [inlineArtifacts, setInlineArtifacts] = useState<Record<string, Record<string, InterpreterArtifact>>>({});
+  const addInlineArtifact = (e: ArtifactInlineStreamEvent) => {
+    setInlineArtifacts((prev) => {
+      const byAnchor = prev[e.message_id] ?? {};
+      if (byAnchor[e.anchor] !== undefined) return prev;
+      return { ...prev, [e.message_id]: { ...byAnchor, [e.anchor]: { ...e.artifact } } };
+    });
+  };
 
   // 任务图工作台侧栏：开关 + 定位请求（引用角标/任务图卡跳转，seq 变化触发滚动）
   const [showGraphWorkbench, setShowGraphWorkbench] = useState(false);
@@ -1135,6 +1149,10 @@ export default function ChatThreadPage() {
           if (newUid) emitChatLive({ type: 'graph_created', graphUid: newUid });
         }
       }
+      if (detail.type === 'artifact_inline') {
+        addInlineArtifact(detail.event);
+        return;
+      }
     };
     window.addEventListener(CHAT_LIVE_EVENT, onLive);
     return () => window.removeEventListener(CHAT_LIVE_EVENT, onLive);
@@ -1738,6 +1756,14 @@ export default function ChatThreadPage() {
               const newUid = (t.result as { graph_uid?: string } | undefined)?.graph_uid;
               if (newUid) emitChatLive({ type: 'graph_created', graphUid: newUid });
             }
+
+          },
+
+          onArtifactInline: (e) => {
+
+            if (activeSessionRef.current !== turnSessionID) return;
+
+            addInlineArtifact(e);
 
           },
 
@@ -2476,6 +2502,8 @@ export default function ChatThreadPage() {
                     onLocatePlan={isViewer ? undefined : locateInGraphWorkbench}
 
                     findingCount={findingCount}
+
+                    inlineArtifacts={inlineArtifacts[m.id]}
 
                     onRegenerate={isViewer ? undefined : regenerate}
 

@@ -623,6 +623,9 @@ async def stream_decide(
                     "error": frame.data["error"],
                 }
             yield frame
+            # 审批续跑里若正文含图表锚点，补发内联帧，口径与主聊天流一致
+            for extra in persister.drain_extra_frames():
+                yield extra
     except Exception as exc:
         # 执行失败必须落到 failed 状态并保留原因，不能留下已决但无结果的行
         row = await get_approval(db, approval_id)

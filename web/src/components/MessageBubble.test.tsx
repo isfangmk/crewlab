@@ -1003,3 +1003,46 @@ describe('MessageBubble plan summary inline artifact', () => {
     expect(screen.getByText('各工作流节点数与连线数对比')).toBeInTheDocument();
   });
 });
+
+describe('MessageBubble 正文内联图表（artifact_inline 事件）', () => {
+  const artifact = {
+    id: 'artifact-inline-1',
+    kind: 'chart',
+    title: '最近24小时告警按级别',
+    mime: 'application/json',
+    payload: { xAxis: { type: 'category' }, series: [] },
+    file_name: '',
+    size: 0,
+  };
+
+  it('普通回答按 [[图:]] 锚点把图表内联进正文对应位置', () => {
+    const { container } = render(<MessageBubble message={{
+      id: 'assistant-inline-1',
+      role: 'assistant',
+      kind: 'message',
+      content: '先看分布。\n\n[[图:告警按级别]]\n\n然后看结论。',
+    }} inlineArtifacts={{ '告警按级别': artifact }} />);
+
+    expect(screen.getByText('最近24小时告警按级别')).toBeInTheDocument();
+    // 锚点已被图表替换，不再残留为正文文本
+    expect(container.textContent).not.toContain('[[图:');
+  });
+
+  it('run_python 工具卡只展示输入/输出，不再渲染图片', () => {    const toolCall: ToolCallSummary = {
+      id: 'tool-py-1',
+      name: 'run_python',
+      status: 'success',
+      arguments: {},
+      result: { artifacts: [artifact] },
+    };
+    render(<MessageBubble message={{
+      id: 'tool-card-tool-py-1',
+      role: 'tool',
+      kind: 'tool_card',
+      tool_call: toolCall,
+    }} />);
+
+    // 工具卡不渲染图表产出物标题（图片已移交正文锚点位置）
+    expect(screen.queryByText('最近24小时告警按级别')).not.toBeInTheDocument();
+  });
+});

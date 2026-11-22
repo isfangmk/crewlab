@@ -1,5 +1,6 @@
 import type {
   ApprovalPendingStreamEvent,
+  ArtifactInlineStreamEvent,
   AssistantDeltaStreamEvent,
   ToolStreamEvent,
 } from '@/api/chat';
@@ -16,6 +17,7 @@ export type ChatLiveDetail =
   | { type: 'assistant_delta'; event: AssistantDeltaStreamEvent }
   | { type: 'tool_start'; event: ToolStreamEvent }
   | { type: 'tool_end'; event: ToolStreamEvent }
+  | { type: 'artifact_inline'; event: ArtifactInlineStreamEvent }
   | { type: 'approval_pending'; event: ApprovalPendingStreamEvent }
   // 用户已对某条审批做出决定：会话据此收起「等待你确认」提示。
   | { type: 'approval_decided'; approvalId: string }
