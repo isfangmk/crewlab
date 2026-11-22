@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>运行轨迹 · DeepSeek 风格原型</title>
+<style>
+  /* 设计令牌：dsw 低强调锌色系 + color-mix 精神 */
+  :root{
+    --bg:#0b0b0e; --panel:#101014; --panel-2:#141419; --line:#232329;
+    --line-soft:#1b1b21; --txt:#e7e7ea; --muted:#8b8b96; --dim:#5c5c67;
+    --accent:#6366f1; --accent-soft:color-mix(in srgb,var(--accent) 22%,transparent);
+    --rail:color-mix(in srgb,var(--accent) 22%,transparent);
+    --ok:#4ade80; --warn:#fbbf24; --err:#f87171; --tool:#38bdf8;
+    --mono:"SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace;
+    --row-h:30px;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{
+    background:var(--bg);color:var(--txt);
+    font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    display:flex;flex-direction:column;overflow:hidden;
+  }
+  .mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+
+  /* ---------- 页头 Tab ---------- */
+  .header{border-bottom:1px solid var(--line);padding:12px 20px 0;flex:none}
+  .header h1{font-size:15px;margin:0 0 2px;font-weight:600}
+  .header .sub{color:var(--muted);font-size:11px}
+  .tabs{display:flex;gap:2px;margin-top:12px}
+  .tab{
+    padding:8px 14px;font-size:12px;color:var(--muted);cursor:pointer;
+    border-bottom:2px solid transparent;user-select:none;
+  }
+  .tab.active{color:var(--txt);border-color:var(--accent)}
+
+  /* ---------- 工具条 ---------- */
+  .toolbar{
+    display:flex;align-items:center;gap:10px;padding:8px 14px;
+    border-bottom:1px solid var(--line);flex:none;
+  }
+  .toolbar input{
+    background:var(--panel-2);border:1px solid var(--line);border-radius:6px;
+    color:var(--txt);padding:5px 10px;font-size:12px;width:240px;outline:none;
+  }
+  .toolbar input:focus{border-color:var(--accent)}
+  .chip{
+    font-size:11px;color:var(--muted);border:1px solid var(--line);
+    border-radius:999px;padding:3px 10px;cursor:pointer;background:transparent;
+  }
+  .chip:hover{border-color:var(--dim);color:var(--txt)}
+  .chip.on{color:var(--accent);border-color:var(--accent);background:var(--accent-soft)}
+  .spacer{flex:1}
+  .stat{font-size:11px;color:var(--dim)}
+
+  /* ---------- 主体三栏 ---------- */
+  .body{flex:1;display:flex;min-height:0}
+  .center{flex:1;display:flex;flex-direction:column;min-width:0}
+
+  /* ---------- Overview 三轨时间轴 ---------- */
+  .overview{
+    display:flex;align-items:stretch;height:62px;flex:none;
+    border-bottom:1px solid var(--line);padding:8px 14px;gap:10px;
+  }
+  .ov-labels{width:52px;flex:none;display:flex;flex-direction:column;justify-content:space-around}
+  .ov-labels span{font-size:10px;color:var(--muted);text-align:right;padding-right:6px}
+  .ov-tracks{flex:1;display:flex;flex-direction:column;justify-content:space-around;position:relative}
+  .track{position:relative;height:8px;border-radius:4px;background:var(--line-soft);overflow:hidden}
+  .bar{position:absolute;top:0;height:8px;border-radius:4px;cursor:pointer;transition:opacity .12s}
+  .bar.input{background:var(--rail)}
+  .bar.tool{background:var(--tool);opacity:.85}
+  .bar.model{background:linear-gradient(90deg,var(--accent),color-mix(in srgb,var(--accent) 35%,var(--tool)))}
+  .bar.faded{opacity:.18}
+
+  /* ---------- 账本表 ---------- */
+  .ledger{flex:1;overflow-y:auto;position:relative}
+  .thead{
+    position:sticky;top:0;z-index:2;display:flex;background:var(--panel);
+    border-bottom:1px solid var(--line);font-size:10px;color:var(--dim);
+    text-transform:uppercase;letter-spacing:.04em;
+  }
+  .thead .c1{width:132px;flex:none;padding:7px 12px}
+  .thead .c2{padding:7px 12px}
+  .turn{position:relative}
+  /* 轮次竖轨：2px 低强调，选中时 3px 蓝 */
+  .turn::before{
+    content:"";position:absolute;left:18px;top:0;bottom:0;width:2px;background:var(--rail);
+  }
+  .turn.selected::before{width:3px;background:var(--accent)}
+  .turn-start{
+    position:relative;height:24px;display:flex;align-items:center;
+    padding-left:34px;font-size:10px;color:var(--dim);
+  }
+  .turn-start::before{
+    content:"";position:absolute;left:14px;width:10px;height:10px;border-radius:50%;
+    background:var(--panel);border:2px solid var(--accent);
+  }
+  .row{
+    position:relative;display:flex;min-height:var(--row-h);align-items:center;
+    border-bottom:1px solid var(--line-soft);cursor:pointer;transition:background .1s,opacity .12s;
+  }
+  .row:hover{background:var(--panel-2)}
+  .row.selected{background:var(--accent-soft)}
+  .row.faded{opacity:.24}
+  .row .c1{
+    width:132px;flex:none;padding:4px 12px 4px 34px;display:flex;align-items:center;gap:6px;
+  }
+  .row .c2{padding:4px 12px;min-width:0;flex:1;overflow:hidden}
+  .badge{
+    font-size:10px;padding:1px 6px;border-radius:4px;border:1px solid var(--line);
+    color:var(--muted);white-space:nowrap;
+  }
+  .b-user{color:#c4b5fd;border-color:color-mix(in srgb,#a78bfa 40%,transparent)}
+  .b-thinking{color:var(--muted)}
+  .b-message{color:var(--txt)}
+  .b-tool{color:var(--tool);border-color:color-mix(in srgb,var(--tool) 40%,transparent)}
+  .b-artifact{color:var(--warn)}
+  .b-system{color:var(--dim)}
+  .content{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px}
+  .content .name{color:var(--txt)}
+  .content .meta{color:var(--dim);font-size:11px;margin-left:8px}
+  .content .ok{color:var(--ok)} .content .err{color:var(--err)} .content .warn{color:var(--warn)}
+  mark{background:var(--accent-soft);color:var(--txt);border-radius:2px}
+
+  /* ---------- 检查器 ---------- */
+  .inspector{
+    width:clamp(320px,38%,440px);flex:none;border-left:1px solid var(--line);
+    display:flex;flex-direction:column;background:var(--panel);overflow:hidden;
+  }
+  .insp-head{padding:12px 14px;border-bottom:1px solid var(--line);flex:none}
+  .insp-head .title{display:flex;align-items:center;gap:8px;font-size:13px}
+  .insp-head .id{font-size:10px;color:var(--dim);margin-top:4px}
+  .insp-tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);padding:0 10px;flex:none}
+  .insp-tab{padding:8px 10px;font-size:11px;color:var(--muted);cursor:pointer;border-bottom:2px solid transparent}
+  .insp-tab.active{color:var(--txt);border-color:var(--accent)}
+  .insp-body{padding:14px;overflow:auto;flex:1;font-size:12px}
+  .kv{display:grid;grid-template-columns:80px 1fr;gap:6px 10px;margin-bottom:14px}
+  .kv .k{color:var(--dim)} .kv .v{color:var(--txt)}
+  pre{
+    background:var(--panel-2);border:1px solid var(--line);border-radius:6px;
+    padding:10px;font-size:11px;line-height:1.6;overflow:auto;margin:0 0 12px;color:#cdd3da;
+  }
+  .empty{color:var(--dim);text-align:center;padding:60px 20px}
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1>故障诊断 · 会话 #4a740d20</h1>
+  <div class="sub">deepseek 风格运行轨迹原型 · 实时事件投影</div>
+  <div class="tabs">
+    <div class="tab" onclick="switchTab(this)">对话</div>
+    <div class="tab active" onclick="switchTab(this)">运行轨迹</div>
+  </div>
+</div>
+
+<div class="toolbar">
+  <input id="search" placeholder="搜索事件 / 工具…" oninput="applySearch()" />
+  <button class="chip" id="foldBtn" onclick="toggleFold()">折叠全部</button>
+  <button class="chip" onclick="clearSel()">清除选中</button>
+  <div class="spacer"></div>
+  <span class="stat">4 轮 · 14 事件 · 2.4s</span>
+</div>
+
+<div class="body">
+  <div class="center">
+    <div class="overview">
+      <div class="ov-labels"><span>Input</span><span>Model</span><span>Tools</span></div>
+      <div class="ov-tracks" id="tracks"></div>
+    </div>
+    <div class="ledger">
+      <div class="thead"><div class="c1">事件</div><div class="c2">内容</div></div>
+      <div id="ledger"></div>
+    </div>
+  </div>
+
+  <aside class="inspector" id="inspector">
+    <div class="empty">选择一条事件查看详情</div>
+  </aside>
+</div>
+
+<script>
+  /* 示例事件：形状对齐本项目 SSE 投影结果（工具带精确时间，文本按到达近似） */
+  const EVENTS = [
+    {turn:1,id:'u1',kind:'user',label:'用户输入',text:'排查 dev-pkg-fix-a 最近 24 小时的告警与资源瓶颈',ts:0,dur:0},
+    {turn:1,id:'t1',kind:'thinking',label:'思考',text:'需要分三个领域取证：日志、指标、主机资源…',ts:120,dur:380},
+    {turn:1,id:'c1',kind:'message',label:'正文',text:'我将并行派发三个专项助理分别取证。',ts:520,dur:260},
+
+    {turn:2,id:'u2',kind:'user',label:'输入',text:'→ diagnosis-logs',ts:800,dur:0},
+    {turn:2,id:'tl1',kind:'tool',label:'search_logs',text:'mcp__obs-tools__search_logs',ok:true,ts:820,dur:640,
+      input:{service:'dev-pkg-fix-a',window:'24h',level:'WARN+'},
+      output:{total:37,top:['OOMKilled ×12','Timeout ×9']},ms:640},
+
+    {turn:3,id:'u3',kind:'user',label:'输入',text:'→ diagnosis-metric',ts:1500,dur:0},
+    {turn:3,id:'tm1',kind:'tool',label:'query_metric',text:'mcp__obs-tools__query_metric',ok:true,ts:1520,dur:520,
+      input:{metric:'cpu_usage',window:'24h'},output:{avg:82,max:99},ms:520},
+    {turn:3,id:'tm2',kind:'tool',label:'query_metric',text:'mcp__obs-tools__query_metric',ok:false,ts:2060,dur:180,
+      input:{metric:'mem_usage',window:'24h'},output:'timeout after 180ms',err:true,ms:180},
+
+    {turn:4,id:'u4',kind:'user',label:'输入',text:'→ 自动汇总',ts:2260,dur:0},
+    {turn:4,id:'c2',kind:'message',label:'正文',text:'综合三路证据，dev-pkg-fix-a 主要瓶颈为内存…',ts:2300,dur:700},
+    {turn:4,id:'a1',kind:'artifact',label:'图表',text:'[[图:CPU 与内存对照]] 已内联',warn:true,ts:2500,dur:0,
+      input:{chart:'CPU 与内存对照'},output:{type:'echarts',series:2}},
+    {turn:4,id:'d1',kind:'system',label:'完成',text:'done · 4 轮 · 6 工具调用',ok:true,ts:3000,dur:0},
+  ];
+  const TOTAL = 3000;
+  let selected=null, folded=false, query='';
+
+  /* 分类 → 轨道 */
+  const TRACK_OF = {user:'input',thinking:'model',message:'model',tool:'tool',artifact:'tool',system:'tool'};
+
+  function buildTracks(){
+    const root=document.getElementById('tracks');
+    root.innerHTML='';
+    ['input','model','tool'].forEach(kind=>{
+      const t=document.createElement('div');t.className='track';
+      EVENTS.filter(e=>TRACK_OF[e.kind]===kind && e.dur>0).forEach(e=>{
+        const b=document.createElement('div');
+        b.className='bar '+kind+' bar-'+e.id;
+        b.style.left=(e.ts/TOTAL*100)+'%';
+        b.style.width=Math.max((e.dur/TOTAL*100),1.2)+'%';
+        b.title=e.label;
+        b.onclick=()=>select(e.id);
+        t.appendChild(b);
+      });
+      root.appendChild(t);
+    });
+  }
+
+  function buildLedger(){
+    const root=document.getElementById('ledger');
+    root.innerHTML='';
+    const turns=[...new Set(EVENTS.map(e=>e.turn))];
+    turns.forEach(turn=>{
+      const wrap=document.createElement('div');
+      wrap.className='turn'+(selected&&EVENTS.find(e=>e.id===selected)?.turn===turn?' selected':'');
+      const start=document.createElement('div');start.className='turn-start';
+      start.textContent='Round '+turn;
+      wrap.appendChild(start);
+      EVENTS.filter(e=>e.turn===turn).forEach(e=>{
+        const row=document.createElement('div');
+        row.className='row row-'+e.id+(selected===e.id?' selected':'');
+        row.onclick=()=>select(e.id);
+        const hit=query && (e.label+e.text).toLowerCase().includes(query);
+        const status = e.err?'<span class="err">✕</span>' : e.ok?'<span class="ok">✓</span>':'';
+        const dur = e.ms!=null?`<span class="meta mono">${e.ms}ms</span>`:'';
+        const label=hit?e.label.replace(new RegExp(query,'ig'),m=>'<mark>'+m+'</mark>'):e.label;
+        const text=hit?hl(e.text):e.text;
+        row.innerHTML=
+          '<div class="c1"><span class="badge b-'+e.kind+'">'+label+'</span></div>'+
+          '<div class="c2"><span class="content"><span class="name">'+text+'</span>'+dur+status+'</span></div>';
+        wrap.appendChild(row);
+      });
+      if(folded && turn!==1) wrap.style.display='none';
+      root.appendChild(wrap);
+    });
+  }
+  function hl(s){return s.replace(new RegExp('('+query+')','ig'),'<mark>$1</mark>')}
+
+  function select(id){
+    selected=id;
+    buildLedger();
+    syncFade();
+    renderInspector(EVENTS.find(e=>e.id===id));
+  }
+  function syncFade(){
+    document.querySelectorAll('.row').forEach(r=>r.classList.toggle('faded',!!selected&&!r.classList.contains('row-'+selected)));
+    document.querySelectorAll('.bar').forEach(b=>b.classList.toggle('faded',!!selected&&!b.classList.contains('bar-'+selected)));
+  }
+  function clearSel(){
+    selected=null;buildLedger();syncFade();
+    document.getElementById('inspector').innerHTML='<div class="empty">选择一条事件查看详情</div>';
+  }
+  function renderInspector(e){
+    if(!e)return;
+    const box=document.getElementById('inspector');
+    const input = e.input!=null ? '<div class="k">Input</div><div class="v"><pre>'+esc(JSON.stringify(e.input,null,2))+'</pre></div>' : '';
+    const output= e.output!=null ? '<div class="k">Output</div><div class="v"><pre>'+esc(typeof e.output==='string'?e.output:JSON.stringify(e.output,null,2))+'</pre></div>' : '';
+    box.innerHTML=
+      '<div class="insp-head"><div class="title"><span class="badge b-'+e.kind+'">'+e.label+'</span>'+esc(e.text)+'</div>'+
+      '<div class="id mono">'+e.id+' · round '+e.turn+(e.ms!=null?' · '+e.ms+'ms':'')+'</div></div>'+
+      '<div class="insp-tabs"><div class="insp-tab active">详情</div><div class="insp-tab">输入/输出</div><div class="insp-tab">原始</div></div>'+
+      '<div class="insp-body"><div class="kv">'+
+      '<div class="k">类型</div><div class="v">'+e.kind+'</div>'+
+      '<div class="k">时间</div><div class="v mono">t+'+(e.ts/1000).toFixed(2)+'s</div>'+
+      input+output+
+      '</div></div>';
+  }
+  function esc(s){return String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))}
+  function applySearch(){query=document.getElementById('search').value.trim().toLowerCase();buildLedger()}
+  function toggleFold(){folded=!folded;document.getElementById('foldBtn').classList.toggle('on',folded);buildLedger()}
+  function switchTab(el){document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));el.classList.add('active')}
+
+  buildTracks();buildLedger();
+</script>
+</body>
+</html>

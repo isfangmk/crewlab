@@ -1072,3 +1072,77 @@ html.light .og-chip[data-tone="accent"] { color: rgb(67 56 202); }
     padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom);
   }
 }
+
+/* 运行轨迹：deepseek 风格三件套（Overview 三轨 / 事件账本 / 检查器）。
+   沿主题 RGB token 取色，选中态用 accent、弱化态用 opacity，不引入额外调色板。
+
+   刻意放在 @layer components 之外：traj-bar-${track} / traj-badge-${type} 是运行时
+   拼接的类名，源码里没有完整字符串，放进 @layer 会被 Tailwind 的 content 扫描
+   purge 掉（基础规则留、颜色后缀没了 → 时间轴条变透明）。普通 CSS 不参与 purge。 */
+.traj-view { @apply flex h-full min-h-0 w-full flex-col bg-bg text-text; font-size: 12px; }
+  .traj-toolbar { @apply flex shrink-0 items-center gap-2 border-b border-border px-4 py-2; }
+  .traj-toolbar-spacer { @apply flex-1; }
+  .traj-stat { @apply text-[11px] text-text-faint; font-variant-numeric: tabular-nums; }
+  .traj-chip { @apply rounded-full border border-border px-3 py-1 text-[11px] text-text-muted transition-colors hover:border-text-faint hover:text-text; }
+
+  .traj-main { @apply flex min-h-0 flex-1; }
+  .traj-center { @apply flex min-w-0 flex-1 flex-col; }
+
+  /* Overview 三轨时间轴 */
+  .traj-overview { @apply flex h-16 shrink-0 items-stretch gap-2 border-b border-border px-4 py-2; }
+  .traj-ov-labels { @apply flex w-14 shrink-0 flex-col justify-around; }
+  .traj-ov-labels span { @apply pr-1.5 text-right text-[10px] text-text-muted; }
+  .traj-ov-tracks { @apply relative flex flex-1 flex-col justify-around; }
+  .traj-track { @apply relative h-2 rounded bg-card; }
+  .traj-bar { @apply absolute top-0 h-2 cursor-pointer rounded border-0 p-0 transition-opacity; }
+  .traj-bar-input { background: rgb(var(--accent) / .4); }
+  .traj-bar-model { background: linear-gradient(90deg, rgb(var(--accent)), rgb(var(--accent) / .35)); }
+  /* 用 info token 而非硬编码亮蓝：明暗主题各自解析，浅色主题下才不会发虚。 */
+  .traj-bar-tools { background: rgb(var(--info) / .85); }
+  /* 选中态只用 traj-row-selected 的背景标识，不再把其他行/条压灰。 */
+
+  /* 事件账本 */
+  .traj-ledger { @apply relative min-h-0 flex-1 overflow-y-auto; }
+  .traj-thead { @apply sticky top-0 z-10 flex border-b border-border bg-bg text-[10px] uppercase tracking-wide text-text-faint; }
+  .traj-col-key { @apply w-[132px] shrink-0 py-2 pl-8 pr-3; }
+  .traj-col-content { @apply min-w-0 flex-1 py-2 pr-3; }
+  .traj-turn { @apply relative; }
+  .traj-turn::before { content: ""; @apply absolute bottom-0 left-[18px] top-0 w-0.5; background: rgb(var(--accent) / .25); }
+  .traj-turn-selected::before { @apply w-[3px]; background: rgb(var(--accent)); }
+  .traj-turn-start { @apply relative flex h-6 items-center pl-8 text-[11px] font-medium text-text-muted; }
+  .traj-turn-start::before {
+    content: ""; @apply absolute left-[14px] h-2.5 w-2.5 rounded-full border-2;
+    background: rgb(var(--bg)); border-color: rgb(var(--accent));
+  }
+  .traj-row { @apply flex min-h-[30px] cursor-pointer items-center border-b border-border/50 transition-colors; }
+  .traj-row:hover { background: rgb(var(--text) / .035); }
+  .traj-row-selected { background: rgb(var(--accent) / .14); }
+  .traj-row .traj-col-key { @apply flex min-w-0 items-center gap-1.5 overflow-hidden py-1; }
+  .traj-row .traj-col-content { @apply flex min-w-0 items-center py-1; }
+  /* badge 在固定列宽内截断：长工具名（如 search_platform_api）不能溢出压到内容列。 */
+  .traj-badge { @apply inline-block max-w-full truncate rounded border border-border px-1.5 py-0.5 text-[10px] text-text-muted; }
+  /* 徽章颜色一律走主题 token：硬编码亮色在浅色主题白底上对比度不足、发虚。 */
+  .traj-badge-user { color: rgb(var(--accent)); border-color: rgb(var(--accent) / .4); }
+  .traj-badge-tool { color: rgb(var(--info)); border-color: rgb(var(--info) / .4); }
+  .traj-badge-artifact { color: rgb(var(--warn)); border-color: rgb(var(--warn) / .4); }
+  .traj-badge-error { color: rgb(var(--danger)); border-color: rgb(var(--danger) / .4); }
+  .traj-content-text { @apply min-w-0 flex-1 truncate text-text; }
+  .traj-content-text mark { @apply rounded-sm; background: rgb(var(--accent) / .28); color: rgb(var(--text)); }
+  .traj-meta { @apply ml-2 shrink-0 text-[11px] text-text-faint; font-variant-numeric: tabular-nums; }
+  .traj-mono { font-family: var(--font-mono, ui-monospace, monospace); font-variant-numeric: tabular-nums; }
+
+  /* 检查器 */
+  .traj-inspector { @apply flex w-[clamp(320px,38%,440px)] shrink-0 flex-col overflow-hidden border-l border-border bg-card; }
+  .traj-insp-empty { @apply px-5 py-16 text-center text-text-faint; }
+  .traj-insp-head { @apply shrink-0 border-b border-border px-3.5 py-3; }
+  .traj-insp-title { @apply flex items-center gap-2 text-[13px]; }
+  .traj-insp-title-text { @apply min-w-0 flex-1 truncate; }
+  .traj-insp-close { @apply border-0 bg-transparent text-lg leading-none text-text-faint hover:text-text; }
+  .traj-insp-id { @apply mt-1 break-all text-[10px] text-text-faint; font-variant-numeric: tabular-nums; }
+  .traj-insp-body { @apply min-h-0 flex-1 overflow-auto px-3.5 py-3 text-xs; }
+  .traj-insp-hint { @apply mt-2 text-text-faint; }
+  .traj-kv { @apply mb-3 grid grid-cols-[80px_1fr] gap-x-2.5 gap-y-1.5; }
+  .traj-kv-k { @apply text-text-faint; }
+  .traj-kv-v { @apply break-all text-text; }
+  .traj-inp-label { @apply mb-1 mt-3 text-[11px] font-medium text-text-muted; }
+  .traj-pre { @apply mb-3 overflow-auto rounded-md border border-border bg-bg p-2.5 text-[11px] leading-relaxed text-text; font-family: var(--font-mono, ui-monospace, monospace); }

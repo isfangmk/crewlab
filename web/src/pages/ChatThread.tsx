@@ -30,8 +30,10 @@ import { TaskGraphWorkbench, type TaskGraphLocateTarget } from '@/components/tas
 import { Download, GitBranch, PanelRight, Share2 } from 'lucide-react';
 
 import {
-  ErrorBanner, PageHeader, RowAction, flash } from '@/components/ui';
+  ErrorBanner, PageHeader, RowAction, Tabs, TabsList, TabsTrigger, flash
+} from '@/components/ui';
 
+import { TrajectoryView, useTrajectoryRecorder } from '@/components/trajectory';
 import { ShareSessionDialog } from '@/components/ShareSessionDialog';
 
 import {
@@ -195,6 +197,11 @@ export default function ChatThreadPage() {
 
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+
+  // 页级视图：对话 / 运行轨迹。轨迹是事件流的只读投影，与消息流并存互不影响。
+  type ThreadView = 'chat' | 'trajectory';
+  const [view, setView] = useState<ThreadView>('chat');
+  const traj = useTrajectoryRecorder();
 
   // 是否展开被折叠的较早历史。纯展示状态，切换会话时在下面的 effect 里重置。
   const [showAllHistory, setShowAllHistory] = useState(false);
@@ -703,6 +710,8 @@ export default function ChatThreadPage() {
 
     setMessages([]);
 
+    traj.reset();
+
     setShowAllHistory(false);
 
     setLoading(true);
@@ -862,6 +871,9 @@ export default function ChatThreadPage() {
 
           setMessages(merged);
 
+          // 历史消息补进轨迹账本（只补未 seed 过的 key，不覆盖实时已合并内容）。
+          traj.seedFromMessages(merged);
+
         })
 
         .catch((err: unknown) => {
@@ -1019,12 +1031,14 @@ export default function ChatThreadPage() {
         // 带外回合收口（审批续跑 / 跨标签 attach）：与 send() 的 onDone 对齐，
         // 清掉流式残留 pending，放开「猜你想问」等收口后才可点的入口。
         setMessages((prev) => clearAllPending(prev));
+        traj.recordDone(undefined);
         return;
       }
       if (detail.type === 'thinking_delta') {
         if (!thinkingEnabledRef.current) return;
         const e = detail.event;
         if (!e.message_id || typeof e.delta !== 'string') return;
+        traj.recordDelta(e, 'thinking');
         setMessages((prev) => {
           const idx = prev.findIndex((m) => m.id === e.message_id);
           if (idx >= 0) {
@@ -1056,6 +1070,7 @@ export default function ChatThreadPage() {
       if (detail.type === 'assistant_delta') {
         const e = detail.event;
         if (!e.message_id || typeof e.delta !== 'string') return;
+        traj.recordDelta(e, 'assistant');
         setMessages((prev) => {
           const closed = prev.map((m) =>
             m.kind === 'thinking' && m.pending ? { ...m, pending: false } : m,
@@ -1087,6 +1102,7 @@ export default function ChatThreadPage() {
       }
       if (detail.type === 'tool_start') {
         const t = detail.event;
+        traj.recordToolStart(t);
         // 任务图提交：自动展开右栏看实时拓扑进度
         if (t.name === 'submit_task_graph') {
           setShowGraphWorkbench(true);
@@ -1116,6 +1132,7 @@ export default function ChatThreadPage() {
       }
       if (detail.type === 'tool_end') {
         const t = detail.event;
+        traj.recordToolEnd(t);
         const targetId = `tool-card-${t.tool_call_id}`;
         setMessages((prev) =>
           prev.map((m) =>
@@ -1150,6 +1167,7 @@ export default function ChatThreadPage() {
         }
       }
       if (detail.type === 'artifact_inline') {
+        traj.recordArtifact();
         addInlineArtifact(detail.event);
         return;
       }
@@ -1458,6 +1476,8 @@ export default function ChatThreadPage() {
 
             if (activeSessionRef.current !== turnSessionID) return;
 
+            traj.recordUser(e);
+
             if (!e.message_id) {
 
               throw new Error('user_message 缺少 message_id');
@@ -1500,6 +1520,8 @@ export default function ChatThreadPage() {
             // 本回合未开思考：不入消息列表，避免出现思考气泡
 
             if (!thinkingEnabledRef.current) return;
+
+            traj.recordDelta(e, 'thinking');
 
             if (!e.message_id) {
 
@@ -1570,6 +1592,8 @@ export default function ChatThreadPage() {
           onAssistantDelta: (e) => {
 
             if (activeSessionRef.current !== turnSessionID) return;
+
+            traj.recordDelta(e, 'assistant');
 
             if (!e.message_id) {
 
@@ -1642,6 +1666,8 @@ export default function ChatThreadPage() {
 
             if (activeSessionRef.current !== turnSessionID) return;
 
+            traj.recordToolStart(t);
+
             // 任务图提交：自动展开右栏看实时拓扑进度
             if (t.name === 'submit_task_graph') {
               setShowGraphWorkbench(true);
@@ -1688,6 +1714,8 @@ export default function ChatThreadPage() {
           onToolEnd: (t) => {
 
             if (activeSessionRef.current !== turnSessionID) return;
+
+            traj.recordToolEnd(t);
 
             if (opts.expectedTool && t.name === opts.expectedTool) {
 
@@ -1762,6 +1790,8 @@ export default function ChatThreadPage() {
           onArtifactInline: (e) => {
 
             if (activeSessionRef.current !== turnSessionID) return;
+
+            traj.recordArtifact();
 
             addInlineArtifact(e);
 
@@ -1879,6 +1909,8 @@ export default function ChatThreadPage() {
           onDone: (reply) => {
 
             if (activeSessionRef.current !== turnSessionID) return;
+
+            traj.recordDone(reply);
 
             setReconnectAttempt(0);
 
@@ -2320,6 +2352,9 @@ export default function ChatThreadPage() {
 
     <main className="flex flex-1 flex-row overflow-hidden">
 
+      {/* Tabs 只包消息列：视图切换与页头共用分隔线 */}
+      <Tabs value={view} onValueChange={(next) => setView(next as ThreadView)} className="contents">
+
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
 
         <PageHeader
@@ -2344,7 +2379,13 @@ export default function ChatThreadPage() {
 
           }
 
-        
+          navigation={
+            <TabsList aria-label={tr('会话视图', 'Conversation views')}>
+              <TabsTrigger value="chat">{tr('对话', 'Chat')}</TabsTrigger>
+              <TabsTrigger value="trajectory">{tr('运行轨迹', 'Trajectory')}</TabsTrigger>
+            </TabsList>
+          }
+
           actions={
 
             !isViewer && sessionId ? (
@@ -2433,7 +2474,11 @@ export default function ChatThreadPage() {
 
 />
 
-
+        {view === 'trajectory' ? (
+          <div className="min-h-0 flex-1">
+            <TrajectoryView events={traj.events} />
+          </div>
+        ) : (
 
         <div ref={scrollerRef} onScroll={onScrollerScroll} className="flex-1 overflow-y-auto">
 
@@ -2551,8 +2596,10 @@ export default function ChatThreadPage() {
 
         </div>
 
+        )}
 
-
+        {/* 运行轨迹是只读投影：隐藏输入区，避免把轨迹当成可对话的界面 */}
+        {view === 'chat' && (
         <div className="bg-zinc-950/80 px-6 py-4">
 
           <div className="mx-auto w-full max-w-3xl space-y-2">
@@ -2649,6 +2696,7 @@ export default function ChatThreadPage() {
           </div>
 
         </div>
+        )}
 
       </div>
 
@@ -2673,6 +2721,8 @@ export default function ChatThreadPage() {
         />
 
       )}
+
+      </Tabs>
 
       </main>
 
