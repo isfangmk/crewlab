@@ -1427,6 +1427,9 @@ class AdkFramePersister:
         self._last_persisted_assistant_key: str | None = None
         self._thinking_segments: dict[str, list[str]] = {}
         self._current_thinking_id: str | None = None
+        # 每段思考最后一个 elapsed_ms（后端 monotonic，与轨迹账本同口径），按落库
+        # segment_key 存（含 ~N），flush 时写进 thinking 行的 stats_json。
+        self._thinking_elapsed_ms: dict[str, int] = {}
         # (kind, message_id) 首次到达顺序：跨类型刷库时按此序落行，时间线不乱序
         self._segment_order: list[tuple[str, str]] = []
         # 已落库的行 id：同一 message_id 跨边界再到达时换后缀行，防主键撞车丢文本
@@ -1566,6 +1569,10 @@ class AdkFramePersister:
         if kind == "message":
             # 记住最后落库的正文分段 key，done 帧据此对齐 assistant_message.id
             self._last_persisted_assistant_key = message_id
+        elif kind == "thinking" and message_id in self._thinking_elapsed_ms:
+            # 思考段耗时取末帧 elapsed_ms（后端 monotonic，与轨迹账本同口径）；
+            # 用独立 key，避免与正文回答统计 duration_ms 混淆。无 elapsed_ms 则保持 NULL。
+            stats = {"thinking_duration_ms": self._thinking_elapsed_ms.pop(message_id)}
         # 中断标记取两处并集：done 帧显式带 interrupted，或 abort_signal 已置位。
         # 后者覆盖「段落因段切换在 done 前提前 flush、done 时 buffer 已空」的情形。
         interrupted = self._interrupted or (
@@ -1814,6 +1821,11 @@ class AdkFramePersister:
                 await self._flush_all()
                 self._current_thinking_id = message_id
             segment_key = self._buffer_delta("thinking", message_id, delta)
+            # 记录本段末帧 elapsed_ms（后端 monotonic，与轨迹账本同口径），
+            # flush 时写进 thinking 行 stats_json，供刷新后 seed 恢复 recorder。
+            elapsed_ms = frame.data.get("elapsed_ms")
+            if isinstance(elapsed_ms, int):  # 含 0，不可用真值判断
+                self._thinking_elapsed_ms[segment_key] = elapsed_ms
             # 与正文同理：下发帧带落库分段 id，前端实时与 seed 去重 key 一致
             return SseFrame(
                 event=frame.event,

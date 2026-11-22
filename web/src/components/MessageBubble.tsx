@@ -83,6 +83,8 @@ type Props = {
   findingCount?: number;
   /** 正文锚点命中的内联图表：键为 [[图:关键词]]，由 artifact_inline 事件填充。 */
   inlineArtifacts?: Record<string, InterpreterArtifact>;
+  /** 思考段真实流入时长（ms，轨迹 recorder 注入）；仅 thinking 消息使用 */
+  thinkingDurationMs?: number;
 };
 
 export function MessageBubble({
@@ -99,6 +101,7 @@ export function MessageBubble({
   onLocatePlan,
   findingCount,
   inlineArtifacts,
+  thinkingDurationMs,
 }: Props) {
   if ((message.kind === 'tool_card' || message.role === 'tool') && message.tool_call) {
     return (
@@ -125,7 +128,7 @@ export function MessageBubble({
   }
   // 仅渲染后端在「开启思考」时推送的思考链
   if (message.kind === 'thinking') {
-    return <ThinkingPanel message={message} />;
+    return <ThinkingPanel message={message} thinkingDurationMs={thinkingDurationMs} />;
   }
   // Tool-only assistant rows (empty content + has tool_calls) shouldn't
   // appear during streaming; on history reload they would, so suppress.

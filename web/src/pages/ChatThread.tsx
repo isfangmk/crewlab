@@ -203,6 +203,18 @@ export default function ChatThreadPage() {
   const [view, setView] = useState<ThreadView>('chat');
   const traj = useTrajectoryRecorder();
 
+  // 思考耗时唯一真相源：轨迹 recorder 的 durationMs（后端 monotonic，与账本同源）。
+  // 对话页思考面板按 messageId 注入，刷新后由 seed 从落库 stats 恢复，不再各存一份。
+  const thinkingDurationByMessage = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const e of traj.events) {
+      if (e.type === 'thinking' && e.messageId && e.durationMs != null) {
+        map.set(e.messageId, e.durationMs);
+      }
+    }
+    return map;
+  }, [traj.events]);
+
   // 是否展开被折叠的较早历史。纯展示状态，切换会话时在下面的 effect 里重置。
   const [showAllHistory, setShowAllHistory] = useState(false);
 
@@ -2555,6 +2567,8 @@ export default function ChatThreadPage() {
                     findingCount={findingCount}
 
                     inlineArtifacts={inlineArtifacts[m.id]}
+
+                    thinkingDurationMs={m.kind === 'thinking' && m.id ? thinkingDurationByMessage.get(m.id) : undefined}
 
                     onRegenerate={isViewer ? undefined : regenerate}
 

@@ -34,6 +34,8 @@ export type MessageStats = {
   prompt_tokens?: number;
   completion_tokens?: number;
   total_tokens?: number;
+  /** 思考段真实流入时长（ms，后端 monotonic），仅 thinking 消息有；缺失不显示。 */
+  thinking_duration_ms?: number;
 };
 
 export type ChatMessage = {

@@ -64,8 +64,11 @@ def _delta(mid: str, text: str) -> SseFrame:
     return SseFrame(event="assistant_delta", data={"message_id": mid, "delta": text, "partial": True})
 
 
-def _think(mid: str, text: str) -> SseFrame:
-    return SseFrame(event="thinking_delta", data={"message_id": mid, "delta": text, "partial": True})
+def _think(mid: str, text: str, elapsed_ms: int | None = None) -> SseFrame:
+    data = {"message_id": mid, "delta": text, "partial": True}
+    if elapsed_ms is not None:
+        data["elapsed_ms"] = elapsed_ms
+    return SseFrame(event="thinking_delta", data=data)
 
 
 def _tool_start(cid: str) -> SseFrame:
@@ -153,3 +156,60 @@ async def test_same_segment_deltas_share_one_key() -> None:
     assert msg_rows[0].content == "你好"
     delta_frames = [f for f in out if f.event == "assistant_delta"]
     assert [f.data["message_id"] for f in delta_frames] == ["m1", "m1"]
+
+
+@pytest.mark.asyncio
+async def test_thinking_elapsed_ms_persisted_per_segment() -> None:
+    """思考段耗取末帧 elapsed_ms，按分段 key 落库；末帧覆盖，正文统计不受影响。"""
+    import json
+
+    from app.services.chat.chat_service import message_to_wire
+
+    frames = [
+        _think("t1", "先", 0),
+        _think("t1", "想", 120),          # t1 末帧 120
+        _tool_start("c1"), _tool_end("c1"),
+        _think("t1", "后", 250),          # t1~2 末帧 250
+        _delta("m1", "答案"),
+        SseFrame(event="done", data={"duration_ms": 500, "usage": {"total_tokens": 5}}),
+    ]
+    rows, _ = await _replay(frames, "thinkms")
+
+    by_id = {r.id: r for r in rows}
+    assert json.loads(by_id["t1"].stats_json or "{}") == {"thinking_duration_ms": 120}
+    assert json.loads(by_id["t1~2"].stats_json or "{}") == {"thinking_duration_ms": 250}
+    # 正文段仍只挂回答统计，不含思考 key
+    answer_stats = json.loads(by_id["m1"].stats_json or "{}")
+    assert answer_stats == {"duration_ms": 500, "total_tokens": 5}
+    # wire 原样透传思考耗时
+    assert message_to_wire(by_id["t1~2"])["stats"] == {"thinking_duration_ms": 250}
+
+
+@pytest.mark.asyncio
+async def test_thinking_without_elapsed_ms_keeps_null_stats() -> None:
+    """帧不带 elapsed_ms（旧客户端/回放）时思考段 stats 保持 NULL，不造假。"""
+    import json
+
+    frames = [
+        _think("t1", "先想"),              # 无 elapsed_ms
+        SseFrame(event="done", data={}),
+    ]
+    rows, _ = await _replay(frames, "thinknone")
+
+    t1 = next(r for r in rows if r.kind == "thinking")
+    assert t1.stats_json is None
+
+
+@pytest.mark.asyncio
+async def test_thinking_elapsed_ms_zero_is_persisted_not_dropped() -> None:
+    """单帧思考段 elapsed_ms=0 是真实值，不能被当假值丢弃。"""
+    import json
+
+    frames = [
+        _think("t1", "秒回", 0),
+        SseFrame(event="done", data={}),
+    ]
+    rows, _ = await _replay(frames, "thinkzero")
+
+    t1 = next(r for r in rows if r.kind == "thinking")
+    assert json.loads(t1.stats_json or "{}") == {"thinking_duration_ms": 0}

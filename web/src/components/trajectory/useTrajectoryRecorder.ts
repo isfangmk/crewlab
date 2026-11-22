@@ -250,6 +250,8 @@ export function useTrajectoryRecorder() {
           key: `msg:${m.id}`, id: m.id, ts: nextTs(), wallTime: wall(m.created_at), type,
           // 历史消息已落库、流入结束，显式收口为 success，不显示进行中。
           status: 'success',
+          // 思考耗时从落库 stats 恢复（刷新后仍有值）；无数据留空，不造假。
+          durationMs: type === 'thinking' ? m.stats?.thinking_duration_ms : undefined,
           text: m.content, messageId: m.id,
         });
       }

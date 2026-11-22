@@ -8,16 +8,23 @@ const AUTO_CLOSE_MS = 1000;
 
 /**
  * 思考面板：对齐 Vercel AI Elements Reasoning 交互与层次。
- * 无卡片壳；流式时 shimmer 文案并展开跟滚，结束后显示时长并延迟收起。
+ * 无卡片壳；流式时 shimmer 文案并展开跟滚，结束后显示真实时长并延迟收起。
+ *
+ * 耗时来自轨迹 recorder 注入的 thinkingDurationMs（后端 monotonic，与账本同源）：
+ * 有值显示精确值，无值保留 fallback，不造假、不做本地假计时。
  */
-export function ThinkingPanel({ message }: { message: ChatMessage }) {
+export function ThinkingPanel({
+  message,
+  thinkingDurationMs,
+}: {
+  message: ChatMessage;
+  thinkingDurationMs?: number;
+}) {
   const { tr } = useI18n();
   const body = message.content ?? '';
   const pending = message.pending === true;
   const [open, setOpen] = useState(pending);
-  const [durationSec, setDurationSec] = useState<number | undefined>(undefined);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
-  const startAtRef = useRef<number | null>(null);
   const hasStreamedRef = useRef(pending);
   const autoClosedRef = useRef(false);
 
@@ -26,12 +33,6 @@ export function ThinkingPanel({ message }: { message: ChatMessage }) {
       hasStreamedRef.current = true;
       autoClosedRef.current = false;
       setOpen(true);
-      if (startAtRef.current === null) startAtRef.current = Date.now();
-      return;
-    }
-    if (startAtRef.current !== null) {
-      setDurationSec(Math.max(1, Math.ceil((Date.now() - startAtRef.current) / 1000)));
-      startAtRef.current = null;
     }
   }, [pending]);
 
@@ -54,11 +55,14 @@ export function ThinkingPanel({ message }: { message: ChatMessage }) {
 
   if (body === '' && !pending) return null;
 
-  const label = pending || durationSec === 0
-    ? tr('思考中…', 'Thinking…')
-    : durationSec === undefined
-      ? tr('已思考片刻', 'Thought for a few seconds')
-      : tr(`思考了 ${durationSec} 秒`, `Thought for ${durationSec} seconds`);
+  // 耗时来自后端 monotonic（与轨迹账本同源）；无值保留 fallback，不推算。
+  const hasDuration = typeof thinkingDurationMs === 'number';
+  const durationLabel = hasDuration
+    ? (thinkingDurationMs! < 1000
+        ? tr(`思考了 ${thinkingDurationMs} 毫秒`, `Thought for ${thinkingDurationMs} ms`)
+        : tr(`思考了 ${(thinkingDurationMs! / 1000).toFixed(1)} 秒`, `Thought for ${(thinkingDurationMs! / 1000).toFixed(1)} seconds`))
+    : tr('已思考片刻', 'Thought for a few seconds');
+  const label = pending ? tr('思考中…', 'Thinking…') : durationLabel;
 
   return (
     <div className="w-full">
