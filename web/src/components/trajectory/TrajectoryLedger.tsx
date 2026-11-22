@@ -1,15 +1,17 @@
 /**
- * 事件账本：按轮次分组的两列表，左侧轮次竖轨 + 请求边界圆点 + kind 徽章。
- * 机器数据用等宽 + tabular-nums。
+ * 事件账本：按轮次分组的表格，左侧轮次竖轨 + 请求边界圆点 + kind 徽章，
+ * 右侧三列机器数据：发生时间 / 耗时 / 状态。机器数据用等宽 + tabular-nums。
  */
 import { useEffect, useRef } from 'react';
-import type { TrajectoryEvent, TrajectoryTurn } from './trajectoryTypes';
-import { formatDuration, kindLabel } from './trajectoryTypes';
+import type { TrajectoryEvent, TrajectoryFilter, TrajectoryTurn } from './trajectoryTypes';
+import { formatDuration, formatTimestamp, kindLabel, statusLabel, statusOf } from './trajectoryTypes';
 
 type Props = {
+  /** 已按筛选条件过滤后的轮次（由 View 统一派生，统计与账本共用同一份）。 */
   turns: TrajectoryTurn[];
+  /** 当前筛选：仅用于搜索词高亮；过滤本身已由 View 完成。 */
+  filter: TrajectoryFilter;
   selectedKey?: string | null;
-  query: string;
   onSelect: (e: TrajectoryEvent) => void;
   t: (zh: string, en: string) => string;
 };
@@ -27,14 +29,9 @@ function highlight(text: string, q: string) {
   );
 }
 
-export function TrajectoryLedger({ turns, selectedKey, query, onSelect, t }: Props) {
-  const q = query.trim().toLowerCase();
-  // 搜索真正过滤：只保留命中事件与含命中事件的轮次，空查询显示全部。
-  const match = (e: TrajectoryEvent) =>
-    !q || `${kindLabel(e)} ${e.text ?? ''} ${e.title ?? ''} ${e.name ?? ''}`.toLowerCase().includes(q);
-  const visibleTurns = turns
-    .map((turn) => ({ ...turn, events: turn.events.filter(match) }))
-    .filter((turn) => turn.events.length > 0);
+export function TrajectoryLedger({ turns, filter, selectedKey, onSelect, t }: Props) {
+  // turns 已是 View 按筛选条件派生的结果；这里只负责渲染。
+  const visibleTurns = turns;
   // 新事件到达时自动滚到最新轮次（事件总数变化才触发，选行/折叠不打断）。
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const eventCount = turns.reduce((n, turn) => n + turn.events.length, 0);
@@ -47,6 +44,9 @@ export function TrajectoryLedger({ turns, selectedKey, query, onSelect, t }: Pro
       <div className="traj-thead">
         <div className="traj-col-key">{t('事件', 'Event')}</div>
         <div className="traj-col-content">{t('内容', 'Content')}</div>
+        <div className="traj-col-time">{t('发生时间', 'Time')}</div>
+        <div className="traj-col-dur">{t('耗时', 'Duration')}</div>
+        <div className="traj-col-status">{t('状态', 'Status')}</div>
       </div>
       {visibleTurns.length === 0 && (
         <div className="traj-insp-hint" style={{ padding: 16 }}>
@@ -61,10 +61,7 @@ export function TrajectoryLedger({ turns, selectedKey, query, onSelect, t }: Pro
           <div className="traj-turn-start">{t('轮次', 'Round')} {turn.index + 1}</div>
           {turn.events.map((e) => {
             const label = kindLabel(e);
-            const meta: string[] = [];
-            if (e.durationMs != null) meta.push(formatDuration(e.durationMs));
-            if (e.status === 'error' || e.type === 'error') meta.push('✕');
-            else if (e.status === 'success') meta.push('✓');
+            const status = statusOf(e);
             const text = e.text || e.title || e.name || '';
             return (
               <div
@@ -81,9 +78,11 @@ export function TrajectoryLedger({ turns, selectedKey, query, onSelect, t }: Pro
                   <span className={`traj-badge traj-badge-${e.type}`}>{label}</span>
                 </div>
                 <div className="traj-col-content">
-                  <span className="traj-content-text">{highlight(text, q)}</span>
-                  {meta.length > 0 && <span className="traj-meta">{meta.join(' ')}</span>}
+                  <span className="traj-content-text">{highlight(text, filter.text)}</span>
                 </div>
+                <div className="traj-col-time traj-mono">{formatTimestamp(e)}</div>
+                <div className="traj-col-dur traj-mono">{formatDuration(e.durationMs)}</div>
+                <div className={`traj-col-status traj-status-${status}`}>{statusLabel(status, t)}</div>
               </div>
             );
           })}

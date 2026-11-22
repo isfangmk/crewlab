@@ -5,11 +5,16 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildTimelineBars,
+  EMPTY_TRAJECTORY_FILTER,
   formatDuration,
+  formatTimestamp,
   groupByTurns,
   kindLabel,
+  matchesTrajectoryFilter,
+  statusOf,
   trackOf,
   type TrajectoryEvent,
+  type TrajectoryFilter,
 } from './trajectoryTypes';
 
 function ev(overrides: Partial<TrajectoryEvent> & { key: string }): TrajectoryEvent {
@@ -109,5 +114,86 @@ describe('formatDuration / kindLabel', () => {
     expect(kindLabel(ev({ key: 'x', type: 'tool', name: 'search_logs' }))).toBe('search_logs');
     expect(kindLabel(ev({ key: 'x', type: 'user' }))).toBe('user');
     expect(kindLabel(ev({ key: 'x', type: 'assistant' }))).toBe('message');
+  });
+});
+
+describe('formatTimestamp / statusOf', () => {
+  it('真实发生时间按 YYYY/MM/DD HH:MM:SS 展示（本地时区）', () => {
+    const at = (s: string) => new Date(s).getTime();
+    expect(formatTimestamp(ev({ key: 'x', wallTime: at('2026-11-22T11:02:41') })))
+      .toBe('2026/11/22 11:02:41');
+    expect(formatTimestamp(ev({ key: 'x', wallTime: at('2026-01-05T09:07:03') })))
+      .toBe('2026/01/05 09:07:03');
+  });
+
+  it('状态：显式优先；error 类型→error，done→success，无耗时→running', () => {
+    expect(statusOf(ev({ key: 'x', type: 'tool', status: 'timeout', durationMs: 1 }))).toBe('timeout');
+    expect(statusOf(ev({ key: 'x', type: 'error' }))).toBe('error');
+    expect(statusOf(ev({ key: 'x', type: 'done' }))).toBe('success');
+    expect(statusOf(ev({ key: 'x', type: 'tool' }))).toBe('running');
+    expect(statusOf(ev({ key: 'x', type: 'tool', durationMs: 100 }))).toBe('success');
+  });
+});
+
+describe('matchesTrajectoryFilter', () => {
+  const at = (s: string) => new Date(s).getTime();
+  // 同一本地日期，避免时区换算影响断言。
+  const events = [
+    ev({ key: 'u', type: 'user', ts: 0, wallTime: at('2026-11-22T11:02:00'), text: '排查内存' }),
+    ev({ key: 't1', type: 'tool', ts: 1500, wallTime: at('2026-11-22T11:03:00'), name: 'query_metric', status: 'error', durationMs: 120 }),
+    ev({ key: 't2', type: 'tool', ts: 2500, wallTime: at('2026-11-22T11:04:00'), name: 'query_metric', status: 'success', durationMs: 200 }),
+    ev({ key: 'a', type: 'assistant', ts: 3000, wallTime: at('2026-11-22T11:05:00'), text: '完成', durationMs: 300 }),
+  ];
+  const f = (over: Partial<TrajectoryFilter>): TrajectoryFilter => ({ ...EMPTY_TRAJECTORY_FILTER, ...over });
+
+  it('空筛选不过滤任何事件', () => {
+    expect(events.filter((e) => matchesTrajectoryFilter(e, EMPTY_TRAJECTORY_FILTER))).toHaveLength(4);
+  });
+
+  it('按文本过滤（kind/正文/名称）', () => {
+    expect(events.filter((e) => matchesTrajectoryFilter(e, f({ text: '内存' }))).map((e) => e.key))
+      .toEqual(['u']);
+    expect(events.filter((e) => matchesTrajectoryFilter(e, f({ text: 'query_metric' }))).map((e) => e.key))
+      .toEqual(['t1', 't2']);
+  });
+
+  it('按状态过滤', () => {
+    expect(events.filter((e) => matchesTrajectoryFilter(e, f({ status: 'error' }))).map((e) => e.key))
+      .toEqual(['t1']);
+    expect(events.filter((e) => matchesTrajectoryFilter(e, f({ status: 'success' }))).map((e) => e.key))
+      .toEqual(['t2', 'a']);
+  });
+
+  it('按时间范围过滤（自定义 from/to，真实发生时间）', () => {
+    expect(events.filter((e) => matchesTrajectoryFilter(e, f({
+      timePreset: 'custom', from: '2026-11-22T11:02', to: '2026-11-22T11:04',
+    }))).map((e) => e.key)).toEqual(['u', 't1', 't2']);
+    // 只给下界
+    expect(events.filter((e) => matchesTrajectoryFilter(e, f({
+      timePreset: 'custom', from: '2026-11-22T11:03:30',
+    }))).map((e) => e.key)).toEqual(['t2', 'a']);
+  });
+
+  it('时间预设 today/7d/30d 按当前时间算范围，all 不过滤', () => {
+    const now = new Date();
+    const todayEvent = ev({ key: 'now', type: 'user', wallTime: now.getTime(), text: '刚刚' });
+    expect(matchesTrajectoryFilter(todayEvent, f({ timePreset: 'today' }))).toBe(true);
+    expect(matchesTrajectoryFilter(todayEvent, f({ timePreset: 'all' }))).toBe(true);
+    const old = ev({ key: 'old', type: 'user', wallTime: now.getTime() - 20 * 86400_000 });
+    expect(matchesTrajectoryFilter(old, f({ timePreset: '7d' }))).toBe(false);
+    expect(matchesTrajectoryFilter(old, f({ timePreset: '30d' }))).toBe(true);
+  });
+
+  it('文本 + 状态 + 时间可组合', () => {
+    expect(events.filter((e) => matchesTrajectoryFilter(e, f({
+      text: 'query_metric', status: 'error', timePreset: 'custom',
+      from: '2026-11-22T11:00', to: '2026-11-22T11:05',
+    }))).map((e) => e.key)).toEqual(['t1']);
+  });
+
+  it('无墙钟时刻的事件在时间范围条件下被排除，纯文本/状态不受影响', () => {
+    const noWall = ev({ key: 'x', type: 'tool', ts: 100, name: 'query_metric', status: 'error' });
+    expect(matchesTrajectoryFilter(noWall, f({ timePreset: 'custom', from: '2026-11-22T11:00' }))).toBe(false);
+    expect(matchesTrajectoryFilter(noWall, f({ text: 'query_metric', status: 'error' }))).toBe(true);
   });
 });

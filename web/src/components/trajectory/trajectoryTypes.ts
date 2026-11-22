@@ -22,6 +22,8 @@ export type TrajectoryEvent = {
   key: string;
   id: string;
   ts: number;
+  /** 事件真实发生时间（epoch ms）：服务端时戳优先，否则取浏览器接收时刻。 */
+  wallTime?: number;
   type: TrajectoryEventType;
   status?: TrajectoryStatus;
   toolCallId?: string;
@@ -112,6 +114,95 @@ export function formatDuration(ms: number | undefined): string {
   if (ms == null) return '';
   if (ms < 1000) return `${ms}ms`;
   return `${(ms / 1000).toFixed(2)}s`;
+}
+
+/** 事件真实发生时间展示：YYYY/MM/DD HH:MM:SS（本地时区）。 */
+export function formatTimestamp(e: TrajectoryEvent): string {
+  const d = new Date(e.wallTime ?? 0);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ` +
+    `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+/** 事件状态：显式 status 优先，error 类型归 error，无耗时且非终态归 running，其余成功。 */
+export function statusOf(e: TrajectoryEvent): TrajectoryStatus {
+  if (e.status) return e.status;
+  if (e.type === 'error') return 'error';
+  if (e.type === 'done') return 'success';
+  if (e.durationMs == null || e.durationMs === 0) return 'running';
+  return 'success';
+}
+
+/** 状态中文/英文标签。 */
+export function statusLabel(s: TrajectoryStatus, t: (zh: string, en: string) => string): string {
+  switch (s) {
+    case 'success': return t('成功', 'success');
+    case 'error': return t('错误', 'error');
+    case 'timeout': return t('超时', 'timeout');
+    case 'running': return t('进行中', 'running');
+    case 'pending': return t('待处理', 'pending');
+  }
+}
+
+/** 时间范围预设，与会话列表一致。 */
+export type TrajectoryTimePreset = 'all' | 'today' | '7d' | '30d' | 'custom';
+
+/**
+ * 轨迹筛选条件（与会话列表一致）：搜索框只做文本，状态/时间范围由独立控件设置。
+ * - text：搜索框文本（匹配 kind / 正文 / 名称 / 标题）
+ * - status：状态筛选，'' 表示全部
+ * - timePreset：时间范围预设
+ * - from/to：自定义范围的 datetime-local 字符串（YYYY-MM-DDTHH:mm）
+ */
+export type TrajectoryFilter = {
+  text: string;
+  status: TrajectoryStatus | '';
+  timePreset: TrajectoryTimePreset;
+  from: string;
+  to: string;
+};
+
+export const EMPTY_TRAJECTORY_FILTER: TrajectoryFilter = {
+  text: '', status: '', timePreset: 'all', from: '', to: '',
+};
+
+/** 按预设算出时间范围下界/上界（epoch ms）；custom 用 from/to；all 返回 null/null。 */
+export function timeRangeOf(f: TrajectoryFilter): { from: number | null; to: number | null } {
+  const now = Date.now();
+  if (f.timePreset === 'custom') return { from: parseLocalInput(f.from), to: parseLocalInput(f.to) };
+  if (f.timePreset === 'today') {
+    const d = new Date(now); d.setHours(0, 0, 0, 0);
+    return { from: d.getTime(), to: now };
+  }
+  if (f.timePreset === '7d') return { from: now - 7 * 86400_000, to: now };
+  if (f.timePreset === '30d') return { from: now - 30 * 86400_000, to: now };
+  return { from: null, to: null };
+}
+
+/** 把 datetime-local 字符串解析成本地 epoch ms，非法/空返回 null。 */
+function parseLocalInput(value: string): number | null {
+  if (!value) return null;
+  const t = new Date(value).getTime();
+  return Number.isNaN(t) ? null : t;
+}
+
+/** 按筛选条件过滤轮次：只保留命中事件与含命中事件的轮次（账本与统计共用同一份）。 */
+export function filterTurns(turns: TrajectoryTurn[], f: TrajectoryFilter): TrajectoryTurn[] {
+  return turns
+    .map((turn) => ({ ...turn, events: turn.events.filter((e) => matchesTrajectoryFilter(e, f)) }))
+    .filter((turn) => turn.events.length > 0);
+}
+
+/** 事件是否命中筛选：文本 / 状态 / 时间范围，三者独立且可组合。 */
+export function matchesTrajectoryFilter(e: TrajectoryEvent, f: TrajectoryFilter): boolean {
+  const q = f.text.trim().toLowerCase();
+  if (q && !`${kindLabel(e)} ${e.text ?? ''} ${e.title ?? ''} ${e.name ?? ''}`.toLowerCase().includes(q)) return false;
+  if (f.status && statusOf(e) !== f.status) return false;
+  const { from, to } = timeRangeOf(f);
+  if ((from != null || to != null) && e.wallTime == null) return false;
+  if (from != null && e.wallTime! < from) return false;
+  if (to != null && e.wallTime! > to) return false;
+  return true;
 }
 
 /** kind 徽章的短标签。 */

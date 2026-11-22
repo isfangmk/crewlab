@@ -1082,7 +1082,6 @@ html.light .og-chip[data-tone="accent"] { color: rgb(67 56 202); }
 .traj-view { @apply flex h-full min-h-0 w-full flex-col bg-bg text-text; font-size: 12px; }
   .traj-toolbar { @apply flex shrink-0 items-center gap-2 border-b border-border px-4 py-2; }
   .traj-toolbar-spacer { @apply flex-1; }
-  .traj-search { @apply rounded-md border border-border bg-bg px-2.5 py-1 text-[11px] text-text outline-none placeholder:text-text-faint focus:border-accent; }
   .traj-stat { @apply text-[11px] text-text-faint; font-variant-numeric: tabular-nums; }
   .traj-chip { @apply rounded-full border border-border px-3 py-1 text-[11px] text-text-muted transition-colors hover:border-text-faint hover:text-text; }
 
@@ -1107,6 +1106,9 @@ html.light .og-chip[data-tone="accent"] { color: rgb(67 56 202); }
   .traj-thead { @apply sticky top-0 z-10 flex border-b border-border bg-bg text-[10px] uppercase tracking-wide text-text-faint; }
   .traj-col-key { @apply w-[132px] shrink-0 py-2 pl-8 pr-3; }
   .traj-col-content { @apply min-w-0 flex-1 py-2 pr-3; }
+  .traj-col-time { @apply w-[170px] shrink-0 py-2 pr-3 text-right; }
+  .traj-col-dur { @apply w-[64px] shrink-0 py-2 pr-3 text-right; }
+  .traj-col-status { @apply w-[60px] shrink-0 py-2 pr-3 text-right; }
   .traj-turn { @apply relative; }
   .traj-turn::before { content: ""; @apply absolute bottom-0 left-[18px] top-0 w-0.5; background: rgb(var(--accent) / .25); }
   .traj-turn-selected::before { @apply w-[3px]; background: rgb(var(--accent)); }
@@ -1120,6 +1122,15 @@ html.light .og-chip[data-tone="accent"] { color: rgb(67 56 202); }
   .traj-row-selected { background: rgb(var(--accent) / .14); }
   .traj-row .traj-col-key { @apply flex min-w-0 items-center gap-1.5 overflow-hidden py-1; }
   .traj-row .traj-col-content { @apply flex min-w-0 items-center py-1; }
+  .traj-row .traj-col-time,
+  .traj-row .traj-col-dur { @apply py-1 text-[11px] text-text-faint; }
+  .traj-row .traj-col-status { @apply py-1 text-[11px]; }
+  /* 状态颜色走主题 token，明暗主题各自解析。 */
+  .traj-status-success { color: rgb(var(--ok)); }
+  .traj-status-error,
+  .traj-status-timeout { color: rgb(var(--danger)); }
+  .traj-status-running,
+  .traj-status-pending { color: rgb(var(--warn)); }
   /* badge 在固定列宽内截断：长工具名（如 search_platform_api）不能溢出压到内容列。 */
   .traj-badge { @apply inline-block max-w-full truncate rounded border border-border px-1.5 py-0.5 text-[10px] text-text-muted; }
   /* 徽章颜色一律走主题 token：硬编码亮色在浅色主题白底上对比度不足、发虚。 */

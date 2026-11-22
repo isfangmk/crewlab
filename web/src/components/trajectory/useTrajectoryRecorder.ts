@@ -34,6 +34,15 @@ export function useTrajectoryRecorder() {
 
   const nextTs = useCallback(() => seqRef.current++ * STEP_MS, []);
 
+  /** 真实发生时间：服务端有时戳取服务端，否则取浏览器接收时刻。 */
+  const wall = (serverTs?: string): number => {
+    if (serverTs) {
+      const t = Date.parse(serverTs);
+      if (!Number.isNaN(t)) return t;
+    }
+    return Date.now();
+  };
+
   const reset = useCallback(() => {
     seqRef.current = 0;
     msgStartRef.current = {};
@@ -68,6 +77,7 @@ export function useTrajectoryRecorder() {
         key: `user:${e.message_id}`,
         id: e.message_id,
         ts: nextTs(),
+        wallTime: wall(),
         type: 'user',
         text: e.content,
         messageId: e.message_id,
@@ -89,6 +99,7 @@ export function useTrajectoryRecorder() {
           key,
           id: e.message_id,
           ts: start,
+          wallTime: wall(),
           type,
           text: e.delta,
           durationMs: TEXT_DURATION_MS,
@@ -113,6 +124,7 @@ export function useTrajectoryRecorder() {
         key: `tool:${e.tool_call_id}`,
         id: e.tool_call_id,
         ts: nextTs(),
+        wallTime: wall(e.started_at),
         type: 'tool',
         status: 'running',
         toolCallId: e.tool_call_id,
@@ -142,6 +154,7 @@ export function useTrajectoryRecorder() {
         title: e.name,
         output: e.result ?? e.result_raw,
         durationMs,
+        wallTime: wall(e.started_at),
         endedAt: e.ended_at,
       };
       // 无 start 帧时新增并分配序号；否则只合并，不重复入账。
@@ -167,6 +180,7 @@ export function useTrajectoryRecorder() {
       key,
       id: key,
       ts: nextTs(),
+      wallTime: wall(),
       type: 'artifact',
       title: '图表',
       text: '图表已内联到正文',
@@ -181,6 +195,7 @@ export function useTrajectoryRecorder() {
         key,
         id: key,
         ts: nextTs(),
+        wallTime: wall(reply?.assistant_message?.created_at),
         type: 'done',
         status: 'success',
         text: duration != null ? `完成 · ${duration}ms` : '完成',
@@ -195,7 +210,7 @@ export function useTrajectoryRecorder() {
     for (const m of list) {
       if (m.role === 'user' && m.id) {
         upsert({
-          key: `user:${m.id}`, id: m.id, ts: nextTs(), type: 'user',
+          key: `user:${m.id}`, id: m.id, ts: nextTs(), wallTime: wall(m.created_at), type: 'user',
           text: m.content, messageId: m.id,
         });
         continue;
@@ -205,7 +220,7 @@ export function useTrajectoryRecorder() {
         if (!tc) continue;
         const callId = tc.id || m.id;
         upsert({
-          key: `tool:${callId}`, id: callId, ts: nextTs(), type: 'tool',
+          key: `tool:${callId}`, id: callId, ts: nextTs(), wallTime: wall(m.created_at), type: 'tool',
           name: tc.name, title: tc.name,
           status: tc.status === 'pending' ? 'pending' : tc.status,
           durationMs: tc.duration_ms ?? undefined,
@@ -218,7 +233,7 @@ export function useTrajectoryRecorder() {
       if (m.role === 'assistant' && m.id) {
         const type = m.kind === 'thinking' ? 'thinking' : 'assistant';
         upsert({
-          key: `msg:${m.id}`, id: m.id, ts: nextTs(), type,
+          key: `msg:${m.id}`, id: m.id, ts: nextTs(), wallTime: wall(m.created_at), type,
           text: m.content, messageId: m.id,
           durationMs: TEXT_DURATION_MS,
         });
