@@ -139,6 +139,9 @@ describe('formatTimestamp / statusOf', () => {
     expect(statusOf(ev({ key: 'x', type: 'done' }))).toBe('success');
     expect(statusOf(ev({ key: 'x', type: 'tool' }))).toBe('running');
     expect(statusOf(ev({ key: 'x', type: 'tool', durationMs: 100 }))).toBe('success');
+    // artifact / approval 是瞬时事件、天然无耗时，不能因缺 durationMs 被误判为进行中
+    expect(statusOf(ev({ key: 'x', type: 'artifact' }))).toBe('success');
+    expect(statusOf(ev({ key: 'x', type: 'approval' }))).toBe('success');
   });
 });
 

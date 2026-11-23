@@ -125,14 +125,15 @@ export function formatTimestamp(e: TrajectoryEvent): string {
 /**
  * 事件状态：流式文本（思考/正文）有进行中/成功/失败语义，用户输入没有。
  * 显式 status 优先（recorder 在流入中置 running、done/error 收口）；
- * 否则 error/done 由类型推导，工具无耗时视为 running、其余成功。
+ * 否则 error/done 由类型推导；仅工具以「无耗时」判进行中（跑完才有耗时），
+ * artifact/approval 等瞬时事件没有耗时是常态，不能因此误判为进行中。
  */
 export function statusOf(e: TrajectoryEvent): TrajectoryStatus | null {
   if (e.type === 'user') return null;
   if (e.status) return e.status;
   if (e.type === 'error') return 'error';
   if (e.type === 'done') return 'success';
-  if (e.durationMs == null || e.durationMs === 0) return 'running';
+  if (e.type === 'tool' && (e.durationMs == null || e.durationMs === 0)) return 'running';
   return 'success';
 }
 

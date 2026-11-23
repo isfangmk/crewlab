@@ -161,7 +161,7 @@ function ingestArtifact(s: LedgerState, e: Extract<ChatTurnAction, { kind: 'arti
   const key = `artifact:${e.tool_call_id}:${e.anchor}`;
   return upsert(s, {
     key, id: key, ts: nextTs(s), wallTime: wall(), type: 'artifact',
-    title: e.artifact?.title ?? '图表', text: '图表已内联到正文',
+    title: e.artifact?.title ?? '图表',
   });
 }
 
@@ -227,7 +227,7 @@ export function rebuildLedger(messages: ChatMessage[]): LedgerState {
         text: m.content, messageId: m.id,
       });
       // 正文里命中锚点的产出物补成 artifact 事件，与流式 artifact_inline 同 key 保持幂等，
-      // 修复「图表已内联到正文」在 done 快照/refetch 重建后消失。
+      // 修复内联图表事件在 done 快照/refetch 重建后消失。
       for (const [callId, arts] of artifactsByTool) {
         for (const seg of segmentBodyWithCharts(m.content ?? '', arts)) {
           if (seg.type !== 'chart') continue;
@@ -235,7 +235,6 @@ export function rebuildLedger(messages: ChatMessage[]): LedgerState {
             key: `artifact:${callId}:${seg.anchor}`,
             id: `artifact:${callId}:${seg.anchor}`, ts: nextTs(s), wallTime: wall(m.created_at),
             type: 'artifact', title: seg.artifact.title ?? '图表',
-            text: '图表已内联到正文',
           });
         }
       }

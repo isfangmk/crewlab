@@ -216,7 +216,7 @@ describe('useTrajectoryRecorder 快照恢复 artifact', () => {
     expect(arts).toHaveLength(1);
     expect(arts[0].key).toBe('artifact:tc1:全部助理列表');
     expect(arts[0].title).toBe('全部助理列表');
-    expect(arts[0].text).toBe('图表已内联到正文');
+    expect(arts[0].text).toBeUndefined();
   });
 
   it('无锚点或无产出物时不凭空造 artifact 事件', () => {
