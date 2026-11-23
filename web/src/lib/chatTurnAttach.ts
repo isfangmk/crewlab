@@ -1,15 +1,14 @@
-// 第二标签页 attach 进行中回合：连该回合的事件流，把帧转成 chatLiveBus 事件，
-// 让已打开的 ChatThread 复用同一套增量渲染逻辑（onLive），无需在页面里重复构造 callbacks。
+// 第二标签页 attach 进行中回合：连该回合的事件流，把帧整帧转成 chatLiveBus 事件，
+// 让已打开的 ChatThread 复用同一套 decode→ingest 管道，无需在页面里重复构造 callbacks。
+//
+// 为什么整帧透传：此前挑字段 relay 丢掉 user_message / artifact_inline / elapsed_ms /
+// done 权威快照，导致 attach 页的 user 只靠 seed 产生第二个轮次、耗时为空、图表不内联。
+// 统一转发原始帧，由 ChatThread 的 decodeChatFrame 一处解码，根治丢帧。
 //
 // 为什么独立模块：chat.ts 只做纯 API，chatLiveBus 做浏览器内广播；这里把两者单向串起来，
 // 避免 chat.ts ↔ chatLiveBus 的循环依赖（chatLiveBus 已 import type chat.ts）。
 
-import {
-  getActiveTurn,
-  openTurnEventStream,
-  type ToolStreamEvent,
-  type ApprovalPendingStreamEvent,
-} from '@/api/chat';
+import { getActiveTurn, openTurnEventStream } from '@/api/chat';
 import { readSseFrames } from '@/api/sse';
 import { emitChatLive, requestChatRefetch } from '@/lib/chatLiveBus';
 
@@ -29,38 +28,14 @@ export async function attachActiveTurn(
 
   const res = await openTurnEventStream(sessionId, turnId, signal);
   await readSseFrames(res, (frame) => {
-    switch (frame.event) {
-      case 'assistant_delta':
-      case 'thinking_delta': {
-        const d = JSON.parse(frame.data) as {
-          message_id: string;
-          delta: string;
-          partial: boolean;
-        };
-        emitChatLive({
-          type: frame.event,
-          event: { message_id: d.message_id, delta: d.delta, partial: d.partial },
-        });
-        break;
-      }
-      case 'tool_start':
-      case 'tool_end': {
-        const d = JSON.parse(frame.data) as ToolStreamEvent;
-        emitChatLive({ type: frame.event, event: d });
-        break;
-      }
-      case 'approval_pending': {
-        const d = JSON.parse(frame.data) as ApprovalPendingStreamEvent;
-        emitChatLive({ type: 'approval_pending', event: d });
-        break;
-      }
-      case 'done':
-      case 'error':
-        // 回合收口：与 send() 的 onDone 对齐，先清流式残留 pending（放开建议卡），
-        // 再让页面 refetch 一次与落库最终态对齐（不重复追加 delta）
-        emitChatLive({ type: 'turn_done' });
-        requestChatRefetch();
-        return false; // 停止读取，释放连接
+    // 整帧透传，字段一个不丢；done/error 之后额外发 turn_done 让页面收口 UI。
+    emitChatLive({ type: 'turn_frame', frame });
+    if (frame.event === 'done' || frame.event === 'error') {
+      // 回合收口：与 send() 的 onDone 对齐，清流式残留 pending（放开建议卡），
+      // 再让页面 refetch 一次与落库最终态对齐（权威快照已随 done 帧下发）。
+      emitChatLive({ type: 'turn_done' });
+      requestChatRefetch();
+      return false; // 停止读取，释放连接
     }
     return true;
   });

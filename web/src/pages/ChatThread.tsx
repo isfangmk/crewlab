@@ -5,7 +5,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { errorText } from '@/lib/errors';
 import { cn } from '@/lib/cn';
 
-import { clearAllPending, clearPendingExcept } from '@/lib/messagePending';
+import {
+  clearAllPending, clearPendingExcept
+} from '@/lib/messagePending';
+import { applyChatMessageDelta } from '@/lib/chatMessageDelta';
+import { decodeChatFrame } from '@/api/chat';
 
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 
@@ -300,6 +304,10 @@ export default function ChatThreadPage() {
   // stream client-side (instant UI) alongside the server-side stop call.
 
   const abortRef = useRef<AbortController | null>(null);
+
+  // 跨标签 attach 的 controller：ownsStream 需识别它，避免流式期间 refetch
+  // 把尚未落库完整的消息重建进账本（与实时帧拼出暂态错乱）。
+  const attachControllerRef = useRef<AbortController | null>(null);
 
   const localStreams = useRef(new WeakSet<AbortController>());
 
@@ -766,7 +774,13 @@ export default function ChatThreadPage() {
 
       const controller = getChatTurnController(sessionId);
 
-      return controller !== null && localStreams.current.has(controller);
+      if (controller !== null && localStreams.current.has(controller)) return true;
+
+      // 跨标签 attach 期间也算「本页正在收流」：此时落库是逐段暂态，
+      // refetch 的权威重建会与实时帧打架；攒到 done 快照再一次性收口。
+      const attach = attachControllerRef.current;
+
+      return attach !== null && !attach.signal.aborted;
 
     };
 
@@ -877,14 +891,17 @@ export default function ChatThreadPage() {
 
             .join(',')}|${toolFp}`;
 
+          // 权威快照对账：getMessages wire 与 done 快照同构，全量重建账本，
+          // 保证流式收口后与刷新回放得到同一份账本。放在指纹短路之前——
+          // 消息列表可因指纹未变跳过 setMessages，但账本必须对账收敛。
+          // （流式期间上面的 ownsStream 守卫已让整个 then 返回，不会误重建。）
+          traj.rebuild(merged);
+
           if (!initial && fp === fingerprintRef.current) return;
 
           fingerprintRef.current = fp;
 
           setMessages(merged);
-
-          // 历史消息补进轨迹账本（只补未 seed 过的 key，不覆盖实时已合并内容）。
-          traj.seedFromMessages(merged);
 
         })
 
@@ -1012,8 +1029,16 @@ export default function ChatThreadPage() {
     // 本标签正在发（自己持有 controller）时由自己的 SSE 路径消费，不重复 attach
     if (getChatTurnController(sessionId) !== null) return;
     const ctrl = new AbortController();
-    void attachActiveTurn(sessionId, ctrl.signal).catch(() => {});
-    return () => ctrl.abort();
+    attachControllerRef.current = ctrl;
+    void attachActiveTurn(sessionId, ctrl.signal)
+      .catch(() => {})
+      .finally(() => {
+        if (attachControllerRef.current === ctrl) attachControllerRef.current = null;
+      });
+    return () => {
+      ctrl.abort();
+      if (attachControllerRef.current === ctrl) attachControllerRef.current = null;
+    };
   }, [sessionId]);
 
   // 审批 SSE 续跑：把增量帧接到当前会话消息列表，恢复打字机
@@ -1042,147 +1067,59 @@ export default function ChatThreadPage() {
       if (detail.type === 'turn_done') {
         // 带外回合收口（审批续跑 / 跨标签 attach）：与 send() 的 onDone 对齐，
         // 清掉流式残留 pending，放开「猜你想问」等收口后才可点的入口。
+        // 账本已由 done 帧快照（turn_frame）重建，这里不再重复 ingest。
         setMessages((prev) => clearAllPending(prev));
-        traj.recordDone(undefined);
         return;
       }
-      if (detail.type === 'thinking_delta') {
+
+      // 帧类 detail 统一收口：turn_frame（跨标签整帧）与 MessageBubble 审批续跑
+      // 发来的旧 detail 都转成同一个 ChatTurnAction，走同一套 ingest + messages 投影。
+      let action: import('@/api/chat').ChatTurnAction | null = null;
+      if (detail.type === 'turn_frame') {
+        action = decodeChatFrame(detail.frame);
+      } else if (detail.type === 'thinking_delta') {
         if (!thinkingEnabledRef.current) return;
-        const e = detail.event;
-        if (!e.message_id || typeof e.delta !== 'string') return;
-        traj.recordDelta(e, 'thinking');
-        setMessages((prev) => {
-          const idx = prev.findIndex((m) => m.id === e.message_id);
-          if (idx >= 0) {
-            const next = prev.slice();
-            const cur = next[idx];
-            next[idx] = {
-              ...cur,
-              content: `${cur.content ?? ''}${e.delta}`,
-              pending: e.partial === true,
-              kind: 'thinking',
-            };
-            return next;
-          }
-          return [
-            ...prev,
-            {
-              id: e.message_id,
-              role: 'assistant',
-              content: e.delta,
-              pending: e.partial === true,
-              kind: 'thinking',
-              // 流式合成卡先记本地首达时刻，refetch 后以服务端为准
-              created_at: new Date().toISOString(),
-            },
-          ];
-        });
-        return;
+        action = { kind: 'thinking_delta', event: detail.event };
+      } else if (detail.type === 'assistant_delta') {
+        action = { kind: 'assistant_delta', event: detail.event };
+      } else if (detail.type === 'tool_start') {
+        action = { kind: 'tool_start', event: detail.event };
+      } else if (detail.type === 'tool_end') {
+        action = { kind: 'tool_end', event: detail.event };
+      } else if (detail.type === 'artifact_inline') {
+        action = { kind: 'artifact_inline', event: detail.event };
       }
-      if (detail.type === 'assistant_delta') {
-        const e = detail.event;
-        if (!e.message_id || typeof e.delta !== 'string') return;
-        traj.recordDelta(e, 'assistant');
-        setMessages((prev) => {
-          const closed = prev.map((m) =>
-            m.kind === 'thinking' && m.pending ? { ...m, pending: false } : m,
-          );
-          const idx = closed.findIndex((m) => m.id === e.message_id);
-          if (idx >= 0) {
-            const next = closed.slice();
-            const cur = next[idx];
-            next[idx] = {
-              ...cur,
-              content: `${cur.content ?? ''}${e.delta}`,
-              pending: e.partial === true,
-            };
-            return next;
-          }
-          return [
-            ...closed,
-            {
-              id: e.message_id,
-              role: 'assistant',
-              content: e.delta,
-              pending: e.partial === true,
-              // 流式合成卡先记本地首达时刻，refetch 后以服务端为准
-              created_at: new Date().toISOString(),
-            },
-          ];
-        });
-        return;
+      if (action === null) return;
+
+      // 账本唯一 ingest 入口（不再有 traj.record* 散落各处）。
+      traj.ingest(action);
+
+      // done 帧带权威快照：一次性重建账本，覆盖逐帧累积的暂态。
+      if (action.kind === 'done' && action.reply?.messages) {
+        traj.rebuild(action.reply.messages);
       }
-      if (detail.type === 'tool_start') {
-        const t = detail.event;
-        traj.recordToolStart(t);
-        // 任务图提交：自动展开右栏看实时拓扑进度
-        if (t.name === 'submit_task_graph') {
+
+      // messages 第二投影：与 send 回调共用同一 reducer，消除 pending / 工具去重分叉。
+      if (action.kind === 'tool_start' || action.kind === 'tool_end') {
+        const t = action.event;
+        if (action.kind === 'tool_start' && t.name === 'submit_task_graph') {
           setShowGraphWorkbench(true);
         }
-        const card: ChatMessage = {
-          id: `tool-card-${t.tool_call_id}`,
-          role: 'tool',
-          kind: 'tool_card',
-          // 工具返回前回合未收口：禁点草稿卡的执行按钮；done 时统一清 pending
-          pending: true,
-          // 流式合成卡先记本地首达时刻，refetch 后以服务端为准
-          created_at: new Date().toISOString(),
-          tool_call: {
-            id: t.tool_call_id,
-            name: t.name,
-            device_id: t.device_id,
-            status: 'pending',
-            arguments: t.arguments,
-            arguments_raw: t.arguments_raw,
-          },
-        };
-        setMessages((prev) => {
-          if (prev.some((m) => m.id === card.id)) return prev;
-          return [...prev, card];
-        });
-        return;
-      }
-      if (detail.type === 'tool_end') {
-        const t = detail.event;
-        traj.recordToolEnd(t);
-        const targetId = `tool-card-${t.tool_call_id}`;
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === targetId
-              ? {
-                  ...m,
-                  tool_call: {
-                    id: t.tool_call_id,
-                    name: t.name,
-                    device_id: t.device_id,
-                    status: t.status,
-                    duration_ms: t.duration_ms,
-                    error: t.error,
-                    arguments: m.tool_call?.arguments ?? t.arguments,
-                    arguments_raw: m.tool_call?.arguments_raw ?? t.arguments_raw,
-                    result: t.result,
-                    result_raw: t.result_raw,
-                  },
-                }
-              : m,
-          ),
-        );
-        // 代码解释器执行完成：刷新 Artifacts 侧栏；只有真产出物才自动展开
-        if (t.name === 'run_python') {
-          setArtifactTick((v) => v + 1);
-          if (toolResultHasArtifacts(t.result)) setShowArtifacts(true);
-        }
-        // submit_task_graph 落库（后台回合路径）：通知右栏工作台切到新图
-        if (t.name === 'submit_task_graph' && t.status === 'success') {
-          const newUid = (t.result as { graph_uid?: string } | undefined)?.graph_uid;
-          if (newUid) emitChatLive({ type: 'graph_created', graphUid: newUid });
+        if (action.kind === 'tool_end') {
+          if (t.name === 'run_python') {
+            setArtifactTick((v) => v + 1);
+            if (toolResultHasArtifacts(t.result)) setShowArtifacts(true);
+          }
+          if (t.name === 'submit_task_graph' && t.status === 'success') {
+            const newUid = (t.result as { graph_uid?: string } | undefined)?.graph_uid;
+            if (newUid) emitChatLive({ type: 'graph_created', graphUid: newUid });
+          }
         }
       }
-      if (detail.type === 'artifact_inline') {
-        traj.recordArtifact();
-        addInlineArtifact(detail.event);
-        return;
+      if (action.kind === 'artifact_inline') {
+        addInlineArtifact(action.event);
       }
+      setMessages((prev) => applyChatMessageDelta(prev, action) ?? prev);
     };
     window.addEventListener(CHAT_LIVE_EVENT, onLive);
     return () => window.removeEventListener(CHAT_LIVE_EVENT, onLive);
@@ -1484,11 +1421,13 @@ export default function ChatThreadPage() {
 
       const callbacks: StreamCallbacks = {
 
+          // 统一账本收口：所有帧在此一次 ingest，send 回调只需更新 messages 第二投影。
+          // 不再让每个 onXxx 各写一份账本逻辑（那是重复轮次/残留进行中的根因）。
+          onFrame: (action) => traj.ingest(action),
+
           onUserMessage: (e) => {
 
             if (activeSessionRef.current !== turnSessionID) return;
-
-            traj.recordUser(e);
 
             if (!e.message_id) {
 
@@ -1533,8 +1472,6 @@ export default function ChatThreadPage() {
 
             if (!thinkingEnabledRef.current) return;
 
-            traj.recordDelta(e, 'thinking');
-
             if (!e.message_id) {
 
               throw new Error('thinking_delta 缺少 message_id');
@@ -1547,65 +1484,13 @@ export default function ChatThreadPage() {
 
             }
 
-            setMessages((prev) => {
-
-              const idx = prev.findIndex((m) => m.id === e.message_id);
-
-              if (idx >= 0) {
-
-                const next = prev.slice();
-
-                const cur = next[idx];
-
-                next[idx] = {
-
-                  ...cur,
-
-                  content: `${cur.content ?? ''}${e.delta}`,
-
-                  pending: e.partial === true,
-
-                  kind: 'thinking',
-
-                };
-
-                return next;
-
-              }
-
-              return [
-
-                ...prev,
-
-                {
-
-                  id: e.message_id,
-
-                  role: 'assistant',
-
-                  content: e.delta,
-
-                  pending: e.partial === true,
-
-                  kind: 'thinking',
-
-                  // 流式合成卡先记本地首达时刻，refetch 后以服务端为准
-
-                  created_at: new Date().toISOString(),
-
-                },
-
-              ];
-
-            });
+            setMessages((prev) => applyChatMessageDelta(prev, { kind: 'thinking_delta', event: e }) ?? prev);
 
           },
 
           onAssistantDelta: (e) => {
 
             if (activeSessionRef.current !== turnSessionID) return;
-
-            traj.recordDelta(e, 'assistant');
 
             if (!e.message_id) {
 
@@ -1619,58 +1504,8 @@ export default function ChatThreadPage() {
 
             }
 
-            // 最优打字机：直接 append SSE 增量，不做前端假动画
-            // 新气泡开写即收口其余气泡的 pending（收尾帧会被后端去重跳过，等不到）
-
-            setMessages((prev) => {
-
-              const closed = clearPendingExcept(prev, e.message_id);
-
-              const idx = closed.findIndex((m) => m.id === e.message_id);
-
-              if (idx >= 0) {
-
-                const next = closed.slice();
-
-                const cur = next[idx];
-
-                next[idx] = {
-
-                  ...cur,
-
-                  content: `${cur.content ?? ''}${e.delta}`,
-
-                  pending: e.partial === true,
-
-                };
-
-                return next;
-
-              }
-
-              return [
-
-                ...closed,
-
-                {
-
-                  id: e.message_id,
-
-                  role: 'assistant',
-
-                  content: e.delta,
-
-                  pending: e.partial === true,
-
-                  // 流式合成卡先记本地首达时刻，refetch 后以服务端为准
-
-                  created_at: new Date().toISOString(),
-
-                },
-
-              ];
-
-            });
+            // 最优打字机：直接 append SSE 增量，不做前端假动画；pending 收口由共享 reducer 统一处理。
+            setMessages((prev) => applyChatMessageDelta(prev, { kind: 'assistant_delta', event: e }) ?? prev);
 
           },
 
@@ -1678,56 +1513,18 @@ export default function ChatThreadPage() {
 
             if (activeSessionRef.current !== turnSessionID) return;
 
-            traj.recordToolStart(t);
-
             // 任务图提交：自动展开右栏看实时拓扑进度
             if (t.name === 'submit_task_graph') {
               setShowGraphWorkbench(true);
             }
 
-            const card: ChatMessage = {
-
-              id: toolCardId(t.tool_call_id),
-
-              role: 'tool',
-
-              kind: 'tool_card',
-
-              // 工具返回前回合未收口：禁点草稿卡的执行按钮；done 时统一清 pending
-
-              pending: true,
-
-              // 流式合成卡先记本地首达时刻，refetch 后以服务端为准
-
-              created_at: new Date().toISOString(),
-
-              tool_call: {
-
-                id: t.tool_call_id,
-
-                name: t.name,
-
-                device_id: t.device_id,
-
-                status: 'pending',
-
-                arguments: t.arguments,
-
-                arguments_raw: t.arguments_raw,
-
-              },
-
-            };
-
-            setMessages((prev) => [...prev, card]);
+            setMessages((prev) => applyChatMessageDelta(prev, { kind: 'tool_start', event: t }) ?? prev);
 
           },
 
           onToolEnd: (t) => {
 
             if (activeSessionRef.current !== turnSessionID) return;
-
-            traj.recordToolEnd(t);
 
             if (opts.expectedTool && t.name === opts.expectedTool) {
 
@@ -1737,51 +1534,7 @@ export default function ChatThreadPage() {
 
             }
 
-            const targetId = toolCardId(t.tool_call_id);
-
-            setMessages((prev) =>
-
-              prev.map((m) =>
-
-                m.id === targetId
-
-                  ? {
-
-                      ...m,
-
-                      tool_call: {
-
-                        id: t.tool_call_id,
-
-                        name: t.name,
-
-                        device_id: t.device_id,
-
-                        status: t.status,
-
-                        duration_ms: t.duration_ms,
-
-                        error: t.error,
-
-                        // Preserve args from tool_start; merge in result.
-
-                        arguments: m.tool_call?.arguments ?? t.arguments,
-
-                        arguments_raw: m.tool_call?.arguments_raw ?? t.arguments_raw,
-
-                        result: t.result,
-
-                        result_raw: t.result_raw,
-
-                      },
-
-                    }
-
-                  : m,
-
-              ),
-
-            );
+            setMessages((prev) => applyChatMessageDelta(prev, { kind: 'tool_end', event: t }) ?? prev);
 
             // 正常流式回合的 run_python 完成时也要刷新 Artifacts 面板，
             // 不能只依赖全局 CHAT_LIVE_EVENT 通道（后台回合才走那里）。
@@ -1802,8 +1555,6 @@ export default function ChatThreadPage() {
           onArtifactInline: (e) => {
 
             if (activeSessionRef.current !== turnSessionID) return;
-
-            traj.recordArtifact();
 
             addInlineArtifact(e);
 
@@ -1922,7 +1673,11 @@ export default function ChatThreadPage() {
 
             if (activeSessionRef.current !== turnSessionID) return;
 
-            traj.recordDone(reply);
+            // 权威快照收口：done 帧带回 getMessages 同款全量消息，
+            // 一次性重建账本，彻底消除逐帧累积与 seed 硬拼的暂态错乱。
+            // 无快照（异常兜底/旧后端）时降级为 ingest done 保留逐帧结果。
+            if (reply?.messages) traj.rebuild(reply.messages);
+            else traj.ingest({ kind: 'done', reply });
 
             setReconnectAttempt(0);
 
@@ -2046,7 +1801,7 @@ export default function ChatThreadPage() {
       if (ac.signal.aborted || (err as Error).name === 'AbortError') {
 
         // 手动中断：文本气泡不再流入，按与 turn_done 一致的语义收口为成功（内容已持久化）。
-        if (activeSessionRef.current === turnSessionID) traj.finalizeStreamingText('success');
+        if (activeSessionRef.current === turnSessionID) traj.ingest({ kind: 'abort' });
 
         return false;
 
@@ -2055,7 +1810,7 @@ export default function ChatThreadPage() {
       if (activeSessionRef.current !== turnSessionID) return false;
 
       // 所有失败路径（含 onError 抛出的）在此单点收口文本气泡状态。
-      traj.finalizeStreamingText('error');
+      traj.ingest({ kind: 'error', error: err instanceof Error ? err : new Error(String(err)) });
 
       const msg = (err as Error).message || tr('请求失败', 'Request failed');
 

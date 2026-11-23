@@ -114,6 +114,9 @@ export type PostMessageResponse = {
   /** 本次运行耗时（毫秒）；停止路径可能缺失 */
   duration_ms?: number | null;
   iterations: number;
+  /** 后端终态权威快照（getMessages 同款 wire）：前端据此一次性重建账本，
+   *  不再靠逐帧 delta 累积 + refetch seed 硬拼。缺失时降级为逐帧结果。 */
+  messages?: ChatMessage[];
 };
 
 export type SessionSortBy =
@@ -578,6 +581,9 @@ export type ArtifactInlineStreamEvent = {
 };
 
 export type StreamCallbacks = {
+  /** 统一帧缝：每帧解码后触发一次，账本/消息列表等投影在此收口，
+   *  避免每个 onXxx 回调各写一份投影逻辑。 */
+  onFrame?: (action: ChatTurnAction, frame: SseFrame) => void;
   onUserMessage?: (e: UserMessageStreamEvent) => void;
   onAssistantDelta?: (e: AssistantDeltaStreamEvent) => void;
   onThinkingDelta?: (e: AssistantDeltaStreamEvent) => void;
@@ -609,6 +615,10 @@ async function handleStreamFrame(frame: SseFrame, cbs: StreamCallbacks): Promise
       setTimeout(finish, 16);
     });
   }
+  // 统一收口：先解码语义动作供投影消费（账本 ingest 等），再走原回调分发。
+  // decode 返回 null 的未知/坏帧不上报，由 dispatchFrame 依法报错或忽略。
+  const action = decodeChatFrame(frame);
+  if (action !== null) cbs.onFrame?.(action, frame);
   dispatchFrame(frame.event, frame.data, cbs);
 }
 
@@ -808,6 +818,56 @@ export async function streamEditResend(
   const started = (await startRes.json()) as { turn_id: string };
   if (!started.turn_id) throw new Error('编辑重发未返回 turn_id');
   await consumeTurnEvents(base, started.turn_id, headers, cbs, signal);
+}
+
+/**
+ * 回合帧的统一语义动作：send 回调 / onLive 总线 / 测试共用同一解码器产出，
+ * 供账本 ingest 与消息列表 applyChatMessageDelta 两个投影消费。
+ * 这样新增一种帧只改 decodeChatFrame 一处，不再给每条消费路径补 case。
+ */
+export type ChatTurnAction =
+  | { kind: 'user'; event: UserMessageStreamEvent }
+  | { kind: 'thinking_delta'; event: AssistantDeltaStreamEvent }
+  | { kind: 'assistant_delta'; event: AssistantDeltaStreamEvent }
+  | { kind: 'tool_start'; event: ToolStreamEvent }
+  | { kind: 'tool_end'; event: ToolStreamEvent }
+  | { kind: 'artifact_inline'; event: ArtifactInlineStreamEvent }
+  | { kind: 'approval_pending'; event: ApprovalPendingStreamEvent }
+  | { kind: 'approval_done'; event: unknown }
+  | { kind: 'done'; reply: PostMessageResponse }
+  | { kind: 'error'; error: Error; interrupted?: boolean }
+  /** transport 中断/手动停止的合成终态（无对应 SSE 帧）。 */
+  | { kind: 'abort' };
+
+/**
+ * 把一帧 SSE 解码成语义动作。返回 null 表示非回合帧（未知事件），
+ * 由调用方决定忽略还是报错——解码本身不抛，保持纯函数便于测试。
+ */
+export function decodeChatFrame(frame: SseFrame): ChatTurnAction | null {
+  let payload: unknown;
+  try {
+    payload = JSON.parse(frame.data);
+  } catch {
+    return null;
+  }
+  switch (frame.event) {
+    case 'user_message': return { kind: 'user', event: payload as UserMessageStreamEvent };
+    case 'thinking_delta': return { kind: 'thinking_delta', event: payload as AssistantDeltaStreamEvent };
+    case 'assistant_delta': return { kind: 'assistant_delta', event: payload as AssistantDeltaStreamEvent };
+    case 'tool_start': return { kind: 'tool_start', event: payload as ToolStreamEvent };
+    case 'tool_end': return { kind: 'tool_end', event: payload as ToolStreamEvent };
+    case 'artifact_inline': return { kind: 'artifact_inline', event: payload as ArtifactInlineStreamEvent };
+    case 'approval_pending': return { kind: 'approval_pending', event: payload as ApprovalPendingStreamEvent };
+    case 'approval_done': return { kind: 'approval_done', event: payload };
+    case 'done': return { kind: 'done', reply: payload as PostMessageResponse };
+    case 'error': {
+      const obj = payload as { error?: string; code?: string; turn_rejected?: boolean; interrupted?: boolean };
+      if (typeof obj.error !== 'string' || obj.error === '') return null;
+      const ErrorCtor = obj.turn_rejected === true ? RejectedChatTurnError : ApiError;
+      return { kind: 'error', error: new ErrorCtor(obj.error, 200, obj.code), interrupted: obj.interrupted };
+    }
+    default: return null;
+  }
 }
 
 function dispatchFrame(event: string, data: string, cbs: StreamCallbacks) {

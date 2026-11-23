@@ -4,6 +4,7 @@ import type {
   AssistantDeltaStreamEvent,
   ToolStreamEvent,
 } from '@/api/chat';
+import type { SseFrame } from '@/api/sse';
 
 /** 审批续跑等非 send() SSE：把增量帧广播给当前 ChatThread。 */
 export const CHAT_LIVE_EVENT = 'ongrid:chat-live';
@@ -13,6 +14,9 @@ export type ChatLiveDetail =
   // 执行态（计划/排查）与聊天回合独立：带外启动，由执行锁按 uid 计数广播，
   // 避免被回合收口的 setSubmitting(false) 误清。
   | { type: 'exec'; busy: boolean }
+  // 跨标签 attach 的整帧透传：不再挑字段 relay（挑字段会丢 user_message /
+  // artifact_inline / elapsed_ms / done 快照），ChatThread 收到后统一 decode→ingest。
+  | { type: 'turn_frame'; frame: SseFrame }
   | { type: 'thinking_delta'; event: AssistantDeltaStreamEvent }
   | { type: 'assistant_delta'; event: AssistantDeltaStreamEvent }
   | { type: 'tool_start'; event: ToolStreamEvent }

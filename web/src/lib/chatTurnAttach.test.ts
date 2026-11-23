@@ -44,14 +44,15 @@ describe('attachActiveTurn', () => {
     vi.unstubAllGlobals();
   });
 
-  it('有进行中回合时把 delta/tool/done 帧 relay 到 chatLiveBus', async () => {
+  it('有进行中回合时整帧 relay 到 chatLiveBus（含 user_message 等所有帧）', async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(jsonResponse({ turn_id: 't1' }))
       .mockResolvedValueOnce(
         sseResponse([
-          'event: assistant_delta\ndata: {"message_id":"m1","delta":"你好","partial":true}\n\n',
-          'event: done\ndata: {"session_id":"s1","iterations":1}\n\n',
+          'event: user_message\ndata: {"message_id":"u1","content":"hi"}\n\n',
+          'event: assistant_delta\ndata: {"message_id":"m1","delta":"你好","partial":true,"elapsed_ms":42}\n\n',
+          'event: done\ndata: {"session_id":"s1","iterations":1,"messages":[]}\n\n',
         ]),
       );
     vi.stubGlobal('fetch', fetchMock);
@@ -66,9 +67,15 @@ describe('attachActiveTurn', () => {
       expect(urls[0]).toContain('/active-turn');
       expect(urls[1]).toContain('/events?turn_id=t1');
 
-      const deltas = seen.filter((d) => d.type === 'assistant_delta');
-      expect(deltas).toHaveLength(1);
-      expect(deltas[0]).toMatchObject({ event: { delta: '你好' } });
+      // 整帧透传：user_message 不再丢失，delta 的 elapsed_ms 原样保留。
+      const frames = seen.filter((d) => d.type === 'turn_frame');
+      expect(frames).toHaveLength(3);
+      const events = frames.map((d) => (d as Extract<ChatLiveDetail, { type: 'turn_frame' }>).frame.event);
+      expect(events).toEqual(['user_message', 'assistant_delta', 'done']);
+      const deltaFrame = (frames[1] as Extract<ChatLiveDetail, { type: 'turn_frame' }>).frame;
+      expect(deltaFrame.data).toContain('"elapsed_ms":42');
+      // done 之后发 turn_done 供页面收口 UI
+      expect(seen.filter((d) => d.type === 'turn_done')).toHaveLength(1);
     } finally {
       window.removeEventListener(CHAT_LIVE_EVENT, onLive);
       vi.unstubAllGlobals();
