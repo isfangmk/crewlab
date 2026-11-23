@@ -75,7 +75,7 @@ describe('TaskGraphWorkbench', () => {
       onEvent({
         event: 'node_tool', graph_uid: 'g-1', node_uid: 'n-c', name: 'C',
         phase: 'tool_call', call_id: 'call-1', tool: 'web_search', args: { query: '告警指标' },
-        intent: '先查一下告警指标趋势', at: 1700000000,
+        intent: '## 线索\n先查一下告警指标趋势', at: 1700000000,
       });
       await new Promise(() => {}); // 保持订阅打开
     });
@@ -87,10 +87,12 @@ describe('TaskGraphWorkbench', () => {
         locate={{ kind: 'node', nodeUid: 'n-c', seq: 1 }}
       />,
     );
-    // 运行中节点 C 通过 locate 展开；时间线显示工具名与"为什么调用"。
+    // 排查思路按 markdown 渲染：标题是元素，不裸显 ##；工具名作其下的动作行。
     await waitFor(() => expect(screen.getByText('web_search')).toBeTruthy());
-    expect(screen.getByText(/为什么调用/)).toBeTruthy();
+    expect(screen.getByText(/排查过程/)).toBeTruthy();
+    expect(screen.getByRole('heading', { name: '线索' })).toBeTruthy();
     expect(screen.getByText(/先查一下告警指标趋势/)).toBeTruthy();
+    expect(screen.queryByText(/## 线索/)).toBeNull();
     // 参数默认折叠，展开后可见。
     await user.click(screen.getByRole('button', { name: /web_search/ }));
     expect(await screen.findByText(/"query": "告警指标"/)).toBeTruthy();

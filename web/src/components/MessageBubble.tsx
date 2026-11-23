@@ -659,7 +659,7 @@ function ToolCallBlock({
   const searchResults = showSearchResults ? extractSources(call.name, call.result) : [];
   return (
     <div className="flex w-full flex-col gap-2">
-      <ToolCallSummaryBlock
+      <ToolCallCard
         call={call}
         onConfirmConfigDraft={onConfirmConfigDraft}
       />
@@ -668,7 +668,8 @@ function ToolCallBlock({
   );
 }
 
-function ToolCallSummaryBlock({
+// 工具调用卡片：对话气泡与任务图工作台共用，保证工具卡在两处是同一套样式/交互。
+export function ToolCallCard({
   call,
   onConfirmConfigDraft,
 }: {

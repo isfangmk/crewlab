@@ -2,16 +2,15 @@
 // 点节点展开结论/证据/日志/工具轨迹；SSE 静默对齐 + loadSeq 竞态保护 + 定位高亮。
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import {
   AlertTriangle,
   Check,
-  ChevronDown,
   ChevronRight,
-  CornerDownRight,
   GitBranch,
   RefreshCw,
   SkipForward,
-  Wrench,
   X,
 } from 'lucide-react';
 
@@ -34,15 +33,18 @@ import { buildMermaidGraph } from '@/lib/taskGraphMermaid';
 import { MermaidGraph } from '@/components/MermaidGraph';
 import { cn } from '@/lib/cn';
 import {
-  CodeBlock,
   EmptyState,
   RowAction,
   Select,
   StatusPill,
   flash,
 } from '@/components/ui';
+import { ToolCallCard } from '@/components/MessageBubble';
 import { errorText } from '@/lib/errors';
 import { useI18n } from '@/i18n/locale';
+
+// 侧栏里复用全局 md-body，但把字号压到与节点详情一致；不改全局样式以免影响消息气泡。
+const COMPACT_MD = 'md-body text-[11px] leading-relaxed [&_h1]:text-[12px] [&_h2]:text-[12px] [&_h3]:text-[11px] [&_p]:mb-1.5';
 
 export type TaskGraphLocateTarget =
   | { kind: 'finding'; n: number }
@@ -344,7 +346,7 @@ export function TaskGraphWorkbench({
                   {node.attempt > 1 && ` · #${node.attempt}`}
                 </div>
                 {node.target && (
-                  <div className="mt-2 rounded-lg border border-zinc-800/60 bg-zinc-950/40 px-2.5 py-2 text-[11px] leading-relaxed text-zinc-300">
+                  <div className="mt-2 rounded-lg border border-zinc-800/60 bg-zinc-950/40 px-2.5 py-2 text-[11px] leading-relaxed text-zinc-100">
                     {node.target}
                   </div>
                 )}
@@ -354,7 +356,9 @@ export function TaskGraphWorkbench({
                 {node.summary && (
                   <div className="mt-3">
                     <div className="mb-1 text-[10px] text-zinc-500">{tr('结论', 'Conclusion')}</div>
-                    <div className="whitespace-pre-wrap text-[11px] leading-relaxed text-zinc-300">{node.summary}</div>
+                    <div className={cn(COMPACT_MD, 'text-zinc-100')}>
+                      <ReactMarkdown remarkPlugins={[remarkGfm]}>{node.summary}</ReactMarkdown>
+                    </div>
                   </div>
                 )}
                 {node.findings.map((f, i) => (
@@ -492,90 +496,47 @@ function NodeRow({
   );
 }
 
-// 节点实时过程：一次工具调用一条，展开看参数/意图/返回；文本行是节点级说明。
+// 节点实时过程：排查思路按对话同款 md-body 渲染，工具卡复用对话的 ToolCallCard。
 function NodeProcessTimeline({ entries }: { entries: ProcessEntry[] }) {
   const { tr } = useI18n();
+  // opening/closing 是节点级日志，与标题/结论重复，不进排查过程。
+  const texts = entries.filter((e) =>
+    e.kind === 'text'
+    && !e.text.startsWith('开始执行：')
+    && e.text !== '节点完成',
+  ) as TextProcessEntry[];
+  const steps = entries.filter((e): e is ToolProcessEntry => e.kind === 'tool');
+  if (texts.length === 0 && steps.length === 0) return null;
   return (
-    <div className="flex flex-col gap-1.5 rounded-lg border border-zinc-800/60 bg-zinc-950/30 px-2 py-2">
+    <div className="flex flex-col gap-2">
       <div className="text-[9.5px] font-semibold tracking-wide text-zinc-500">
-        {tr('实时过程', 'LIVE PROCESS')}
+        {tr('排查过程', 'Investigation')}
       </div>
-      {entries.map((entry, i) => entry.kind === 'text' ? (
-        <div key={`t-${i}`} className="flex items-start gap-1.5 text-[10.5px] text-zinc-500">
-          <span className="mt-[5px] h-1 w-1 shrink-0 rounded-full bg-zinc-600" />
-          <span>{entry.text}</span>
+      {texts.map((t, i) => (
+        <div key={`t-${i}`} className={cn(COMPACT_MD, 'text-zinc-100')}>
+          <ReactMarkdown remarkPlugins={[remarkGfm]}>{t.text}</ReactMarkdown>
         </div>
-      ) : (
-        <ToolProcessCard key={entry.callId} entry={entry} />
+      ))}
+      {steps.map((e) => (
+        <div key={e.callId} className="flex flex-col gap-1.5">
+          {e.intent && (
+            <div className={cn(COMPACT_MD, 'text-zinc-100')}>
+              <ReactMarkdown remarkPlugins={[remarkGfm]}>{e.intent}</ReactMarkdown>
+            </div>
+          )}
+          <ToolCallCard
+            call={{
+              name: e.tool,
+              status: e.response !== undefined ? 'success' : 'pending',
+              arguments: e.args,
+              result: e.response,
+              duration_ms: e.durationMs,
+            }}
+          />
+        </div>
       ))}
     </div>
   );
-}
-
-function ToolProcessCard({ entry }: { entry: ToolProcessEntry }) {
-  const { tr } = useI18n();
-  const [showDetail, setShowDetail] = useState(false);
-  const done = entry.response !== undefined;
-  return (
-    <div className={cn(
-      'rounded-md border px-2 py-1.5',
-      done ? 'border-zinc-800/60' : 'border-accent/30 bg-accent/5',
-    )}>
-      <button
-        type="button"
-        onClick={() => setShowDetail((v) => !v)}
-        className="flex w-full items-center gap-1.5 text-left"
-      >
-        <span className={cn(
-          'grid h-5 w-5 shrink-0 place-items-center rounded',
-          done ? 'bg-zinc-800 text-zinc-400' : 'bg-accent/15 text-accent',
-        )}>
-          <Wrench size={11} />
-        </span>
-        <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-zinc-200">{entry.tool}</span>
-        {entry.durationMs !== undefined && (
-          <span className="shrink-0 text-[9.5px] tabular-nums text-zinc-500">{fmtDuration(entry.durationMs)}</span>
-        )}
-        {!done && <span className="h-1 w-1 shrink-0 animate-pulse-dot rounded-full bg-accent" />}
-        {done && <Check size={11} className="shrink-0 text-ok" />}
-        {showDetail ? <ChevronDown size={12} className="text-zinc-500" /> : <ChevronRight size={12} className="text-zinc-500" />}
-      </button>
-      {entry.intent && (
-        <div className="mt-1 flex items-start gap-1 pl-6 text-[10px] leading-relaxed text-zinc-400">
-          <CornerDownRight size={11} className="mt-0.5 shrink-0 text-info" />
-          <span className="text-info/90">{tr('为什么调用', 'Why')}：</span>
-          <span className="min-w-0 flex-1">{entry.intent}</span>
-        </div>
-      )}
-      {showDetail && (
-        <div className="mt-1.5 flex flex-col gap-1.5 pl-6">
-          {entry.args !== undefined && (
-            <div>
-              <div className="mb-0.5 text-[9.5px] text-zinc-500">{tr('调用参数', 'Arguments')}</div>
-              <CodeBlock maxHeightClassName="max-h-32">{formatProcessValue(entry.args)}</CodeBlock>
-            </div>
-          )}
-          {entry.response !== undefined && (
-            <div>
-              <div className="mb-0.5 text-[9.5px] text-zinc-500">{tr('返回结果', 'Result')}</div>
-              <CodeBlock maxHeightClassName="max-h-32">{formatProcessValue(entry.response)}</CodeBlock>
-            </div>
-          )}
-          {!done && <div className="text-[10px] text-zinc-500">{tr('等待工具返回…', 'Awaiting result…')}</div>}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function formatProcessValue(value: unknown): string {
-  if (value === undefined) return '';
-  if (typeof value === 'string') return value;
-  try {
-    return JSON.stringify(value, null, 2);
-  } catch {
-    return String(value);
-  }
 }
 
 function FindingRow({ finding, n, highlighted, anchorId }: {
