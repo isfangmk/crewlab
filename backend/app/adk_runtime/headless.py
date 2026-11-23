@@ -156,6 +156,7 @@ async def run_headless_turn(
     session_state: dict[str, Any] | None = None,
     on_tool_response: Callable[[str, str, Any], Awaitable[None]] | None = None,
     on_text_delta: Callable[[str, bool], Awaitable[None]] | None = None,
+    on_tool_event: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
 ) -> HeadlessResult:
     """跑完一个无人值守回合；超时/超限/停止/异常都转成结构化结果。
 
@@ -167,6 +168,8 @@ async def run_headless_turn(
     供调用方落产出物等副作用；不传则无额外行为。
     on_text_delta 传入即开启 SSE 流式模式，按 (delta, partial) 逐段推文本；
     不传则保持非流式的整段收集（排查/step 默认口径不变）。
+    on_tool_event 在工具调用/返回时推结构化过程事件（参数、意图、返回、耗时），
+    供调用方实时展示执行过程；不传则无额外行为。
     """
 
     started = time.monotonic()
@@ -210,6 +213,7 @@ async def run_headless_turn(
                     session_state=session_state,
                     on_tool_response=on_tool_response,
                     on_text_delta=on_text_delta,
+                    on_tool_event=on_tool_event,
                 ),
                 timeout=budget.timeout_seconds if budget.timeout_seconds > 0 else None,
             )
@@ -266,6 +270,7 @@ async def _run_turn(
     session_state: dict[str, Any] | None = None,
     on_tool_response: Callable[[str, str, Any], Awaitable[None]] | None = None,
     on_text_delta: Callable[[str, bool], Awaitable[None]] | None = None,
+    on_tool_event: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
 ) -> dict[str, Any]:
     """headless 跑一个回合，收集文本 / call_id / usage / 工具轨迹。
 
@@ -274,6 +279,8 @@ async def _run_turn(
     tool_trace_partial 实时同步工具轨迹：先记 call 的入参，response 到达时补齐。
     on_tool_response 在返回到达时触发，供调用方落产出物等副作用。
     on_text_delta 传入即开 SSE 流式：逐段推 (delta, partial)，并跳过终包回放。
+    on_tool_event 在 call/response 到达时推结构化过程事件：call 带参数与调用前
+    模型说明（意图），response 带回执摘要与耗时；与 tool_trace 并行，不动落库口径。
     """
 
     session = await runner.session_service.create_session(
@@ -298,6 +305,11 @@ async def _run_turn(
     usage_completion: int | None = None
     usage_total: int | None = None
     stopped = False
+    # 调用意图：模型在 tools 调用前输出的说明文字，作为"为什么调用"的证据；
+    # 发放给第一个 function_call 后清空，避免串到无关调用。
+    pending_intent: list[str] = []
+    # call_id -> 调用起始时刻（monotonic），用于工具耗时。
+    tool_started: dict[str, float] = {}
 
     async for event in runner.run_async(
         user_id=runner.app_name,
@@ -346,6 +358,18 @@ async def _run_turn(
                     }
                     trace_by_call[cid] = entry
                     tool_trace_partial.append(entry)
+                    intent = " ".join(pending_intent).strip()
+                    pending_intent.clear()
+                    tool_started[cid] = time.monotonic()
+                    if on_tool_event is not None:
+                        await on_tool_event({
+                            "phase": "tool_call",
+                            "call_id": cid,
+                            "tool": fname,
+                            "args": entry["args"],
+                            "intent": intent,
+                            "at": time.time(),
+                        })
                 await log(f"调用工具 {fname}", tool=fname)
                 continue
             fr = getattr(part, "function_response", None)
@@ -356,6 +380,18 @@ async def _run_turn(
                 response_entry = trace_by_call.get(cid) if isinstance(cid, str) else None
                 if response_entry is not None:
                     response_entry["response"] = _trace_value(response)
+                elapsed_ms = 0
+                if isinstance(cid, str) and cid in tool_started:
+                    elapsed_ms = int((time.monotonic() - tool_started.pop(cid)) * 1000)
+                if on_tool_event is not None:
+                    await on_tool_event({
+                        "phase": "tool_result",
+                        "call_id": cid,
+                        "tool": fname,
+                        "response": response_entry["response"] if response_entry is not None else _trace_value(response),
+                        "duration_ms": elapsed_ms,
+                        "at": time.time(),
+                    })
                 await log(f"工具返回 {fname}", tool=fname)
                 if on_tool_response is not None:
                     await on_tool_response(cid, fname, response)
@@ -373,6 +409,9 @@ async def _run_turn(
                     continue
                 if is_partial:
                     final_partial_seen = True
+                # 工具调用前的说明文字作为下一次调用的意图证据；正文口径不变。
+                if on_tool_event is not None:
+                    pending_intent.append(text)
                 answer_parts.append(text)
                 if on_text_delta is not None and text:
                     text_delta_count += 1

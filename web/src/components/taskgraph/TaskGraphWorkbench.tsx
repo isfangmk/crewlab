@@ -7,9 +7,11 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  CornerDownRight,
   GitBranch,
   RefreshCw,
   SkipForward,
+  Wrench,
   X,
 } from 'lucide-react';
 
@@ -46,6 +48,14 @@ export type TaskGraphLocateTarget =
   | { kind: 'finding'; n: number }
   | { kind: 'node'; nodeUid: string };
 
+// 节点实时过程条目：工具调用按 callId 聚合发起与返回，普通日志作为文本行。
+type TextProcessEntry = { kind: 'text'; text: string; at: number };
+type ToolProcessEntry = {
+  kind: 'tool'; callId: string; tool: string; at: number;
+  intent?: string; args?: unknown; response?: unknown; durationMs?: number;
+};
+type ProcessEntry = TextProcessEntry | ToolProcessEntry;
+
 export function TaskGraphWorkbench({
   sessionId,
   locate,
@@ -60,11 +70,13 @@ export function TaskGraphWorkbench({
   const [selectedUid, setSelectedUid] = useState<string | null>(null);
   const [wire, setWire] = useState<TaskGraph | null>(null);
   const [err, setErr] = useState('');
-  const [liveLogs, setLiveLogs] = useState<Record<string, string[]>>({});
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  // 节点实时过程：工具调用按 call_id 聚合成条目（发起→返回），普通日志作为文本行。
+  const [liveProcess, setLiveProcess] = useState<Record<string, ProcessEntry[]>>({});
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [highlightN, setHighlightN] = useState<number | null>(null);
   const [pendingLocate, setPendingLocate] = useState<TaskGraphLocateTarget | null>(null);
+  // 聚焦节点：工作台整栏切到该节点的实时过程页，点返回回到拓扑列表。
+  const [focusUid, setFocusUid] = useState<string | null>(null);
   const loadSeq = useRef(0);
 
   const active = (wire?.status ?? 'running') === 'running';
@@ -94,6 +106,25 @@ export function TaskGraphWorkbench({
     }
   }, []);
 
+  const appendProcess = useCallback((nodeUid: string, entry: ProcessEntry) => {
+    setLiveProcess((prev) => ({
+      ...prev,
+      [nodeUid]: [...(prev[nodeUid] ?? []), entry].slice(-200),
+    }));
+  }, []);
+
+  // 工具返回补到同 callId 的调用条目上，保持"一次调用一条"的时间线口径。
+  const appendToolResult = useCallback((nodeUid: string, callId: string, response: unknown, durationMs?: number) => {
+    setLiveProcess((prev) => {
+      const items = prev[nodeUid] ?? [];
+      const idx = items.findIndex((e) => e.kind === 'tool' && e.callId === callId);
+      if (idx < 0) return prev;
+      const next = items.slice();
+      next[idx] = { ...next[idx], response, durationMs } as ToolProcessEntry;
+      return { ...prev, [nodeUid]: next };
+    });
+  }, []);
+
   useEffect(() => { void loadList(); }, [loadList]);
 
   // graph_created 切到新图；graph_updated 只刷新已打开的同一张图（对话改草稿后拓扑即时更新）。
@@ -102,6 +133,7 @@ export function TaskGraphWorkbench({
       const detail = (e as CustomEvent<ChatLiveDetail>).detail;
       if (detail?.type === 'graph_created' && detail.graphUid) {
         setSelectedUid(detail.graphUid);
+        setFocusUid(null);
         void loadList();
       } else if (detail?.type === 'graph_updated' && detail.graphUid === selectedUid) {
         void loadWire(selectedUid, true);
@@ -126,10 +158,20 @@ export function TaskGraphWorkbench({
           return;
         }
         if (ev.event === 'node_log') {
-          setLiveLogs((prev) => ({
-            ...prev,
-            [ev.node_uid]: [...(prev[ev.node_uid] ?? []), ev.line].slice(-200),
-          }));
+          // 工具调用/返回行由 node_tool 承载结构化数据，这里只留非工具的节点级文本行。
+          if (ev.tool) return;
+          appendProcess(ev.node_uid, { kind: 'text', text: ev.line, at: Date.now() / 1000 });
+          return;
+        }
+        if (ev.event === 'node_tool') {
+          if (ev.phase === 'tool_call') {
+            appendProcess(ev.node_uid, {
+              kind: 'tool', callId: ev.call_id, tool: ev.tool,
+              intent: ev.intent, args: ev.args, at: ev.at,
+            });
+          } else {
+            appendToolResult(ev.node_uid, ev.call_id, ev.response, ev.duration_ms);
+          }
           return;
         }
         if (ev.event === 'graph_finished' && ev.summary_message_id) {
@@ -142,13 +184,13 @@ export function TaskGraphWorkbench({
       if ((e as Error).name !== 'AbortError') setErr(errorText(e));
     });
     return () => ctrl.abort();
-  }, [selectedUid, loadWire]);
+  }, [selectedUid, loadWire, appendProcess, appendToolResult]);
 
   // 定位：从引用角标/折叠块跳到具体节点或发现。
   useEffect(() => {
     if (!locate) return;
     setPendingLocate(locate);
-    if (locate.kind === 'node') setExpanded((prev) => ({ ...prev, [locate.nodeUid]: true }));
+    if (locate.kind === 'node') setFocusUid(locate.nodeUid);
   }, [locate]);
 
   useEffect(() => {
@@ -165,22 +207,17 @@ export function TaskGraphWorkbench({
       return; // 等新图的 wire 加载完再滚
     }
     if (!wire) return;
-    let targetId: string | null = null;
     if (pendingLocate.kind === 'node') {
-      setExpanded((prev) => ({ ...prev, [pendingLocate.nodeUid]: true }));
-      targetId = `tg-node-${pendingLocate.nodeUid}`;
+      setFocusUid(pendingLocate.nodeUid);
     } else {
       setHighlightN(pendingLocate.n);
       const node = wire.nodes.find((n) => n.findings.some((_f, i) => i + 1 === pendingLocate.n));
       if (node) {
-        setExpanded((prev) => ({ ...prev, [node.node_uid]: true }));
-        targetId = `tg-finding-${node.node_uid}-${pendingLocate.n}`;
+        setFocusUid(node.node_uid);
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          document.getElementById(`tg-finding-${node.node_uid}-${pendingLocate.n}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }));
       }
-    }
-    if (targetId) {
-      requestAnimationFrame(() => requestAnimationFrame(() => {
-        document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }));
     }
     setPendingLocate(null);
   }, [pendingLocate, items, selectedUid, wire]);
@@ -243,7 +280,7 @@ export function TaskGraphWorkbench({
             <X size={15} />
           </button>
         </div>
-        {wire && (
+        {wire && !focusUid && (
           <>
             <div className="mt-2 line-clamp-2 text-[14px] font-semibold text-zinc-100">
               {wire.title || wire.question}
@@ -261,12 +298,7 @@ export function TaskGraphWorkbench({
                   ariaLabel={tr('任务图拓扑：点击节点查看详情', 'Task graph topology: click a node for details')}
                   className="[&_svg]:max-h-44 [&_.node]:cursor-pointer"
                   callbackName={callbackName}
-                  onNodeClick={(uid) => {
-                    setExpanded((prev) => ({ ...prev, [uid]: true }));
-                    requestAnimationFrame(() =>
-                      document.getElementById(`tg-node-${uid}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }),
-                    );
-                  }}
+                  onNodeClick={(uid) => setFocusUid(uid)}
                 />
               )}
             </div>
@@ -274,7 +306,7 @@ export function TaskGraphWorkbench({
               <div className="mt-3">
                 <Select
                   value={selectedUid ?? ''}
-                  onValueChange={(v) => setSelectedUid(v)}
+                  onValueChange={(v) => { setFocusUid(null); setSelectedUid(v); }}
                   options={items.map((g) => ({ value: g.graph_uid, label: g.title || g.question || g.graph_uid.slice(0, 8) }))}
                   aria-label={tr('切换任务图', 'Switch task graph')}
                 />
@@ -286,7 +318,70 @@ export function TaskGraphWorkbench({
 
       {err && <div className="border-b border-danger/20 bg-danger/5 px-4 py-2 text-[11px] text-danger">{err}</div>}
 
-      {items !== null && items.length === 0 ? (
+      {focusUid && wire ? (
+        (() => {
+          const node = wire.nodes.find((n) => n.node_uid === focusUid);
+          if (!node) return null;
+          const nm = NODE_STATUS_META[node.status] ?? NODE_STATUS_META.pending;
+          const canRecover = node.status === 'failed' || node.status === 'stopped';
+          return (
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div className="flex items-center gap-2 border-b border-zinc-800/60 px-3 py-2">
+                <button
+                  type="button"
+                  onClick={() => setFocusUid(null)}
+                  className="flex items-center gap-1 text-[11px] text-zinc-400 hover:text-zinc-100"
+                >
+                  <ChevronRight size={13} className="rotate-180" />
+                  {tr('返回节点列表', 'Back to nodes')}
+                </button>
+                <span className="ml-auto"><StatusPill tone={nm.tone} label={tr(nm.zh, nm.en)} pulse={nm.pulse} /></span>
+              </div>
+              <div className="flex-1 overflow-y-auto px-4 py-3">
+                <div className="text-[15px] font-semibold text-zinc-100">{node.name}</div>
+                <div className="mt-0.5 text-[10px] text-zinc-500">
+                  {node.local_id} · {tr('第', 'Step')} {node.order_index + 1}
+                  {node.attempt > 1 && ` · #${node.attempt}`}
+                </div>
+                {node.target && (
+                  <div className="mt-2 rounded-lg border border-zinc-800/60 bg-zinc-950/40 px-2.5 py-2 text-[11px] leading-relaxed text-zinc-300">
+                    {node.target}
+                  </div>
+                )}
+                <div className="mt-4">
+                  <NodeProcessTimeline entries={liveProcess[node.node_uid] ?? []} />
+                </div>
+                {node.summary && (
+                  <div className="mt-3">
+                    <div className="mb-1 text-[10px] text-zinc-500">{tr('结论', 'Conclusion')}</div>
+                    <div className="whitespace-pre-wrap text-[11px] leading-relaxed text-zinc-300">{node.summary}</div>
+                  </div>
+                )}
+                {node.findings.map((f, i) => (
+                  <div key={i} className="mt-2">
+                    <FindingRow finding={f} n={i + 1} highlighted={highlightN === i + 1} anchorId={`tg-finding-${node.node_uid}-${i + 1}`} />
+                  </div>
+                ))}
+                {node.error && (
+                  <div className="mt-2 flex items-start gap-1.5 rounded-md border border-danger/20 bg-danger/5 px-2 py-1.5 text-[10.5px] text-danger">
+                    <AlertTriangle size={12} className="mt-0.5 shrink-0" /> {node.error}
+                  </div>
+                )}
+                {canRecover && (
+                  <div className="mt-4 flex items-center gap-2 border-t border-zinc-800/60 pt-3">
+                    <RowAction icon={RefreshCw} tone="positive" onClick={() => void doRetry(node.node_uid)} disabled={busyKey === node.node_uid}>
+                      {busyKey === node.node_uid ? tr('处理中…', 'Working…') : tr('重试此节点', 'Retry node')}
+                    </RowAction>
+                    <RowAction icon={SkipForward} onClick={() => void doSkip(node.node_uid)} disabled={busyKey === node.node_uid}>
+                      {tr('跳过并继续', 'Skip & continue')}
+                    </RowAction>
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })()
+      ) : items !== null && items.length === 0 ? (
         <EmptyState icon={GitBranch} title={tr('本会话还没有任务图', 'No task graph in this session')} hint={tr('提交任务图后，进度会实时出现在这里', 'Progress appears here after you submit a graph')} />
       ) : !wire ? (
         <div className="flex h-40 items-center justify-center text-[12px] text-zinc-600">{tr('加载中…', 'Loading…')}</div>
@@ -303,13 +398,8 @@ export function TaskGraphWorkbench({
                 <NodeRow
                   key={node.node_uid}
                   node={node}
-                  logs={liveLogs[node.node_uid] ?? []}
-                  expanded={expanded[node.node_uid] ?? false}
-                  onToggle={() => setExpanded((prev) => ({ ...prev, [node.node_uid]: !prev[node.node_uid] }))}
-                  busy={busyKey === node.node_uid}
-                  onRetry={() => void doRetry(node.node_uid)}
-                  onSkip={() => void doSkip(node.node_uid)}
-                  highlightN={highlightN}
+                  process={liveProcess[node.node_uid] ?? []}
+                  onFocus={() => setFocusUid(node.node_uid)}
                   tick={tick}
                 />
               ))}
@@ -333,38 +423,35 @@ function StatCell({ label, value, unit }: { label: string; value: string; unit?:
 }
 
 function NodeRow({
-  node, logs, expanded, onToggle, busy, onRetry, onSkip, highlightN, tick,
+  node, process, onFocus, tick,
 }: {
   node: TaskGraphNode;
-  logs: string[];
-  expanded: boolean;
-  onToggle(): void;
-  busy: boolean;
-  onRetry(): void;
-  onSkip(): void;
-  highlightN: number | null;
+  process: ProcessEntry[];
+  onFocus(): void;
   tick: number;
 }) {
   const { tr } = useI18n();
   const nm = NODE_STATUS_META[node.status] ?? NODE_STATUS_META.pending;
-  const canRecover = node.status === 'failed' || node.status === 'stopped';
   const elapsed = node.duration_ms > 0
     ? node.duration_ms
     : node.started_at && node.status === 'running'
       ? tick - new Date(node.started_at).getTime()
       : 0;
+  const lastTool = [...process].reverse().find((e) => e.kind === 'tool') as ToolProcessEntry | undefined;
 
   return (
-    <div
-      id={`tg-node-${node.node_uid}`}
+    <button
+      type="button"
+      onClick={onFocus}
+      aria-label={tr(`查看 ${node.name} 的实时过程`, `View live process of ${node.name}`)}
       className={cn(
-        'overflow-hidden rounded-lg border',
+        'w-full overflow-hidden rounded-lg border text-left transition-colors hover:border-accent/40',
         node.status === 'running' ? 'border-accent/30 bg-accent/5'
           : node.status === 'failed' ? 'border-danger/30 bg-danger/5'
           : 'border-zinc-800/60 bg-zinc-950/40',
       )}
     >
-      <button type="button" onClick={onToggle} className="flex w-full items-center gap-2 px-2.5 py-2 text-left">
+      <div className="flex items-center gap-2 px-2.5 py-2">
         <span className={cn(
           'grid h-6 w-6 shrink-0 place-items-center rounded-md text-[10px] font-bold',
           node.status === 'succeeded' ? 'bg-ok/15 text-ok'
@@ -382,77 +469,113 @@ function NodeRow({
             <span className="truncate text-[12px] font-medium text-zinc-100">{node.name}</span>
             {node.attempt > 1 && <span className="rounded bg-zinc-800 px-1 text-[9px] text-zinc-400">#{node.attempt}</span>}
           </span>
-          {node.depends_on.length > 0 && (
-            <span className="block truncate text-[9.5px] text-zinc-600">
-              {tr('依赖', 'depends on')} {node.depends_on.join(', ')}
-            </span>
-          )}
+          <span className="block truncate text-[9.5px] text-zinc-600">
+            {lastTool
+              ? `${lastTool.tool}${lastTool.durationMs !== undefined ? ` · ${fmtDuration(lastTool.durationMs)}` : ''}`
+              : node.depends_on.length > 0
+                ? `${tr('依赖', 'depends on')} ${node.depends_on.join(', ')}`
+                : node.local_id}
+          </span>
         </span>
         {node.status !== 'running' && <StatusPill tone={nm.tone} label={tr(nm.zh, nm.en)} />}
         <span className="w-14 shrink-0 text-right text-[10px] tabular-nums text-zinc-500">
           {elapsed > 0 ? fmtDuration(elapsed) : node.status === 'pending' || node.status === 'queued' ? tr('排队中', 'Queued') : ''}
         </span>
-        {expanded ? <ChevronDown size={13} className="text-zinc-500" /> : <ChevronRight size={13} className="text-zinc-500" />}
-      </button>
+        <ChevronRight size={13} className="shrink-0 text-zinc-500" />
+      </div>
       {node.status === 'running' && (
         <div className="mx-2.5 mb-2 h-0.5 overflow-hidden rounded-full bg-zinc-800">
           <div className="h-full w-2/3 animate-pulse-dot rounded-full bg-accent/50" />
         </div>
       )}
-      {expanded && (
-        <div className="flex flex-col gap-2 border-t border-zinc-800/60 px-2.5 py-2.5">
-          <div className="grid grid-cols-1 gap-x-3 gap-y-0.5 text-[10.5px] md:grid-cols-2">
+    </button>
+  );
+}
+
+// 节点实时过程：一次工具调用一条，展开看参数/意图/返回；文本行是节点级说明。
+function NodeProcessTimeline({ entries }: { entries: ProcessEntry[] }) {
+  const { tr } = useI18n();
+  return (
+    <div className="flex flex-col gap-1.5 rounded-lg border border-zinc-800/60 bg-zinc-950/30 px-2 py-2">
+      <div className="text-[9.5px] font-semibold tracking-wide text-zinc-500">
+        {tr('实时过程', 'LIVE PROCESS')}
+      </div>
+      {entries.map((entry, i) => entry.kind === 'text' ? (
+        <div key={`t-${i}`} className="flex items-start gap-1.5 text-[10.5px] text-zinc-500">
+          <span className="mt-[5px] h-1 w-1 shrink-0 rounded-full bg-zinc-600" />
+          <span>{entry.text}</span>
+        </div>
+      ) : (
+        <ToolProcessCard key={entry.callId} entry={entry} />
+      ))}
+    </div>
+  );
+}
+
+function ToolProcessCard({ entry }: { entry: ToolProcessEntry }) {
+  const { tr } = useI18n();
+  const [showDetail, setShowDetail] = useState(false);
+  const done = entry.response !== undefined;
+  return (
+    <div className={cn(
+      'rounded-md border px-2 py-1.5',
+      done ? 'border-zinc-800/60' : 'border-accent/30 bg-accent/5',
+    )}>
+      <button
+        type="button"
+        onClick={() => setShowDetail((v) => !v)}
+        className="flex w-full items-center gap-1.5 text-left"
+      >
+        <span className={cn(
+          'grid h-5 w-5 shrink-0 place-items-center rounded',
+          done ? 'bg-zinc-800 text-zinc-400' : 'bg-accent/15 text-accent',
+        )}>
+          <Wrench size={11} />
+        </span>
+        <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-zinc-200">{entry.tool}</span>
+        {entry.durationMs !== undefined && (
+          <span className="shrink-0 text-[9.5px] tabular-nums text-zinc-500">{fmtDuration(entry.durationMs)}</span>
+        )}
+        {!done && <span className="h-1 w-1 shrink-0 animate-pulse-dot rounded-full bg-accent" />}
+        {done && <Check size={11} className="shrink-0 text-ok" />}
+        {showDetail ? <ChevronDown size={12} className="text-zinc-500" /> : <ChevronRight size={12} className="text-zinc-500" />}
+      </button>
+      {entry.intent && (
+        <div className="mt-1 flex items-start gap-1 pl-6 text-[10px] leading-relaxed text-zinc-400">
+          <CornerDownRight size={11} className="mt-0.5 shrink-0 text-info" />
+          <span className="text-info/90">{tr('为什么调用', 'Why')}：</span>
+          <span className="min-w-0 flex-1">{entry.intent}</span>
+        </div>
+      )}
+      {showDetail && (
+        <div className="mt-1.5 flex flex-col gap-1.5 pl-6">
+          {entry.args !== undefined && (
             <div>
-              <span className="text-zinc-500">{tr('使用助理', 'Assistant')}：</span>
-              <span className="text-zinc-200">{node.agent_id || tr('通用节点人设', 'Generic node persona')}</span>
+              <div className="mb-0.5 text-[9.5px] text-zinc-500">{tr('调用参数', 'Arguments')}</div>
+              <CodeBlock maxHeightClassName="max-h-32">{formatProcessValue(entry.args)}</CodeBlock>
             </div>
+          )}
+          {entry.response !== undefined && (
             <div>
-              <span className="text-zinc-500">{tr('技能', 'Skills')}：</span>
-              <span className="text-zinc-200">
-                {node.skills.length > 0 ? node.skills.join(', ') : tr('无', 'None')}
-              </span>
-            </div>
-            <div className="md:col-span-2">
-              <span className="text-zinc-500">{tr('本节点工具', 'Node tools')}：</span>
-              <span className="text-zinc-200">
-                {node.tools.length > 0
-                  ? node.tools.join(', ')
-                  : tr('助理自带工具', 'Assistant default tools')}
-              </span>
-            </div>
-            {node.instruction && (
-              <div className="md:col-span-2">
-                <span className="text-zinc-500">{tr('排查指令', 'Instruction')}：</span>
-                <span className="text-zinc-300">{node.instruction}</span>
-              </div>
-            )}
-          </div>
-          {node.summary && <p className="text-[11px] leading-relaxed text-zinc-300">{node.summary}</p>}
-          {node.findings.map((f, i) => (
-            <FindingRow key={i} finding={f} n={i + 1} highlighted={highlightN === i + 1} anchorId={`tg-finding-${node.node_uid}-${i + 1}`} />
-          ))}
-          {logs.length > 0 && (
-            <CodeBlock maxHeightClassName="max-h-36">{logs.slice(-20).join('\n')}</CodeBlock>
-          )}
-          {node.error && (
-            <div className="flex items-start gap-1.5 rounded-md border border-danger/20 bg-danger/5 px-2 py-1.5 text-[10.5px] text-danger">
-              <AlertTriangle size={12} className="mt-0.5 shrink-0" /> {node.error}
+              <div className="mb-0.5 text-[9.5px] text-zinc-500">{tr('返回结果', 'Result')}</div>
+              <CodeBlock maxHeightClassName="max-h-32">{formatProcessValue(entry.response)}</CodeBlock>
             </div>
           )}
-          {canRecover && (
-            <div className="flex items-center gap-2">
-              <RowAction icon={RefreshCw} tone="positive" onClick={onRetry} disabled={busy}>
-                {busy ? tr('处理中…', 'Working…') : tr('重试此节点', 'Retry node')}
-              </RowAction>
-              <RowAction icon={SkipForward} onClick={onSkip} disabled={busy}>
-                {tr('跳过并继续', 'Skip & continue')}
-              </RowAction>
-            </div>
-          )}
+          {!done && <div className="text-[10px] text-zinc-500">{tr('等待工具返回…', 'Awaiting result…')}</div>}
         </div>
       )}
     </div>
   );
+}
+
+function formatProcessValue(value: unknown): string {
+  if (value === undefined) return '';
+  if (typeof value === 'string') return value;
+  try {
+    return JSON.stringify(value, null, 2);
+  } catch {
+    return String(value);
+  }
 }
 
 function FindingRow({ finding, n, highlighted, anchorId }: {

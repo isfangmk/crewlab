@@ -109,6 +109,19 @@ async def run_node_turn(
             }
         )
 
+    async def _tool_event(payload: dict[str, Any]) -> None:
+        # 结构化工具事件在单一收口转成 node_tool SSE：参数/意图/返回/耗时，
+        # 与 node_log 文本行并行下发，供工作台实时过程时间线展示。
+        await publish(
+            {
+                "event": "node_tool",
+                "graph_uid": graph_uid,
+                "node_uid": node_uid,
+                "name": name,
+                **payload,
+            }
+        )
+
     return await run_headless_turn(
         agent=agent,
         app_name=NODE_APP_NAME,
@@ -120,4 +133,5 @@ async def run_node_turn(
         closing="节点完成",
         session_state={HEADLESS_SESSION_ID_KEY: session_id} if session_id else None,
         on_tool_response=on_tool_response,
+        on_tool_event=_tool_event,
     )

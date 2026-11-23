@@ -107,6 +107,27 @@ export type TaskGraphStreamEvent =
       tool: string;
     }
   | {
+      event: 'node_tool';
+      graph_uid: string;
+      node_uid: string;
+      name: string;
+      /** tool_call = 发起调用（带参数/意图）；tool_result = 工具返回（带结果/耗时）。 */
+      phase: 'tool_call' | 'tool_result';
+      call_id: string;
+      /** 工具名。 */
+      tool: string;
+      /** 调用参数；tool_call 时有值。 */
+      args?: unknown;
+      /** 模型调用该工具前的说明文字，作为"为什么调用"。 */
+      intent?: string;
+      /** 工具返回值；tool_result 时有值。 */
+      response?: unknown;
+      /** 工具耗时（毫秒）；tool_result 时有值。 */
+      duration_ms?: number;
+      /** 事件发生时刻（Unix 秒）。 */
+      at: number;
+    }
+  | {
       event: 'node_finished';
       graph_uid: string;
       node_uid: string;

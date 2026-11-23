@@ -32,6 +32,11 @@ if (!window.PointerEvent) {
   Object.defineProperty(window, 'PointerEvent', { value: TestPointerEvent, configurable: true });
 }
 
+// jsdom 没有 scrollIntoView，定位高亮 effect 会抛错卸载整棵树。
+if (!Element.prototype.scrollIntoView) {
+  Element.prototype.scrollIntoView = () => {};
+}
+
 // Node 22+ 自带的实验性 webstorage 全局会盖掉 jsdom 的 localStorage——
 // 没有 --localstorage-file 时它的 getItem 是 undefined，导致任何
 // 走 useI18n()/getLocale() 的组件测试在 render 时抛

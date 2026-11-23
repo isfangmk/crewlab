@@ -58,25 +58,69 @@ beforeEach(() => {
 });
 
 describe('TaskGraphWorkbench', () => {
-  it('渲染拓扑节点、统计与失败态', async () => {
+  it('渲染拓扑节点与统计，点失败节点进入聚焦页看错误', async () => {
+    const user = userEvent.setup();
     render(<TaskGraphWorkbench sessionId="s-1" onClose={() => {}} />);
-    expect(await screen.findByText('A')).toBeTruthy();
-    expect(screen.getByText('C')).toBeTruthy();
+    expect(await screen.findAllByText('A')).toBeTruthy();
+    expect(screen.getAllByText('C')).toBeTruthy();
     expect(screen.getByText(/进度/)).toBeTruthy();
-    // 失败节点默认展开，显示错误
+    // 点击失败节点 B → 聚焦页展示错误与恢复按钮
+    await user.click(screen.getByRole('button', { name: /查看 B 的实时过程/ }));
     expect(await screen.findByText('查询失败')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /重试此节点|Retry node/ })).toBeTruthy();
   });
 
-  it('SSE node_log 累积到节点日志', async () => {
+  it('SSE node_tool 结构化展示工具调用参数与意图', async () => {
     subscribeGraphEvents.mockImplementation(async (_uid: string, onEvent: (e: unknown) => void) => {
-      onEvent({ event: 'node_log', graph_uid: 'g-1', node_uid: 'n-c', name: 'C', line: '调用工具 web_search', tool: 'web_search' });
+      onEvent({
+        event: 'node_tool', graph_uid: 'g-1', node_uid: 'n-c', name: 'C',
+        phase: 'tool_call', call_id: 'call-1', tool: 'web_search', args: { query: '告警指标' },
+        intent: '先查一下告警指标趋势', at: 1700000000,
+      });
       await new Promise(() => {}); // 保持订阅打开
     });
     const user = userEvent.setup();
-    render(<TaskGraphWorkbench sessionId="s-1" onClose={() => {}} />);
-    // 运行中节点 C 默认展开；日志在 CodeBlock 里
-    await waitFor(() => expect(screen.getByText(/调用工具 web_search/)).toBeTruthy());
-    void user;
+    render(
+      <TaskGraphWorkbench
+        sessionId="s-1"
+        onClose={() => {}}
+        locate={{ kind: 'node', nodeUid: 'n-c', seq: 1 }}
+      />,
+    );
+    // 运行中节点 C 通过 locate 展开；时间线显示工具名与"为什么调用"。
+    await waitFor(() => expect(screen.getByText('web_search')).toBeTruthy());
+    expect(screen.getByText(/为什么调用/)).toBeTruthy();
+    expect(screen.getByText(/先查一下告警指标趋势/)).toBeTruthy();
+    // 参数默认折叠，展开后可见。
+    await user.click(screen.getByRole('button', { name: /web_search/ }));
+    expect(await screen.findByText(/"query": "告警指标"/)).toBeTruthy();
+  });
+
+  it('SSE node_tool 工具返回补全结果并保持一次调用一条', async () => {
+    subscribeGraphEvents.mockImplementation(async (_uid: string, onEvent: (e: unknown) => void) => {
+      onEvent({
+        event: 'node_tool', graph_uid: 'g-1', node_uid: 'n-c', name: 'C',
+        phase: 'tool_call', call_id: 'call-1', tool: 'query_metric',
+        args: { metric: 'cpu' }, intent: '查询 CPU', at: 1700000000,
+      });
+      onEvent({
+        event: 'node_tool', graph_uid: 'g-1', node_uid: 'n-c', name: 'C',
+        phase: 'tool_result', call_id: 'call-1', tool: 'query_metric',
+        response: 'cpu=72%', duration_ms: 420, at: 1700000001,
+      });
+      await new Promise(() => {});
+    });
+    render(
+      <TaskGraphWorkbench
+        sessionId="s-1"
+        onClose={() => {}}
+        locate={{ kind: 'node', nodeUid: 'n-c', seq: 1 }}
+      />,
+    );
+    await waitFor(() => expect(screen.getByText('query_metric')).toBeTruthy());
+    // 同一 callId 只渲染一条工具卡；完成后显示耗时。
+    expect(screen.getAllByText('query_metric').length).toBe(1);
+    expect(await screen.findByText(/420ms/)).toBeTruthy();
   });
 
   it('graph_updated 命中当前图时静默重拉快照', async () => {
@@ -96,6 +140,8 @@ describe('TaskGraphWorkbench', () => {
   it('重试失败节点调用 API', async () => {
     const user = userEvent.setup();
     render(<TaskGraphWorkbench sessionId="s-1" onClose={() => {}} />);
+    // 重试按钮在节点聚焦页里
+    await user.click(await screen.findByRole('button', { name: /查看 B 的实时过程/ }));
     const retry = await screen.findByRole('button', { name: /重试此节点|Retry node/ });
     await user.click(retry);
     expect(retryGraphNode).toHaveBeenCalledWith('g-1', 'n-b');
