@@ -42,6 +42,7 @@ import { SearchResults, collectToolSources, extractSources } from '@/components/
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { InterpreterArtifacts, type InterpreterArtifact } from '@/components/InterpreterArtifacts';
+import { interpreterArtifactsOf } from '@/lib/artifactResult';
 
 export type ConfigDraftResult = {
   kind: 'config_draft';
@@ -622,15 +623,6 @@ function ToolBubble({ message, onConfirmConfigDraft, onLocatePlan }: Props) {
 }
 
 /** 从 run_python 的返回结果里取产出物；非该工具或缺字段时返回空数组。 */
-function interpreterArtifactsOf(call: { name: string; result?: unknown }): InterpreterArtifact[] {
-  if (call.name !== 'run_python' || typeof call.result !== 'object' || call.result === null) return [];
-  const artifacts = (call.result as { artifacts?: unknown }).artifacts;
-  if (!Array.isArray(artifacts)) return [];
-  return artifacts.filter(
-    (item): item is InterpreterArtifact => typeof item === 'object' && item !== null,
-  );
-}
-
 /**
  * 工具调用行：通用卡片保持折叠输入/输出的一致交互；
  * 解释器产出物与检索结果都渲染在卡片外的对话流里（与 run_python 口径一致）。

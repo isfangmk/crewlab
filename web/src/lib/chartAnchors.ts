@@ -3,7 +3,7 @@
 
 export type BodySegment<T> =
   | { type: 'text'; text: string }
-  | { type: 'chart'; artifact: T };
+  | { type: 'chart'; artifact: T; anchor: string };
 
 const ANCHOR_RE = /\[\[图[:：]\s*([^\]]+?)\s*\]\]/g;
 
@@ -50,7 +50,7 @@ export function segmentBodyWithCharts<T extends { title?: string }>(
       : -1;
     if (found >= 0) {
       used.add(found);
-      segments.push({ type: 'chart', artifact: artifacts[found] });
+      segments.push({ type: 'chart', artifact: artifacts[found], anchor: keyword });
     } else {
       // 未匹配到产出物：锚点保留为普通文本，避免丢失用户可见内容
       segments.push({ type: 'text', text: match[0] });

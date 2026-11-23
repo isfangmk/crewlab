@@ -190,6 +190,48 @@ describe('useTrajectoryRecorder 文本流式耗时与状态', () => {
   });
 });
 
+describe('useTrajectoryRecorder 快照恢复 artifact', () => {
+  it('权威快照重建从工具卡产出物 + 正文锚点恢复 artifact，不再消失', () => {
+    const { result } = renderHook(() => useTrajectoryRecorder());
+    // 快照形状与 getMessages wire 一致：run_python 工具卡结果带 artifacts，
+    // 正文用 [[图:关键词]] 锚点引用。这与对话页恢复图表的数据源完全相同。
+    const toolCard: ChatMessage = {
+      id: 'tool-card-tc1', role: 'tool', kind: 'tool_card',
+      tool_call: {
+        id: 'tc1', name: 'run_python', status: 'success',
+        result: {
+          artifacts: [
+            { id: 'art1', kind: 'chart', title: '全部助理列表', mime: 'image/png', payload: {}, file_name: 'a.png', size: 10 },
+          ],
+        },
+      } as NonNullable<ChatMessage['tool_call']>,
+    };
+    const body: ChatMessage = {
+      id: 'a1', role: 'assistant', kind: 'message',
+      content: '共 9 个助理，如下：[[图:全部助理列表]]',
+    };
+    act(() => result.current.rebuild([toolCard, body]));
+
+    const arts = result.current.events.filter((e) => e.type === 'artifact');
+    expect(arts).toHaveLength(1);
+    expect(arts[0].key).toBe('artifact:tc1:全部助理列表');
+    expect(arts[0].title).toBe('全部助理列表');
+    expect(arts[0].text).toBe('图表已内联到正文');
+  });
+
+  it('无锚点或无产出物时不凭空造 artifact 事件', () => {
+    const { result } = renderHook(() => useTrajectoryRecorder());
+    const toolCard: ChatMessage = {
+      id: 'tool-card-tc1', role: 'tool', kind: 'tool_card',
+      tool_call: { id: 'tc1', name: 'run_python', status: 'success', result: { artifacts: [{ id: 'a', title: '图' }] } } as NonNullable<ChatMessage['tool_call']>,
+    };
+    act(() => result.current.rebuild([toolCard, {
+      id: 'a1', role: 'assistant', kind: 'message', content: '正文没有锚点',
+    }]));
+    expect(result.current.events.filter((e) => e.type === 'artifact')).toHaveLength(0);
+  });
+});
+
 describe('useTrajectoryRecorder 幂等', () => {
   it('同一帧重放两次不重复入账（user / tool / delta / artifact）', () => {
     const { result } = renderHook(() => useTrajectoryRecorder());

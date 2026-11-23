@@ -12,6 +12,8 @@
  */
 import type { ChatMessage } from '@/api/chat';
 import type { ChatTurnAction } from '@/api/chat';
+import { interpreterArtifactsOf } from '@/lib/artifactResult';
+import { segmentBodyWithCharts } from '@/lib/chartAnchors';
 import type { TrajectoryEvent } from './trajectoryTypes';
 
 /** 相邻事件的合成时间轴步长（ms），仅作坐标，不是真实耗时。 */
@@ -183,6 +185,15 @@ function ingestDone(s: LedgerState, a: Extract<ChatTurnAction, { kind: 'done' }>
 export function rebuildLedger(messages: ChatMessage[]): LedgerState {
   let s = emptyLedger();
   let lastCreatedAt: string | undefined;
+  // 第一遍：产出物按 tool_call_id 归集（对话气泡与轨迹账本共用 interpreterArtifactsOf 口径）。
+  // 工具卡可能出现在正文前后，先收齐再按正文锚点配对，不依赖消息顺序。
+  const artifactsByTool = new Map<string, ReturnType<typeof interpreterArtifactsOf>>();
+  for (const m of messages) {
+    if (m.kind !== 'tool_card' && m.role !== 'tool') continue;
+    const callId = m.tool_call?.id || m.id;
+    const arts = interpreterArtifactsOf(m.tool_call ?? {});
+    if (arts.length > 0) artifactsByTool.set(callId, arts);
+  }
   for (const m of messages) {
     if (m.created_at) lastCreatedAt = m.created_at;
     if (m.role === 'user' && m.id) {
@@ -206,15 +217,35 @@ export function rebuildLedger(messages: ChatMessage[]): LedgerState {
       });
       continue;
     }
-    if (m.role === 'assistant' && m.id) {
-      const type = m.kind === 'thinking' ? 'thinking' : 'assistant';
+    if (m.role === 'assistant' && m.id && m.kind !== 'thinking') {
+      const type = 'assistant';
       s = upsert(s, {
         key: `msg:${m.id}`, id: m.id, ts: nextTs(s), wallTime: wall(m.created_at), type,
         // 历史消息已落库、流入结束：显式 success。耗时从落库 stats 恢复，无数据留空不造假。
         status: 'success',
-        durationMs: type === 'thinking'
-          ? m.stats?.thinking_duration_ms
-          : m.stats?.duration_ms,
+        durationMs: m.stats?.duration_ms,
+        text: m.content, messageId: m.id,
+      });
+      // 正文里命中锚点的产出物补成 artifact 事件，与流式 artifact_inline 同 key 保持幂等，
+      // 修复「图表已内联到正文」在 done 快照/refetch 重建后消失。
+      for (const [callId, arts] of artifactsByTool) {
+        for (const seg of segmentBodyWithCharts(m.content ?? '', arts)) {
+          if (seg.type !== 'chart') continue;
+          s = upsert(s, {
+            key: `artifact:${callId}:${seg.anchor}`,
+            id: `artifact:${callId}:${seg.anchor}`, ts: nextTs(s), wallTime: wall(m.created_at),
+            type: 'artifact', title: seg.artifact.title ?? '图表',
+            text: '图表已内联到正文',
+          });
+        }
+      }
+      continue;
+    }
+    if (m.role === 'assistant' && m.id) {
+      // 思考段：与正文分开处理（正文分支已 continue）
+      s = upsert(s, {
+        key: `msg:${m.id}`, id: m.id, ts: nextTs(s), wallTime: wall(m.created_at), type: 'thinking',
+        status: 'success', durationMs: m.stats?.thinking_duration_ms,
         text: m.content, messageId: m.id,
       });
     }
