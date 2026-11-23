@@ -1528,6 +1528,17 @@ class AdkFramePersister:
         self._extra_frames = []
         return frames
 
+    async def _terminal_snapshot(self) -> list[dict]:
+        """构造 done/error 的权威终态快照：复用 getMessages 同款 wire 形状与 seq 排序。
+
+        前端收到后据此一次性重建账本，不再依赖逐帧 delta 累积。
+        这是消除「实时帧 + 历史 seed 两套数据硬拼」导致重复轮次 / 残留进行中的
+        后端收口点：快照取自本会话全部已落库消息（含所有历史轮次），形状与
+        getMessages 完全一致，因此实时收口与刷新回放得到同一份账本。
+        """
+        rows = await list_messages(self._db, self._session_id)
+        return await messages_to_wire(self._db, rows)
+
     def _buffer_delta(self, kind: str, message_id: str, delta: str) -> str:
         """缓冲正文/思考增量，返回本段实际行 id；首次到达记序保证跨类型落库顺序。"""
 
@@ -1857,6 +1868,11 @@ class AdkFramePersister:
                     "终态帧时仍有未落库正文/思考段"
                     f" assistant={list(self._assistant_segments)} thinking={list(self._thinking_segments)}"
                 )
+            # 权威终态快照：所有消息此刻均已落库（上面 flush 完且每帧写入都 commit），
+            # 取 getMessages 同款 wire 列表随终态帧下发。前端据此一次性重建账本，
+            # 彻底摆脱「逐帧累积 + refetch seed 硬拼去重」的暂态错乱。
+            snapshot = await self._terminal_snapshot()
+            out_data = {**frame.data, "messages": snapshot}
             # done 的 assistant_message.id 与最后落库的正文分段 key 对齐，
             # 否则前端按 id 挂 stats 时找不到气泡。仅在有正文落库时替换。
             if (
@@ -1865,10 +1881,8 @@ class AdkFramePersister:
             ):
                 assistant_message = dict(data["assistant_message"])
                 assistant_message["id"] = self._last_persisted_assistant_key
-                return SseFrame(
-                    event=frame.event,
-                    data={**frame.data, "assistant_message": assistant_message},
-                )
+                out_data["assistant_message"] = assistant_message
+            return SseFrame(event=frame.event, data=out_data)
         return frame
 
 

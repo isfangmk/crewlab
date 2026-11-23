@@ -213,3 +213,53 @@ async def test_thinking_elapsed_ms_zero_is_persisted_not_dropped() -> None:
 
     t1 = next(r for r in rows if r.kind == "thinking")
     assert json.loads(t1.stats_json or "{}") == {"thinking_duration_ms": 0}
+
+
+@pytest.mark.asyncio
+async def test_done_frame_carries_authoritative_message_snapshot() -> None:
+    """终态帧携带完整权威快照（getMessages 同款 wire），前端据此一次性重建账本。
+
+    根因回归：done 帧此前 content=""/tool_calls=[] 是空壳，前端只能靠逐帧
+    delta 累积 + refetch seed 硬拼，导致流式暂态出现重复轮次 / 残留进行中。
+    """
+    user = SseFrame(event="user_message", data={"message_id": "u1", "content": "查看工时"})
+    frames = [
+        user,
+        _think("t1", "思考中", 2453),
+        _tool_start("c1"), _tool_end("c1"),
+        _delta("m1", "答案"),
+        SseFrame(event="done", data={"duration_ms": 500, "usage": {"total_tokens": 5}}),
+    ]
+    rows, out = await _replay(frames, "snapshot")
+
+    done_frames = [f for f in out if f.event == "done"]
+    assert len(done_frames) == 1
+    snapshot = done_frames[0].data.get("messages")
+    assert isinstance(snapshot, list)
+    # 快照与落库行一一对应，顺序一致（seq 升序）
+    assert [m["id"] for m in snapshot] == [r.id for r in rows]
+    # 每条 wire 形状完整：role/kind/content/stats/created_at
+    for wire in snapshot:
+        assert {"id", "role", "kind", "content", "stats", "created_at"} <= set(wire)
+    # 思考段快照带 thinking_duration_ms，工具卡带终态 result/status
+    by_id = {m["id"]: m for m in snapshot}
+    assert by_id["t1"]["stats"] == {"thinking_duration_ms": 2453}
+    assert by_id["tool-card-c1"]["tool_call"]["status"] == "success"
+    assert by_id["m1"]["content"] == "答案"
+
+
+@pytest.mark.asyncio
+async def test_error_frame_also_carries_snapshot() -> None:
+    """error 终态同样带快照：中断半句也能一次性收口，不留残留进行中。"""
+    frames = [
+        _delta("m1", "半句"),
+        SseFrame(event="error", data={"error": "boom"}),
+    ]
+    rows, out = await _replay(frames, "errsnap")
+
+    err_frames = [f for f in out if f.event == "error"]
+    assert len(err_frames) == 1
+    snapshot = err_frames[0].data.get("messages")
+    assert isinstance(snapshot, list)
+    assert [m["id"] for m in snapshot] == [r.id for r in rows]
+
