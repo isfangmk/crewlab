@@ -305,9 +305,11 @@ export default function ChatThreadPage() {
 
   const abortRef = useRef<AbortController | null>(null);
 
-  // 跨标签 attach 的 controller：ownsStream 需识别它，避免流式期间 refetch
-  // 把尚未落库完整的消息重建进账本（与实时帧拼出暂态错乱）。
+  // 跨标签 attach：只有真的连上活跃回合流（attachActiveTurn 返回 true）才算
+  // 「本页正在收流」，此时 refetch 暂态消息会与实时帧打架，需挡住。
+  // controller 引用仅用于 abort——它一挂载就存在，但多数会话并无活跃回合。
   const attachControllerRef = useRef<AbortController | null>(null);
+  const attachActiveRef = useRef(false);
 
   const localStreams = useRef(new WeakSet<AbortController>());
 
@@ -776,11 +778,11 @@ export default function ChatThreadPage() {
 
       if (controller !== null && localStreams.current.has(controller)) return true;
 
-      // 跨标签 attach 期间也算「本页正在收流」：此时落库是逐段暂态，
-      // refetch 的权威重建会与实时帧打架；攒到 done 快照再一次性收口。
-      const attach = attachControllerRef.current;
-
-      return attach !== null && !attach.signal.aborted;
+      // 跨标签 attach 且真的连上活跃回合时才算「本页正在收流」：
+      // 此时落库是逐段暂态，refetch 的权威重建会与实时帧打架；
+      // 攒到 done 快照再一次性收口。无活跃回合时 attachActiveTurn 返回 false，
+      // 不能挡住 refetch，否则历史消息列表/账本永远是空的。
+      return attachActiveRef.current && !attachControllerRef.current?.signal.aborted;
 
     };
 
@@ -1031,12 +1033,19 @@ export default function ChatThreadPage() {
     const ctrl = new AbortController();
     attachControllerRef.current = ctrl;
     void attachActiveTurn(sessionId, ctrl.signal)
+      .then((attached) => {
+        // 只有真连上活跃回合才标记收流中；无活跃回合（返回 false）时
+        // 绝不能挡住 refetch，否则历史消息与账本都加载不出来。
+        if (attached && !ctrl.signal.aborted) attachActiveRef.current = true;
+      })
       .catch(() => {})
       .finally(() => {
+        attachActiveRef.current = false;
         if (attachControllerRef.current === ctrl) attachControllerRef.current = null;
       });
     return () => {
       ctrl.abort();
+      attachActiveRef.current = false;
       if (attachControllerRef.current === ctrl) attachControllerRef.current = null;
     };
   }, [sessionId]);
