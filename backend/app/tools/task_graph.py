@@ -201,7 +201,6 @@ async def propose_task_graph_change(
     """
     import json
 
-    from app.models.chat import ChatSession
     from app.services.taskgraph import task_graph_service
 
     session = getattr(tool_context, "session", None) if tool_context is not None else None
@@ -250,18 +249,8 @@ async def propose_task_graph_change(
             if not ok:
                 return {"error": "任务图不存在或已开始执行，无法调整"}
 
-            # 审计与通知：工具路径也要留痕；通知在 update_spec 内统一发出，
-            # 覆盖对话改图与卡片手工改图两条路径。
-            from app.services.observability.audit_service import write_audit
-
-            session_row = await db.get(ChatSession, session_id) if session_id else None
-            await write_audit(
-                actor_user_id=session_row.owner_user_id if session_row else (graph.created_by or 0),
-                action="task_graph.edit",
-                resource_type="task_graph_run",
-                resource_id=target_uid,
-                detail={"source": "chat_tool", "changes": proposal.model_dump(mode="json")},
-            )
+            # 草稿是可反复覆盖的中间态，不写审计：对话记录（用户诉求+提案 diff）
+            # 已是天然留痕；通知在 update_spec 内统一发出，覆盖对话改图与卡片手改。
             result = await task_graph_service.tool_result_wire(db, target_uid)
             result["message"] = "任务图草稿已按你的意见更新，确认后即可执行。"
             return result
