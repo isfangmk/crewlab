@@ -142,11 +142,14 @@ export function TrajectoryView({ events }: Props) {
             t={t}
           />
         </div>
-        <TrajectoryInspector
-          event={selected}
-          onClose={() => setSelectedKey(null)}
-          t={t}
-        />
+        {/* 检查器只在选中事件时挂载：未选中不占布局、不显示占位提示。 */}
+        {selected && (
+          <TrajectoryInspector
+            event={selected}
+            onClose={() => setSelectedKey(null)}
+            t={t}
+          />
+        )}
       </div>
     </div>
   );

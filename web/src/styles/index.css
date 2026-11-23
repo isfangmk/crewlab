@@ -1145,7 +1145,6 @@ html.light .og-chip[data-tone="accent"] { color: rgb(67 56 202); }
 
   /* 检查器 */
   .traj-inspector { @apply flex w-[clamp(320px,38%,440px)] shrink-0 flex-col overflow-hidden border-l border-border bg-card; }
-  .traj-insp-empty { @apply px-5 py-16 text-center text-text-faint; }
   .traj-insp-head { @apply shrink-0 border-b border-border px-3.5 py-3; }
   .traj-insp-title { @apply flex items-center gap-2 text-[13px]; }
   .traj-insp-title-text { @apply min-w-0 flex-1 truncate; }

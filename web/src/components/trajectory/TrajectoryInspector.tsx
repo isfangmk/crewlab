@@ -7,7 +7,8 @@ import type { TrajectoryEvent } from './trajectoryTypes';
 import { kindLabel } from './trajectoryTypes';
 
 type Props = {
-  event?: TrajectoryEvent;
+  // 由 TrajectoryView 保证仅在选中事件时挂载，故为必填。
+  event: TrajectoryEvent;
   onClose: () => void;
   t: (zh: string, en: string) => string;
 };
@@ -28,14 +29,6 @@ export function TrajectoryInspector({ event, onClose, t }: Props) {
   const [tab, setTab] = useState<Tab>('detail');
   // 换事件时回到详情，避免停留在该事件没有的页签上。
   useEffect(() => setTab('detail'), [event?.key]);
-
-  if (!event) {
-    return (
-      <aside className="traj-inspector">
-        <div className="traj-insp-empty">{t('选择一条事件查看详情', 'Select an event to inspect')}</div>
-      </aside>
-    );
-  }
 
   const hasIO = event.input != null || event.output != null;
   const tabs: { key: Tab; label: string }[] = [
