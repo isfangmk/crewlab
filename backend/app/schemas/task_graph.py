@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import re
+from typing import Annotated, Literal, Union
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -169,3 +170,119 @@ class TaskGraphSpec(BaseModel):
         for node in self.nodes:
             depended.update(node.depends_on)
         return tuple(node.id for node in self.nodes if node.id not in depended)
+
+
+# ---- 对话式改图：变更提案 ----------------------------------------------------
+# 模型自然语言理解后产出结构化变更，先经审批卡预览、用户确认后才 apply。
+# 与整图替换不同，这里都是「增量指令」，由 apply_changes 落到当前 spec 上，
+# 再复用 TaskGraphSpec 的 model_validator 做去重/依赖存在/无环校验。
+
+
+class _NodeRef(BaseModel):
+    """按局部 id 定位一个已有节点。"""
+
+    id: str = Field(min_length=1, max_length=64, description="要操作的节点 id")
+
+
+class _AddNode(BaseModel):
+    op: Literal["add_node"] = "add_node"
+    node: TaskGraphNodeSpec = Field(description="新增的完整节点定义")
+
+
+class _UpdateNode(BaseModel):
+    """对已有节点做字段补丁：只传要改的字段，其余保持不变。"""
+
+    op: Literal["update_node"] = "update_node"
+    id: str = Field(min_length=1, max_length=64, description="要修改的节点 id")
+    name: str | None = Field(default=None, max_length=128, description="新的展示名称；不传保持不变")
+    target: str | None = Field(default=None, max_length=2000, description="新的任务目标；不传保持不变")
+    instruction: str | None = Field(default=None, max_length=8000, description="新的执行指令；不传保持不变")
+    tools: list[str] | None = Field(default=None, description="新的工具白名单；不传保持不变")
+    skills: list[str] | None = Field(default=None, description="新的技能列表；不传保持不变")
+    agent_id: str | None = Field(default=None, description="新的助理标识；不传保持不变")
+    depends_on: list[str] | None = Field(default=None, description="新的依赖列表；不传保持不变")
+
+
+class _RemoveNode(BaseModel):
+    op: Literal["remove_node"] = "remove_node"
+    id: str = Field(min_length=1, max_length=64, description="要删除的节点 id")
+
+
+class _AddEdge(BaseModel):
+    op: Literal["add_edge"] = "add_edge"
+    source: str = Field(min_length=1, max_length=64, description="前驱节点 id")
+    target: str = Field(min_length=1, max_length=64, description="后继节点 id")
+
+
+class _RemoveEdge(BaseModel):
+    op: Literal["remove_edge"] = "remove_edge"
+    source: str = Field(min_length=1, max_length=64, description="前驱节点 id")
+    target: str = Field(min_length=1, max_length=64, description="后继节点 id")
+
+
+TaskGraphChange = Annotated[
+    Union[_AddNode, _UpdateNode, _RemoveNode, _AddEdge, _RemoveEdge],
+    Field(discriminator="op"),
+]
+
+
+class TaskGraphChangeProposal(BaseModel):
+    """一组对草稿图的增量变更；先预览后落库。"""
+
+    changes: list[TaskGraphChange] = Field(..., min_length=1, description="变更列表，至少一项")
+    title: str | None = Field(default=None, max_length=256, description="可选：仅当提供时更新图标题")
+
+
+def apply_changes(spec: TaskGraphSpec, proposal: TaskGraphChangeProposal) -> TaskGraphSpec:
+    """把增量变更应用到当前 spec，返回新 spec。
+
+    校验分两层：变更本身的可行性（节点存在、id 不冲突）在这里即时报错；
+    结构合法性（无环、依赖存在）交给 TaskGraphSpec 构造时的 model_validator，
+    与 submit_task_graph 共用同一收口，不另写一套校验。
+    """
+    nodes: dict[str, TaskGraphNodeSpec] = {node.id: node.model_copy(deep=True) for node in spec.nodes}
+    edges: list[TaskGraphEdgeSpec] = [edge.model_copy(deep=True) for edge in spec.edges]
+
+    for change in proposal.changes:
+        if isinstance(change, _AddNode):
+            if change.node.id in nodes:
+                raise ValueError(f"新增节点 id 已存在: {change.node.id}")
+            nodes[change.node.id] = change.node.model_copy(deep=True)
+        elif isinstance(change, _UpdateNode):
+            node = nodes.get(change.id)
+            if node is None:
+                raise ValueError(f"要修改的节点不存在: {change.id}")
+            patch = change.model_dump(exclude={"op", "id"}, exclude_unset=True)
+            for key, value in patch.items():
+                # 显式传 null 视为「不改」，避免把必填字段置空触发约束错误。
+                if value is not None:
+                    setattr(node, key, value)
+        elif isinstance(change, _RemoveNode):
+            if change.id not in nodes:
+                raise ValueError(f"要删除的节点不存在: {change.id}")
+            nodes.pop(change.id)
+            # 同时移除指向该节点的边与其他节点对该节点的依赖，避免悬空引用。
+            edges = [e for e in edges if e.source != change.id and e.target != change.id]
+            for remain in nodes.values():
+                remain.depends_on = [d for d in remain.depends_on if d != change.id]
+        elif isinstance(change, _AddEdge):
+            if change.source not in nodes or change.target not in nodes:
+                raise ValueError(f"新增依赖边引用了不存在的节点: {change.source} -> {change.target}")
+            edges.append(TaskGraphEdgeSpec(source=change.source, target=change.target))
+        elif isinstance(change, _RemoveEdge):
+            edges = [
+                e for e in edges
+                if not (e.source == change.source and e.target == change.target)
+            ]
+            target = nodes.get(change.target)
+            if target is not None and change.source in target.depends_on:
+                target.depends_on = [d for d in target.depends_on if d != change.source]
+
+    if not nodes:
+        raise ValueError("变更后的任务图没有节点")
+    return TaskGraphSpec(
+        title=proposal.title if proposal.title is not None else spec.title,
+        question=spec.question,
+        nodes=list(nodes.values()),
+        edges=edges,
+    )

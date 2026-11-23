@@ -43,6 +43,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { InterpreterArtifacts, type InterpreterArtifact } from '@/components/InterpreterArtifacts';
 import { interpreterArtifactsOf } from '@/lib/artifactResult';
+import { describeGraphChange, parseGraphChangeLines, type TaskGraphChangeLine } from '@/lib/taskGraphChange';
 
 export type ConfigDraftResult = {
   kind: 'config_draft';
@@ -1055,7 +1056,9 @@ function PendingApprovalCard({ approvalID, kind, toolName, command }: { approval
   const [approvedToolName, setApprovedToolName] = useState(toolName);
   const [creds, setCreds] = useState<string[]>([]);
   const [rejectOpen, setRejectOpen] = useState(false);
+  const [graphChangeLines, setGraphChangeLines] = useState<TaskGraphChangeLine[] | null>(null);
   const isHostBash = approvalKind === 'host_bash';
+  const isGraphChange = approvalKind === 'graph_change';
 
   // 与审批页权威状态对齐：mount 拉一次；idle 时短轮询，跨页批准后能切到已执行。
   useEffect(() => {
@@ -1078,6 +1081,12 @@ function PendingApprovalCard({ approvalID, kind, toolName, command }: { approval
       setCmd(JSON.stringify({ tool: p.tool_name ?? approvedToolName, arguments: p.arguments }, null, 2));
       if (p.tool_name) setApprovedToolName(p.tool_name);
       if (Array.isArray(p.credentials)) setCreds(p.credentials.filter(Boolean));
+      // 改图提案：把 changes_json 投影成可读清单；解析不了则留 null，渲染回退原始 JSON。
+      setGraphChangeLines(
+        (a.kind || approvalKind) === 'graph_change'
+          ? parseGraphChangeLines(p.arguments)
+          : null,
+      );
     };
 
     const applyStatus = (a: Awaited<ReturnType<typeof getApproval>>, notify: boolean) => {
@@ -1222,18 +1231,31 @@ function PendingApprovalCard({ approvalID, kind, toolName, command }: { approval
       <div className="flex items-center gap-2 border-b border-zinc-800/60 px-3 py-2">
         <ShieldAlert size={13} className="text-warn" />
         <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-zinc-200">
-          {isHostBash
-            ? tr('需要你确认才能在边端主机执行', 'Needs your approval to run on the edge host')
-            : approvalKind === 'cloud_bash'
-              ? tr('需要你确认才能在云端执行', 'Needs your approval to run in the cloud')
-              : tr(`需要你确认才能执行 ${approvedToolName}`, `Needs your approval to run ${approvedToolName}`)}
+          {isGraphChange
+            ? tr('确认以下任务图调整', 'Confirm task graph changes')
+            : isHostBash
+              ? tr('需要你确认才能在边端主机执行', 'Needs your approval to run on the edge host')
+              : approvalKind === 'cloud_bash'
+                ? tr('需要你确认才能在云端执行', 'Needs your approval to run in the cloud')
+                : tr(`需要你确认才能执行 ${approvedToolName}`, `Needs your approval to run ${approvedToolName}`)}
         </span>
         <StatusPill tone={pill.tone} label={pill.label} pulse={pill.pulse} className="shrink-0" />
       </div>
       <div className="px-3 pb-2.5 pt-2">
-        <CodeBlock maxHeightClassName="max-h-40" className="mb-2">
-          {cmd || tr('(待执行操作)', '(proposed action)')}
-        </CodeBlock>
+        {isGraphChange && graphChangeLines ? (
+          <ul className="mb-2 space-y-1">
+            {graphChangeLines.map((line, i) => (
+              <li key={i} className="flex items-start gap-1.5 text-[12px] leading-5 text-zinc-300">
+                <span aria-hidden className="mt-[3px] h-1.5 w-1.5 shrink-0 rounded-full bg-sky-400" />
+                <span>{describeGraphChange(line, tr)}</span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <CodeBlock maxHeightClassName="max-h-40" className="mb-2">
+            {cmd || tr('(待执行操作)', '(proposed action)')}
+          </CodeBlock>
+        )}
         {creds.length > 0 && (
           <div className="mb-2 flex flex-wrap items-center gap-1 text-[11px] text-zinc-400">
             <span>{tr('将注入凭证：', 'Injects credentials: ')}</span>

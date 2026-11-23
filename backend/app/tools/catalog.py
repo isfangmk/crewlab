@@ -22,7 +22,12 @@ from app.tools.memory import (
     update_memory,
 )
 from app.tools.platform_api import call_platform_api, search_platform_api
-from app.tools.task_graph import get_task_graph, submit_task_graph, update_task_graph
+from app.tools.task_graph import (
+    get_task_graph,
+    propose_task_graph_change,
+    submit_task_graph,
+    update_task_graph,
+)
 from app.tools.user_input import ASK_USER_TOOL_NAME, ask_user
 
 # mount 说明装配时机：always = 随 SkillToolset 始终装配；per_turn = 由对话开关决定
@@ -103,6 +108,13 @@ BUILTIN_TOOL_SPECS: list[dict[str, str]] = [
         "group": "taskgraph",
         "description": "按用户意见调整任务图节点与依赖（整图替换）；仅草稿态可改",
         "risk": "safe",
+        "mount": "always",
+    },
+    {
+        "name": "propose_task_graph_change",
+        "group": "taskgraph",
+        "description": "对草稿任务图提交增量变更（增删节点、改节点字段、增删依赖），先展示变更给用户确认后才写入；仅草稿态可改",
+        "risk": "mutating",
         "mount": "always",
     },
     {
@@ -200,6 +212,7 @@ _BUILTIN_TOOL_REGISTRY: dict[str, Any] = {
     "submit_task_graph": submit_task_graph,
     "get_task_graph": get_task_graph,
     "update_task_graph": update_task_graph,
+    "propose_task_graph_change": propose_task_graph_change,
     "create_skill": _create_skill_signature,
     "install_skill_from_url": _install_skill_from_url_signature,
     "install_skill_from_zip": _install_skill_from_zip_signature,

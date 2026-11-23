@@ -29,7 +29,9 @@ export type ChatLiveDetail =
   // 清掉流式残留 pending，放开「猜你想问」等只在收口后可点的入口。
   | { type: 'turn_done' }
   // create_plan 的继任者 submit_task_graph 落库：右栏工作台据此重拉列表并切到新图。
-  | { type: 'graph_created'; graphUid: string };
+  | { type: 'graph_created'; graphUid: string }
+  // 草稿图被对话/卡片改动：已打开同一张图的工作台据此静默重拉快照。
+  | { type: 'graph_updated'; graphUid: string };
 
 export function emitChatLive(detail: ChatLiveDetail): void {
   window.dispatchEvent(new CustomEvent<ChatLiveDetail>(CHAT_LIVE_EVENT, { detail }));

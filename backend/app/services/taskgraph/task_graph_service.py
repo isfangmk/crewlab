@@ -236,6 +236,12 @@ async def update_spec(
         )
     await db.commit()
     logger.info("调整任务图草稿 graph_uid=%s nodes=%s", graph_uid, len(spec.nodes))
+    # 通知工作台静默重拉快照：对话改图与卡片手工改图都汇入这里，一处发出、两条路径全覆盖。
+    await notification_bus.publish(
+        graph.created_by,
+        kind="graph_updated",
+        payload={"graph_uid": graph_uid, "session_id": graph.session_id},
+    )
     return True
 
 

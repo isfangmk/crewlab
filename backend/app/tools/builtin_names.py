@@ -7,6 +7,9 @@ catalog → memory → memory_service → agent_service 的循环导入。
 
 from __future__ import annotations
 
+# 有特殊审批卡形态的工具名之一；ask_user 的常量在 user_input.py（无依赖模块，互不归拢）。
+PROPOSE_TASK_GRAPH_CHANGE_TOOL_NAME = "propose_task_graph_change"
+
 # 可在助理页勾选的内置工具；web_search 由对话联网开关控制，不在其中。
 # 顺序即展示与默认值顺序。
 BUILTIN_SELECTABLE_TOOL_NAMES: tuple[str, ...] = (
@@ -20,6 +23,7 @@ BUILTIN_SELECTABLE_TOOL_NAMES: tuple[str, ...] = (
     "submit_task_graph",
     "get_task_graph",
     "update_task_graph",
+    "propose_task_graph_change",
     "create_skill",
     "install_skill_from_url",
     "install_skill_from_zip",

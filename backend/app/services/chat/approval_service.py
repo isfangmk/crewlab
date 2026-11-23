@@ -107,10 +107,14 @@ async def create_pending_approval(
     if existing is not None:
         return existing
 
-    # kind 决定前端卡片形态：审批确认 vs 澄清提问
-    if kind not in ("tool_confirmation", "user_input"):
+    # kind 决定前端卡片形态：审批确认、澄清提问、对话改图的可读 diff 预览。
+    if kind not in ("tool_confirmation", "user_input", "graph_change"):
         raise ValueError(f"审批 kind 非法: {kind}")
-    title = "需要你的输入" if kind == "user_input" else f"确认执行 {tool_name}"
+    title = (
+        "需要你的输入" if kind == "user_input"
+        else "确认任务图调整" if kind == "graph_change"
+        else f"确认执行 {tool_name}"
+    )
     payload = {
         "tool_name": tool_name,
         "tool_call_id": tool_call_id,

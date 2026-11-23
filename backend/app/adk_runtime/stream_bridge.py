@@ -25,7 +25,10 @@ from google.genai import types
 from app.adk_runtime.agent_factory import build_chat_agent
 from app.adk_runtime.context_compaction import build_events_compaction_config
 from app.services.knowledge.knowledge_scope import KnowledgeScope
-from app.tools.builtin_names import all_builtin_tool_names
+from app.tools.builtin_names import (
+    PROPOSE_TASK_GRAPH_CHANGE_TOOL_NAME,
+    all_builtin_tool_names,
+)
 from app.tools.user_input import ASK_USER_TOOL_NAME
 
 logger = logging.getLogger(__name__)
@@ -561,10 +564,13 @@ async def _iter_runner_events(
                             "confirmation_fc_id": call_id,
                             "tool_call_id": tool_call_id,
                             "tool_name": tool_name,
-                            # ask_user 的暂停是澄清提问，卡片形态与审批确认不同
+                            # ask_user 是澄清提问、改图工具是可读 diff 预览，
+                            # 二者卡片形态都与通用 tool_confirmation 不同
                             "kind": (
                                 "user_input"
                                 if tool_name == ASK_USER_TOOL_NAME
+                                else "graph_change"
+                                if tool_name == PROPOSE_TASK_GRAPH_CHANGE_TOOL_NAME
                                 else "tool_confirmation"
                             ),
                             "command": command_text,

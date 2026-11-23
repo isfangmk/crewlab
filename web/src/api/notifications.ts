@@ -14,6 +14,7 @@ export type NotificationKind =
   | 'approval_decided'
   | 'approval_created'
   | 'graph_created'
+  | 'graph_updated'
   | 'graph_finished'
   | 'knowledge_sync_done'
   | 'eval_run_done'

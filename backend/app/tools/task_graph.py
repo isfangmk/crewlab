@@ -12,7 +12,12 @@ from typing import Any
 
 from app.adk_runtime.headless import WorkerBudget
 from app.db import SessionLocal
-from app.schemas.task_graph import TaskGraphNodeSpec, TaskGraphSpec
+from app.schemas.task_graph import (
+    TaskGraphChangeProposal,
+    TaskGraphNodeSpec,
+    TaskGraphSpec,
+    apply_changes,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -174,3 +179,91 @@ async def update_task_graph(
             return await task_graph_service.tool_result_wire(db, graph_uid.strip())
     except Exception as exc:  # noqa: BLE001 - JSON/pydantic 校验错误统一转 error 结果
         return {"error": f"任务图定义不合法: {exc}"}
+
+
+async def propose_task_graph_change(
+    changes_json: str,
+    graph_uid: str = "",
+    title: str = "",
+    tool_context: Any = None,
+) -> dict:
+    """对草稿任务图提交一组增量变更（新增/修改/删除节点、增删依赖）。
+
+    与 update_task_graph 的整图替换不同，这里只需描述「改什么」，不必重发整张图：
+    changes_json 是变更数组，每项 {"op": ...}：
+      - {"op":"add_node","node":{...}}          新增节点，node 格式同 submit_task_graph
+      - {"op":"update_node","id":"A","name":...} 改节点字段，只填要改的字段
+      - {"op":"remove_node","id":"A"}          删除节点及其相关依赖
+      - {"op":"add_edge","source":"A","target":"B"}   增加 A→B 依赖
+      - {"op":"remove_edge","source":"A","target":"B"} 移除 A→B 依赖
+    可带 title 更新图标题。graph_uid 留空则自动定位当前会话最新草稿图。
+    该工具会先展示变更给用户确认，确认后才写入草稿；仅草稿态可改。
+    """
+    import json
+
+    from app.models.chat import ChatSession
+    from app.services.taskgraph import task_graph_service
+
+    session = getattr(tool_context, "session", None) if tool_context is not None else None
+    session_id = getattr(session, "id", "") or ""
+
+    try:
+        raw = json.loads(changes_json)
+        # changes_json 对外约定是变更数组；pydantic 提案模型要求对象，这里统一包一层。
+        if not isinstance(raw, list):
+            raise ValueError("changes_json 必须是变更数组")
+        proposal = TaskGraphChangeProposal.model_validate({"changes": raw})
+    except Exception as exc:  # noqa: BLE001 - JSON/pydantic 校验错误统一转 error 结果
+        return {"error": f"任务图变更不合法: {exc}"}
+
+    try:
+        async with SessionLocal() as db:
+            # 定位目标图：显式 uid 优先，否则取本会话最新草稿图，免去用户报 uid。
+            target_uid = graph_uid.strip()
+            if not target_uid:
+                if not session_id:
+                    return {"error": "缺少会话上下文，无法定位任务图"}
+                drafts, _ = await task_graph_service.list_graphs(
+                    db, session_id=session_id, limit=20
+                )
+                draft = next(
+                    (g for g in drafts if g.get("status") == "draft"), None
+                )
+                if draft is None:
+                    return {"error": "当前会话没有可修改的草稿任务图"}
+                target_uid = str(draft.get("graph_uid") or "")
+            if not target_uid:
+                return {"error": "无法定位任务图"}
+
+            graph = await task_graph_service.get_graph_row(db, target_uid)
+            if graph is None:
+                return {"error": f"任务图不存在: {target_uid}"}
+            if graph.status != "draft":
+                return {"error": "任务图已开始执行，无法调整"}
+
+            current = TaskGraphSpec.model_validate_json(graph.spec_json or "{}")
+            next_spec = apply_changes(current, proposal)
+
+            if title.strip():
+                next_spec.title = title.strip()[:256]
+            ok = await task_graph_service.update_spec(db, target_uid, next_spec)
+            if not ok:
+                return {"error": "任务图不存在或已开始执行，无法调整"}
+
+            # 审计与通知：工具路径也要留痕；通知在 update_spec 内统一发出，
+            # 覆盖对话改图与卡片手工改图两条路径。
+            from app.services.observability.audit_service import write_audit
+
+            session_row = await db.get(ChatSession, session_id) if session_id else None
+            await write_audit(
+                actor_user_id=session_row.owner_user_id if session_row else (graph.created_by or 0),
+                action="task_graph.edit",
+                resource_type="task_graph_run",
+                resource_id=target_uid,
+                detail={"source": "chat_tool", "changes": proposal.model_dump(mode="json")},
+            )
+            result = await task_graph_service.tool_result_wire(db, target_uid)
+            result["message"] = "任务图草稿已按你的意见更新，确认后即可执行。"
+            return result
+    except Exception as exc:  # noqa: BLE001 - 变更应用/落库错误统一回灌模型自查
+        return {"error": f"任务图变更失败: {exc}"}

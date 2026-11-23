@@ -52,6 +52,12 @@ export function useNotifications(): void {
             emitChatLive({ type: 'graph_created', graphUid: payload.graph_uid });
           }
           break;
+        case 'graph_updated':
+          // 与 graph_created 分开：语义是「已打开的图变了」，工作台据此静默重拉，不切图。
+          if (typeof payload.graph_uid === 'string') {
+            emitChatLive({ type: 'graph_updated', graphUid: payload.graph_uid });
+          }
+          break;
         case 'knowledge_sync_done':
           window.dispatchEvent(new Event(KNOWLEDGE_SYNC_EVENT));
           break;

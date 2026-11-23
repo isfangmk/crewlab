@@ -31,6 +31,7 @@ vi.mock('@/store/auth', () => ({ getToken: () => null }));
 vi.mock('@/store/me', () => ({ usePermissions: () => ({ can: () => true, role: 'admin' }) }));
 
 import { TaskGraphWorkbench } from './TaskGraphWorkbench';
+import { emitChatLive } from '@/lib/chatLiveBus';
 
 const node = (uid: string, local: string, status: string, deps: string[] = [], extra: Record<string, unknown> = {}) => ({
   node_uid: uid, local_id: local, depends_on: deps, order_index: 0, name: local, target: local,
@@ -76,6 +77,20 @@ describe('TaskGraphWorkbench', () => {
     // 运行中节点 C 默认展开；日志在 CodeBlock 里
     await waitFor(() => expect(screen.getByText(/调用工具 web_search/)).toBeTruthy());
     void user;
+  });
+
+  it('graph_updated 命中当前图时静默重拉快照', async () => {
+    render(<TaskGraphWorkbench sessionId="s-1" onClose={() => {}} />);
+    // 等首屏加载完成（Mermaid + 节点行都渲染出 A）
+    await waitFor(() => expect(screen.getAllByText('A').length).toBeGreaterThan(0));
+    const callsBefore = getTaskGraphDetail.mock.calls.length;
+    emitChatLive({ type: 'graph_updated', graphUid: 'g-1' });
+    await waitFor(() => expect(getTaskGraphDetail.mock.calls.length).toBeGreaterThan(callsBefore));
+    // 不匹配的图不触发重拉
+    const callsAfter = getTaskGraphDetail.mock.calls.length;
+    emitChatLive({ type: 'graph_updated', graphUid: 'g-other' });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(getTaskGraphDetail.mock.calls.length).toBe(callsAfter);
   });
 
   it('重试失败节点调用 API', async () => {

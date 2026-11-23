@@ -96,18 +96,20 @@ export function TaskGraphWorkbench({
 
   useEffect(() => { void loadList(); }, [loadList]);
 
-  // graph_created 事件：重拉列表并切到新图。
+  // graph_created 切到新图；graph_updated 只刷新已打开的同一张图（对话改草稿后拓扑即时更新）。
   useEffect(() => {
     const onLive = (e: Event) => {
       const detail = (e as CustomEvent<ChatLiveDetail>).detail;
       if (detail?.type === 'graph_created' && detail.graphUid) {
         setSelectedUid(detail.graphUid);
         void loadList();
+      } else if (detail?.type === 'graph_updated' && detail.graphUid === selectedUid) {
+        void loadWire(selectedUid, true);
       }
     };
     window.addEventListener(CHAT_LIVE_EVENT, onLive);
     return () => window.removeEventListener(CHAT_LIVE_EVENT, onLive);
-  }, [loadList]);
+  }, [loadList, loadWire, selectedUid]);
 
   useEffect(() => {
     if (selectedUid) void loadWire(selectedUid, false);
