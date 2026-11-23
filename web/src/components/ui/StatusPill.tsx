@@ -1,12 +1,13 @@
 import { cn } from '@/lib/cn';
 
-export type StatusTone = 'ok' | 'warn' | 'danger' | 'info' | 'neutral';
+export type StatusTone = 'ok' | 'warn' | 'danger' | 'info' | 'accent' | 'neutral';
 
 const TONES: Record<StatusTone, { dot: string; pill: string }> = {
   ok: { dot: 'bg-ok', pill: 'border-ok/30 bg-ok/10 text-ok' },
   warn: { dot: 'bg-warn', pill: 'border-warn/30 bg-warn/10 text-warn' },
   danger: { dot: 'bg-danger', pill: 'border-danger/30 bg-danger/10 text-danger' },
   info: { dot: 'bg-info', pill: 'border-info/30 bg-info/10 text-info' },
+  accent: { dot: 'bg-accent', pill: 'border-accent/30 bg-accent/10 text-accent' },
   neutral: { dot: 'bg-zinc-500', pill: 'border-zinc-700 bg-zinc-800/40 text-zinc-400' },
 };
 

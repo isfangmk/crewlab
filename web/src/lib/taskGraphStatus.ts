@@ -7,7 +7,7 @@ export type GraphStatusMeta = { tone: StatusTone; zh: string; en: string; pulse?
 
 export const GRAPH_STATUS_META: Record<GraphStatus, GraphStatusMeta> = {
   draft: { tone: 'warn', zh: '待确认', en: 'Draft', pulse: true },
-  running: { tone: 'info', zh: '进行中', en: 'Running', pulse: true },
+  running: { tone: 'accent', zh: '进行中', en: 'Running', pulse: true },
   paused: { tone: 'warn', zh: '已暂停', en: 'Paused' },
   succeeded: { tone: 'ok', zh: '完成', en: 'Succeeded' },
   failed: { tone: 'danger', zh: '失败', en: 'Failed' },
@@ -17,7 +17,7 @@ export const GRAPH_STATUS_META: Record<GraphStatus, GraphStatusMeta> = {
 export const NODE_STATUS_META: Record<NodeStatus, GraphStatusMeta> = {
   pending: { tone: 'neutral', zh: '排队中', en: 'Pending' },
   queued: { tone: 'neutral', zh: '排队中', en: 'Queued' },
-  running: { tone: 'info', zh: '运行中', en: 'Running', pulse: true },
+  running: { tone: 'accent', zh: '运行中', en: 'Running', pulse: true },
   succeeded: { tone: 'ok', zh: '完成', en: 'Succeeded' },
   failed: { tone: 'danger', zh: '失败', en: 'Failed' },
   skipped: { tone: 'warn', zh: '已跳过', en: 'Skipped' },
