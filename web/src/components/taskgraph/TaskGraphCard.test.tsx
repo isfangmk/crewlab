@@ -4,10 +4,9 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { getTaskGraphDetail, confirmGraph, updateGraphNodes, subscribeGraphEvents } = vi.hoisted(() => ({
+const { getTaskGraphDetail, confirmGraph, subscribeGraphEvents } = vi.hoisted(() => ({
   getTaskGraphDetail: vi.fn(),
   confirmGraph: vi.fn(),
-  updateGraphNodes: vi.fn(),
   subscribeGraphEvents: vi.fn(async () => {}),
 }));
 
@@ -15,7 +14,6 @@ vi.mock('@/api/taskGraph', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/taskGraph')>()),
   getTaskGraphDetail,
   confirmGraph,
-  updateGraphNodes,
   subscribeGraphEvents,
 }));
 vi.mock('@/store/auth', () => ({ getToken: () => null }));
@@ -58,7 +56,6 @@ beforeEach(() => {
   vi.clearAllMocks();
   getTaskGraphDetail.mockResolvedValue(draftWire);
   confirmGraph.mockResolvedValue({ started: true });
-  updateGraphNodes.mockResolvedValue(draftWire);
 });
 
 describe('TaskGraphCard', () => {
@@ -88,14 +85,5 @@ describe('TaskGraphCard', () => {
     const btn = await screen.findByRole('button', { name: /开始执行|Run/ });
     await user.click(btn);
     expect(confirmGraph).toHaveBeenCalledWith('g-1');
-  });
-
-  it('调整任务图进入编辑态并可保存', async () => {
-    const user = userEvent.setup();
-    render(<TaskGraphCard call={call} interactive />);
-    const editBtn = await screen.findByRole('button', { name: /调整任务图|Edit graph/ });
-    await user.click(editBtn);
-    expect(screen.getByRole('button', { name: /保存并执行|Save & run/ })).toBeTruthy();
-    expect(screen.getAllByLabelText(/节点名|Node name/).length).toBe(3);
   });
 });

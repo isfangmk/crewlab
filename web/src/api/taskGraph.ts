@@ -152,17 +152,6 @@ export function getTaskGraphDetail(graphUid: string): Promise<TaskGraph> {
   return request('GET', `/task-graphs/${encodeURIComponent(graphUid)}`);
 }
 
-export function updateGraphNodes(
-  graphUid: string,
-  nodesJson: string,
-  edgesJson = '[]',
-): Promise<TaskGraph> {
-  return request('PATCH', `/task-graphs/${encodeURIComponent(graphUid)}/nodes`, {
-    nodes_json: nodesJson,
-    edges_json: edgesJson,
-  });
-}
-
 export function confirmGraph(graphUid: string): Promise<{ started: boolean }> {
   return request('POST', `/task-graphs/${encodeURIComponent(graphUid)}/confirm`);
 }

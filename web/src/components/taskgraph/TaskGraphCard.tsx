@@ -2,14 +2,13 @@
 // 按 depends_on 自动分层——无依赖并排（并行跑道），有依赖连线（流水线/汇合）。
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, GitBranch, GripVertical, Plus, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, GitBranch } from 'lucide-react';
 
 import {
   confirmGraph,
   getTaskGraphDetail,
   stopGraph,
   subscribeGraphEvents,
-  updateGraphNodes,
   type GraphStatus,
   type TaskGraph,
   type TaskGraphNode,
@@ -42,17 +41,6 @@ type GraphToolResult = {
   stats?: { total?: number; succeeded?: number; running?: number; failed?: number };
 };
 
-type EditNode = {
-  key: string;
-  local_id: string;
-  name: string;
-  target: string;
-  instruction: string;
-  tools: string;
-  skills: string;
-  depends_on: string;
-};
-
 export function TaskGraphCard({
   call,
   pending,
@@ -74,7 +62,6 @@ export function TaskGraphCard({
   const [wire, setWire] = useState<TaskGraph | null>(null);
   const [expanded, setExpanded] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [editNodes, setEditNodes] = useState<EditNode[] | null>(null);
   const [selectedNodeUid, setSelectedNodeUid] = useState<string | null>(null);
   const [beat, setBeat] = useState<{ at: number; tool: string } | null>(null);
   const startedRef = useRef<number | null>(null);
@@ -233,52 +220,6 @@ export function TaskGraphCard({
     ? tr(`${stats.running} 个节点运行中`, `${stats.running} nodes running`)
     : tr(meta.zh, meta.en);
 
-  const enterEdit = () => {
-    setEditNodes(
-      nodes.map((n, i) => ({
-        key: n.node_uid ?? `e-${i}`,
-        local_id: n.local_id,
-        name: n.name,
-        target: n.target,
-        instruction: n.instruction,
-        tools: n.tools.join(', '),
-        skills: n.skills.join(', '),
-        depends_on: n.depends_on.join(', '),
-      })),
-    );
-  };
-
-  const saveEdit = async (thenStart: boolean) => {
-    if (!graphUid || !editNodes) return;
-    const cleaned = editNodes.filter((n) => n.name.trim() !== '');
-    if (cleaned.length === 0) {
-      flash('err', tr('至少保留一个节点', 'Keep at least one node'));
-      return;
-    }
-    setBusy(true);
-    try {
-      const payload = cleaned.map((n) => ({
-        id: n.local_id.trim() || `n${Math.random().toString(36).slice(2, 6)}`,
-        name: n.name.trim(),
-        target: n.target.trim() || n.name.trim(),
-        instruction: n.instruction.trim(),
-        tools: n.tools.split(/[,，\s]+/).map((t) => t.trim()).filter(Boolean),
-        skills: n.skills.split(/[,，\s]+/).map((s) => s.trim()).filter(Boolean),
-        depends_on: n.depends_on.split(/[,，\s]+/).map((d) => d.trim()).filter(Boolean),
-      }));
-      await updateGraphNodes(graphUid, JSON.stringify(payload));
-      if (thenStart) await confirmGraph(graphUid);
-      flash('ok', tr('任务图已更新', 'Task graph updated'));
-      setEditNodes(null);
-      if (thenStart) startedRef.current = Date.now();
-      await loadWire();
-    } catch (err) {
-      flash('err', tr('保存失败', 'Save failed'));
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const doConfirm = async () => {
     if (!graphUid) return;
     setBusy(true);
@@ -418,7 +359,7 @@ export function TaskGraphCard({
         </div>
       )}
 
-      {expanded && (isDraft || isPaused) && editNodes === null && (
+      {expanded && (isDraft || isPaused) && (
         <div className="flex flex-wrap items-center gap-2 border-t border-zinc-800/60 px-3.5 py-2.5">
           <span className="mr-auto text-[10px] text-zinc-500">
             {pending
@@ -427,16 +368,6 @@ export function TaskGraphCard({
                 ? tr('确认后按依赖拓扑执行，收尾自动汇总', 'Confirm to run by topology; auto-summary at the end')
                 : tr('已暂停，可继续执行', 'Paused; you can resume')}
           </span>
-          {isDraft && (
-            <button
-              type="button"
-              disabled={!interactive || busy}
-              onClick={enterEdit}
-              className="h-7 rounded-lg border border-zinc-700 px-2.5 text-[11px] font-medium text-zinc-300 hover:border-accent/60 disabled:opacity-40"
-            >
-              {tr('调整任务图', 'Edit graph')}
-            </button>
-          )}
           <button
             type="button"
             disabled={!interactive || busy}
@@ -455,73 +386,6 @@ export function TaskGraphCard({
               {tr('停止', 'Stop')}
             </button>
           )}
-        </div>
-      )}
-
-      {expanded && editNodes !== null && (
-        <div className="flex flex-col gap-2 border-t border-zinc-800/60 bg-zinc-950/40 px-3.5 py-3">
-          {editNodes.map((node, i) => (
-            <div key={node.key} className="flex items-start gap-1.5">
-              <GripVertical size={13} className="mt-2 shrink-0 text-zinc-600" />
-              <div className="grid min-w-0 flex-1 grid-cols-2 gap-1.5">
-                <input
-                  aria-label={tr('节点名', 'Node name')}
-                  value={node.name}
-                  onChange={(e) => setEditNodes((prev) => prev!.map((n, j) => j === i ? { ...n, name: e.target.value } : n))}
-                  className="h-7 rounded-md border border-zinc-700 bg-zinc-900 px-2 text-[11px] text-zinc-100 focus:border-accent/60 focus:outline-none"
-                />
-                <input
-                  aria-label={tr('依赖节点', 'Depends on')}
-                  placeholder="depends_on, e.g. A,B"
-                  value={node.depends_on}
-                  onChange={(e) => setEditNodes((prev) => prev!.map((n, j) => j === i ? { ...n, depends_on: e.target.value } : n))}
-                  className="h-7 rounded-md border border-zinc-700 bg-zinc-900 px-2 text-[11px] text-zinc-100 focus:border-accent/60 focus:outline-none"
-                />
-                <input
-                  aria-label={tr('执行目标', 'Target')}
-                  value={node.target}
-                  onChange={(e) => setEditNodes((prev) => prev!.map((n, j) => j === i ? { ...n, target: e.target.value } : n))}
-                  className="col-span-2 h-7 rounded-md border border-zinc-700 bg-zinc-900 px-2 text-[11px] text-zinc-100 focus:border-accent/60 focus:outline-none"
-                />
-              </div>
-              <button
-                type="button"
-                aria-label={tr('删除节点', 'Remove node')}
-                onClick={() => setEditNodes((prev) => prev!.filter((_, j) => j !== i))}
-                className="mt-1 text-zinc-600 hover:text-danger"
-              >
-                <Trash2 size={13} />
-              </button>
-            </div>
-          ))}
-          <div className="flex items-center gap-2 pt-1">
-            <button
-              type="button"
-              disabled={editNodes.length >= 16}
-              onClick={() => setEditNodes((prev) => [
-                ...(prev ?? []),
-                { key: `new-${Date.now()}`, local_id: '', name: '', target: '', instruction: '', tools: '', skills: '', depends_on: '' },
-              ])}
-              className="flex h-7 items-center gap-1 rounded-lg border border-zinc-700 px-2 text-[11px] text-zinc-300 hover:border-accent/60 disabled:opacity-40"
-            >
-              <Plus size={12} /> {tr('添加节点', 'Add node')}
-            </button>
-            <button
-              type="button"
-              onClick={() => setEditNodes(null)}
-              className="h-7 rounded-lg px-2 text-[11px] text-zinc-500 hover:text-zinc-300"
-            >
-              {tr('取消', 'Cancel')}
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void saveEdit(true)}
-              className="ml-auto h-7 rounded-lg bg-accent px-2.5 text-[11px] font-medium text-accent-fg hover:brightness-110 disabled:opacity-40"
-            >
-              {tr('保存并执行', 'Save & run')}
-            </button>
-          </div>
         </div>
       )}
 
