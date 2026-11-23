@@ -88,25 +88,25 @@ export function TrajectoryInspector({ event, onClose, t }: Props) {
             {event.durationMs != null && (
               <>
                 <div className="traj-kv-k">{t('耗时', 'Duration')}</div>
-                <div className="traj-kv-v traj-mono">{formatDurationMs(event.durationMs)}</div>
+                <div className="traj-kv-v traj-nums">{formatDurationMs(event.durationMs)}</div>
               </>
             )}
             {event.startedAt && (
               <>
                 <div className="traj-kv-k">{t('开始', 'Started')}</div>
-                <div className="traj-kv-v traj-mono">{event.startedAt}</div>
+                <div className="traj-kv-v traj-nums">{event.startedAt}</div>
               </>
             )}
             {event.endedAt && (
               <>
                 <div className="traj-kv-k">{t('结束', 'Ended')}</div>
-                <div className="traj-kv-v traj-mono">{event.endedAt}</div>
+                <div className="traj-kv-v traj-nums">{event.endedAt}</div>
               </>
             )}
             {event.messageId && (
               <>
                 <div className="traj-kv-k">{t('消息', 'Message')}</div>
-                <div className="traj-kv-v traj-mono">{event.messageId}</div>
+                <div className="traj-kv-v traj-nums">{event.messageId}</div>
               </>
             )}
           </div>

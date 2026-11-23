@@ -1,6 +1,6 @@
 /**
  * 事件账本：按轮次分组的表格，左侧轮次竖轨 + 请求边界圆点 + kind 徽章，
- * 右侧三列机器数据：发生时间 / 耗时 / 状态。机器数据用等宽 + tabular-nums。
+ * 右侧三列机器数据：发生时间 / 耗时 / 状态。数字用 tabular-nums 对齐，字体沿用全站 sans。
  */
 import { useEffect, useRef } from 'react';
 import type { TrajectoryEvent, TrajectoryFilter, TrajectoryTurn } from './trajectoryTypes';
@@ -80,8 +80,8 @@ export function TrajectoryLedger({ turns, filter, selectedKey, onSelect, t }: Pr
                 <div className="traj-col-content">
                   <span className="traj-content-text">{highlight(text, filter.text)}</span>
                 </div>
-                <div className="traj-col-time traj-mono">{formatTimestamp(e)}</div>
-                <div className="traj-col-dur traj-mono">{formatDuration(e.durationMs)}</div>
+                <div className="traj-col-time traj-nums">{formatTimestamp(e)}</div>
+                <div className="traj-col-dur traj-nums">{formatDuration(e.durationMs)}</div>
                 <div className={`traj-col-status${status ? ` traj-status-${status}` : ''}`}>
                   {status ? statusLabel(status, t) : ''}
                 </div>

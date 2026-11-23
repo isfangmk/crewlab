@@ -1141,7 +1141,8 @@ html.light .og-chip[data-tone="accent"] { color: rgb(67 56 202); }
   .traj-content-text { @apply min-w-0 flex-1 truncate text-text; }
   .traj-content-text mark { @apply rounded-sm; background: rgb(var(--accent) / .28); color: rgb(var(--text)); }
   .traj-meta { @apply ml-2 shrink-0 text-[11px] text-text-faint; font-variant-numeric: tabular-nums; }
-  .traj-mono { font-family: var(--font-mono, ui-monospace, monospace); font-variant-numeric: tabular-nums; }
+  /* 数字对齐用 tabular-nums（非等宽字体，字体族沿用全站 sans）。 */
+  .traj-nums { font-variant-numeric: tabular-nums; }
 
   /* 检查器 */
   .traj-inspector { @apply flex w-[clamp(320px,38%,440px)] shrink-0 flex-col overflow-hidden border-l border-border bg-card; }
@@ -1161,4 +1162,4 @@ html.light .og-chip[data-tone="accent"] { color: rgb(67 56 202); }
   .traj-kv-k { @apply text-text-faint; }
   .traj-kv-v { @apply break-all text-text; }
   .traj-inp-label { @apply mb-1 mt-3 text-[11px] font-medium text-text-muted; }
-  .traj-pre { @apply mb-3 overflow-auto rounded-md border border-border bg-bg p-2.5 text-[11px] leading-relaxed text-text; font-family: var(--font-mono, ui-monospace, monospace); }
+  .traj-pre { @apply mb-3 overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-bg p-2.5 text-[11px] leading-relaxed text-text; }

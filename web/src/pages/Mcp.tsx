@@ -1784,7 +1784,7 @@ function ServerEditor({
                   value={input.args_json}
                   onChange={(e) => onChange({ args_json: e.target.value })}
                   placeholder="[]"
-                  className={cn(inputClass, "font-mono")}
+                  className={cn(inputClass, "font-sans")}
                 />
               </Field>
               <Field label={tr('工作目录', 'Working directory')} hint={tr('可选', 'Optional')}>
@@ -1806,7 +1806,7 @@ function ServerEditor({
                 onChange={(e) => onChange({ env_json: e.target.value })}
                 placeholder={'{"CBM_CACHE_DIR":"D:/cbm-cache"}'}
                 rows={3}
-                className={cn(inputClass, "font-mono")}
+                className={cn(inputClass, "font-sans")}
               />
             </Field>
           </>
