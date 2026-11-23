@@ -73,24 +73,23 @@ describe('useTrajectoryRecorder 去重', () => {
     expect(texts.find((e) => e.type === 'assistant')?.durationMs).toBe(6000);
   });
 
-  it('done 快照重建从 reply 派生 done 行耗时与时戳，不回退为 1970', () => {
+  it('快照重建后再 ingest done：done 行耗时/时戳来自 reply，不回退为 1970', () => {
     const { result } = renderHook(() => useTrajectoryRecorder());
     const created = '2026-11-23T02:00:00.000Z';
     act(() => {
-      result.current.rebuild(
-        [
-          { id: 'a1', role: 'assistant', kind: 'message', content: '正文' },
-          { id: 'u1', role: 'user', content: '问题', created_at: created },
-        ],
-        {
+      result.current.rebuild([
+        { id: 'a1', role: 'assistant', kind: 'message', content: '正文' },
+        { id: 'u1', role: 'user', content: '问题', created_at: created },
+      ]);
+      // ChatThread 的顺序：先 rebuild 快照，再 ingest done（耗时/时戳由 reply 写入）
+      result.current.ingest({
+        kind: 'done',
+        reply: {
           ...doneReply,
           duration_ms: 6000,
-          messages: [
-            { id: 'u1', role: 'user', content: '问题', created_at: created },
-            { id: 'a1', role: 'assistant', kind: 'message', content: '正文' },
-          ],
+          assistant_message: { id: 'a1', content: '', created_at: created },
         },
-      );
+      });
     });
     const done = result.current.events.find((e) => e.key === 'done');
     expect(done?.durationMs).toBe(6000);

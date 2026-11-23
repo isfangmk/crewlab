@@ -1100,14 +1100,13 @@ export default function ChatThreadPage() {
       }
       if (action === null) return;
 
+      // done 帧带权威快照：先用快照重建消息行，再让 done action 收口——
+      // done 行的耗时/时戳来自 reply（快照里没有 done 行），ingestDone 负责写入。
+      if (action.kind === 'done' && action.reply?.messages) {
+        traj.rebuild(action.reply.messages);
+      }
       // 账本唯一 ingest 入口（不再有 traj.record* 散落各处）。
       traj.ingest(action);
-
-      // done 帧带权威快照：一次性重建账本，覆盖逐帧累积的暂态。
-      // done 行耗时/时戳从 reply 派生（快照里没有 done 行），与 ingestDone 同源。
-      if (action.kind === 'done' && action.reply?.messages) {
-        traj.rebuild(action.reply.messages, action.reply);
-      }
 
       // messages 第二投影：与 send 回调共用同一 reducer，消除 pending / 工具去重分叉。
       if (action.kind === 'tool_start' || action.kind === 'tool_end') {
@@ -1683,11 +1682,11 @@ export default function ChatThreadPage() {
 
             if (activeSessionRef.current !== turnSessionID) return;
 
-            // 权威快照收口：done 帧带回 getMessages 同款全量消息，
-            // 一次性重建账本，彻底消除逐帧累积与 seed 硬拼的暂态错乱。
-            // 无快照（异常兜底/旧后端）时降级为 ingest done 保留逐帧结果。
-            if (reply?.messages) traj.rebuild(reply.messages, reply);
-            else traj.ingest({ kind: 'done', reply });
+            // 权威快照收口：done 帧带回 getMessages 同款全量消息，先重建消息行，
+            // 再让 done action 写入本轮耗时（快照里没有 done 行）。
+            // 无快照（异常兜底/旧后端）时降级为逐帧结果。
+            if (reply?.messages) traj.rebuild(reply.messages);
+            traj.ingest({ kind: 'done', reply });
 
             setReconnectAttempt(0);
 
