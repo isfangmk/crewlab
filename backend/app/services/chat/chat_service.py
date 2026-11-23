@@ -1799,6 +1799,16 @@ class AdkFramePersister:
             delta = frame.data["delta"]
             if not isinstance(delta, str):
                 raise TypeError("assistant_delta.delta 必须是 str")
+            if delta == "" and frame.data.get("final") is True:
+                # 段流入结束空帧（stream_bridge 终包去重后补发）：文本为空，
+                # 只把当前段 flush 落库（含统计），不缓冲空串、不建空行；
+                # 透传时写回落库分段 key，前端据此按段收口。
+                seg_key = self._current_assistant_key or message_id
+                await self._flush_all()
+                return SseFrame(
+                    event=frame.event,
+                    data={**frame.data, "message_id": seg_key},
+                )
             if message_id != self._current_assistant_id:
                 # 新段开写：先按到达顺序落库此前缓冲的段（含思考段）
                 await self._flush_all()
@@ -1828,6 +1838,25 @@ class AdkFramePersister:
             delta = frame.data["delta"]
             if not isinstance(delta, str):
                 raise TypeError("thinking_delta.delta 必须是 str")
+            if delta == "" and frame.data.get("final") is True:
+                # 段流入结束空帧：记录末帧 elapsed_ms 后 flush 落库（stats 定格），
+                # 不缓冲空串、不建空行；透传时写回落库分段 key，前端据此按段收口。
+                elapsed_ms = frame.data.get("elapsed_ms")
+                # 终帧带原始 base id，落库段可能是 t1/t1~2（带后缀）。
+                # 未 flush 的当前段缓冲 key 是权威（此刻还在 _thinking_segments），
+                # 找不到再退回已落库的最末 key。
+                candidates = [
+                    k for k in list(self._thinking_segments) + list(self._written_ids)
+                    if k == message_id or k.startswith(f"{message_id}~")
+                ]
+                seg_key = candidates[0] if candidates else message_id
+                if isinstance(elapsed_ms, int):
+                    self._thinking_elapsed_ms[seg_key] = elapsed_ms
+                await self._flush_all()
+                return SseFrame(
+                    event=frame.event,
+                    data={**frame.data, "message_id": seg_key},
+                )
             if message_id != self._current_thinking_id:
                 await self._flush_all()
                 self._current_thinking_id = message_id

@@ -25,7 +25,13 @@ function applyDelta(
   delta: string,
   partial: boolean | undefined,
   kind: 'thinking' | 'message',
+  final: boolean | undefined,
 ): ChatMessage[] {
+  // 段流入结束空终帧：只把该气泡 pending 清掉（内容已由 partial 帧累加完），
+  // 不为从未出现过的空帧新建气泡。
+  if (final === true && delta === '') {
+    return list.map((m) => (m.id === messageId && m.pending ? { ...m, pending: false } : m));
+  }
   // 新气泡开写即收口其余气泡的 pending（收尾帧被后端去重跳过，等不到）。
   const closed = clearPendingExcept(list, messageId);
   const idx = closed.findIndex((m) => m.id === messageId);
@@ -106,12 +112,12 @@ export function applyChatMessageDelta(list: ChatMessage[], action: ChatTurnActio
     case 'thinking_delta': {
       const e = action.event;
       if (!e.message_id || typeof e.delta !== 'string') return null;
-      return applyDelta(list, e.message_id, e.delta, e.partial, 'thinking');
+      return applyDelta(list, e.message_id, e.delta, e.partial, 'thinking', e.final);
     }
     case 'assistant_delta': {
       const e = action.event;
       if (!e.message_id || typeof e.delta !== 'string') return null;
-      return applyDelta(list, e.message_id, e.delta, e.partial, 'message');
+      return applyDelta(list, e.message_id, e.delta, e.partial, 'message', e.final);
     }
     case 'tool_start': {
       const card = toolCardFromStart(action.event);

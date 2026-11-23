@@ -107,6 +107,45 @@ describe('useTrajectoryRecorder 文本流式耗时与状态', () => {
     });
     expect(result.current.events.find((e) => e.type === 'assistant')?.status).toBe('error');
   });
+
+  it('段结束空终帧按段收口为 success，无需等整轮 done', () => {
+    const { result } = renderHook(() => useTrajectoryRecorder());
+    act(() => {
+      // 两段思考 + 一段正文各自流入
+      result.current.ingest({ kind: 'thinking_delta', event: { message_id: 't1', delta: '先想', elapsed_ms: 0 } });
+      result.current.ingest({ kind: 'thinking_delta', event: { message_id: 't1~2', delta: '再想', elapsed_ms: 10 } });
+      result.current.ingest({ kind: 'assistant_delta', event: { message_id: 'a1', delta: '正文', elapsed_ms: 20 } });
+      // 后端补发的段结束空终帧（final=true, delta=""）：只收口对应段
+      result.current.ingest({ kind: 'thinking_delta', event: { message_id: 't1~2', delta: '', final: true, elapsed_ms: 2453 } });
+      result.current.ingest({ kind: 'assistant_delta', event: { message_id: 'a1', delta: '', final: true, elapsed_ms: 6000 } });
+    });
+    const texts = result.current.events.filter((e) => e.type === 'thinking' || e.type === 'assistant');
+    // t1 未收口仍 running，t1~2 与 a1 已被空终帧收口
+    expect(texts.find((e) => e.id === 't1')?.status).toBe('running');
+    const t2 = texts.find((e) => e.id === 't1~2');
+    expect(t2?.status).toBe('success');
+    expect(t2?.durationMs).toBe(2453);
+    const a1 = texts.find((e) => e.id === 'a1');
+    expect(a1?.status).toBe('success');
+    expect(a1?.durationMs).toBe(6000);
+    // 空终帧不产生新气泡/事件，文本不丢
+    expect(texts).toHaveLength(3);
+    expect(t2?.text).toBe('再想');
+    expect(a1?.text).toBe('正文');
+  });
+
+  it('段结束空终帧重放两次幂等，不回滚已 success 的段', () => {
+    const { result } = renderHook(() => useTrajectoryRecorder());
+    act(() => {
+      result.current.ingest({ kind: 'assistant_delta', event: { message_id: 'a1', delta: '正文', elapsed_ms: 20 } });
+      result.current.ingest({ kind: 'assistant_delta', event: { message_id: 'a1', delta: '', final: true, elapsed_ms: 6000 } });
+      result.current.ingest({ kind: 'assistant_delta', event: { message_id: 'a1', delta: '', final: true, elapsed_ms: 6000 } });
+    });
+    const a1 = result.current.events.find((e) => e.type === 'assistant');
+    expect(a1?.status).toBe('success');
+    expect(a1?.durationMs).toBe(6000);
+    expect(result.current.events.filter((e) => e.type === 'assistant')).toHaveLength(1);
+  });
 });
 
 describe('useTrajectoryRecorder 幂等', () => {

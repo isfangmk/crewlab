@@ -555,6 +555,8 @@ export type AssistantDeltaStreamEvent = {
   message_id: string;
   delta: string;
   partial?: boolean;
+  /** 该段流入结束的空终帧（delta=""）：前端据此按段收口状态，不必等整轮 done。 */
+  final?: boolean;
   /** 自该气泡首帧起的真实流入时长（ms），后端 monotonic 计时。 */
   elapsed_ms?: number;
 };

@@ -88,8 +88,21 @@ function ingestDelta(
   e: Extract<ChatTurnAction, { kind: 'thinking_delta' | 'assistant_delta' }>['event'],
   type: 'thinking' | 'assistant',
 ): LedgerState {
-  if (!e.message_id || typeof e.delta !== 'string') return s;
+  if (!e.message_id) return s;
   const key = `msg:${e.message_id}`;
+  // 段流入结束空终帧（delta=""、final=true）：不追加文本，按段收口为 success，
+  // 耗时定格在该帧 elapsed_ms。这样不必等整轮 done，多工具回合中途也不残留进行中。
+  if (e.final === true && e.delta === '') {
+    return upsert(s, {
+      key, id: e.message_id, ts: s.msgStart[key] ?? nextTs(s), wallTime: wall(),
+      type, status: 'success', durationMs: e.elapsed_ms, messageId: e.message_id,
+    }, (cur) => ({
+      ...cur,
+      status: 'success',
+      durationMs: e.elapsed_ms ?? cur.durationMs,
+    }));
+  }
+  if (typeof e.delta !== 'string' || e.delta === '') return s;
   const ts = s.msgStart[key] ?? nextTs(s);
   const msgStart = { ...s.msgStart, [key]: ts };
   const created: TrajectoryEvent = {

@@ -147,7 +147,22 @@ def _answer_delta_frame(buf: _TurnBuffer, text: str, *, is_partial: bool) -> Sse
     if text == "":
         return None
     if not is_partial and buf.final_partial_seen:
-        return None
+        # ADK 终包是已推 partial 的整段回放，文本不能重复下发；
+        # 但仍需发一个 delta="" 的空终帧，作为「本段流入结束」信号——
+        # 否则前端轨迹不知道何段结束，只能等整轮 done 才收口，
+        # 多工具回合 done 来得很晚，流式中途会长期残留「进行中」。
+        return SseFrame(
+            event="assistant_delta",
+            data={
+                "message_id": buf.assistant_message_id,
+                "delta": "",
+                "partial": False,
+                "final": True,
+                "elapsed_ms": round((time.monotonic() - buf.answer_started_at) * 1000)
+                if buf.answer_started_at is not None
+                else 0,
+            },
+        )
     if is_partial:
         buf.final_partial_seen = True
     buf.answer_streamed_in_bubble = True
@@ -178,7 +193,20 @@ def _thought_delta_frame(
     if text == "" or not thinking_enabled:
         return None
     if not is_partial and buf.final_thought_partial_seen:
-        return None
+        # 同正文：终包整段回放文本丢弃，但发 delta="" 空终帧通知前端本段流入结束，
+        # 让轨迹账本按段收口，不必等到整轮 done。
+        return SseFrame(
+            event="thinking_delta",
+            data={
+                "message_id": buf.thinking_message_id,
+                "delta": "",
+                "partial": False,
+                "final": True,
+                "elapsed_ms": round((time.monotonic() - buf.thinking_started_at) * 1000)
+                if buf.thinking_started_at is not None
+                else 0,
+            },
+        )
     if is_partial:
         buf.final_thought_partial_seen = True
     now = time.monotonic()
