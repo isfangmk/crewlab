@@ -11,8 +11,6 @@ import { NODE_STATUS_META } from '@/lib/taskGraphStatus';
 const TONE_STYLE: Record<string, string> = {
   ok: 'fill:#0f7a5a,stroke:#0b5c43,color:#ffffff,stroke-width:1.5px',
   info: 'fill:#15698a,stroke:#0f506a,color:#ffffff,stroke-width:1.5px',
-  // 运行中 = 品牌紫，与 StatusPill 的 accent 语义一致；深色紫底保证白字可读。
-  accent: 'fill:#5b3fd6,stroke:#4329a8,color:#ffffff,stroke-width:2px',
   warn: 'fill:#9a6708,stroke:#754d06,color:#ffffff,stroke-width:1.5px',
   danger: 'fill:#b3261e,stroke:#8a1d17,color:#ffffff,stroke-width:1.5px',
   neutral: 'fill:#4b5563,stroke:#374151,color:#ffffff,stroke-width:1.5px',

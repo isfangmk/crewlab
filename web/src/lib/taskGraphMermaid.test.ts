@@ -61,7 +61,7 @@ describe('buildMermaidGraph', () => {
       node('D', 'pending'),
     ]);
     expect(text).toContain('style A fill:#0f7a5a'); // ok 绿
-    expect(text).toContain('style B fill:#5b3fd6'); // running = accent 品牌紫（曾漏配回落成灰）
+    expect(text).toContain('style B fill:#15698a'); // info 蓝
     expect(text).toContain('style C fill:#b3261e'); // danger 红
     expect(text).toContain('style D fill:#4b5563'); // neutral 灰
   });
