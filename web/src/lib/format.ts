@@ -48,6 +48,16 @@ export function formatDateTimeLocal(value: string): string {
   return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+/**
+ * 耗时展示统一口径：<1s 用毫秒，≥1s 用秒且保留一位小数。
+ * 对话气泡与运行轨迹账本共用，避免两处各自实现导致小数位漂移。
+ */
+export function formatDurationMs(ms: number | null | undefined): string {
+  if (ms == null || Number.isNaN(ms)) return '';
+  if (ms < 1000) return `${ms}ms`;
+  return `${(ms / 1000).toFixed(1)}s`;
+}
+
 export function formatNumber(n: number): string {
   if (Number.isNaN(n)) {
     throw new Error('非法数字');

@@ -109,12 +109,8 @@ export function buildTimelineBars(events: TrajectoryEvent[]): TimelineBar[] {
 /** 全瞬时事件时给时间轴一个人为跨度，避免 span=1 把条全挤在最左。 */
 const STEP_FALLBACK = 400;
 
-/** 毫秒耗时展示：<1s 显示 ms，否则显示 s（最多两位小数）。 */
-export function formatDuration(ms: number | undefined): string {
-  if (ms == null) return '';
-  if (ms < 1000) return `${ms}ms`;
-  return `${(ms / 1000).toFixed(2)}s`;
-}
+/** 毫秒耗时展示：与对话侧同一口径（<1s 用 ms，否则秒保留一位小数）。 */
+export { formatDurationMs as formatDuration } from '@/lib/format';
 
 /** 事件真实发生时间展示：YYYY/MM/DD HH:MM:SS（本地时区）。 */
 export function formatTimestamp(e: TrajectoryEvent): string {

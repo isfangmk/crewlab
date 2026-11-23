@@ -104,10 +104,12 @@ describe('buildTimelineBars', () => {
 });
 
 describe('formatDuration / kindLabel', () => {
-  it('耗时 <1s 显示 ms，否则显示 s', () => {
+  it('耗时 <1s 显示 ms，否则秒保留一位小数（与对话侧一致）', () => {
     expect(formatDuration(undefined)).toBe('');
     expect(formatDuration(500)).toBe('500ms');
-    expect(formatDuration(2500)).toBe('2.50s');
+    expect(formatDuration(1000)).toBe('1.0s');
+    expect(formatDuration(2500)).toBe('2.5s');
+    expect(formatDuration(10310)).toBe('10.3s');
   });
 
   it('徽章标签：工具用名称，其余用类型', () => {

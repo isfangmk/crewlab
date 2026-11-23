@@ -30,6 +30,7 @@ import { parseFollowups } from '@/lib/followups';
 import { segmentBodyWithCharts } from '@/lib/chartAnchors';
 import { escapeRangeTildes } from '@/lib/escapeRangeTildes';
 import { useI18n } from '@/i18n/locale';
+import { formatDurationMs } from '@/lib/format';
 import { useTimeout } from '@/lib/useTimeout';
 import { Button, Chip, ChoiceChip, CodeBlock, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Label, RowActionIcon, StatusPill, Textarea } from '@/components/ui';
 import { Modal } from '@/components/Modal';
@@ -567,7 +568,7 @@ function AssistantBubble({ message, onConfirmConfigDraft, followupsActive, onUse
           }
         >
           {stats?.duration_ms !== undefined && (
-            <span>{tr(`耗时 ${formatDuration(stats.duration_ms)}`, formatDuration(stats.duration_ms))}</span>
+            <span>{tr(`耗时 ${formatDurationMs(stats.duration_ms)}`, formatDurationMs(stats.duration_ms))}</span>
           )}
           {stats?.duration_ms !== undefined && (stats.prompt_tokens !== undefined || stats.completion_tokens !== undefined) && <span>·</span>}
           {stats?.prompt_tokens !== undefined && stats.completion_tokens !== undefined ? (
@@ -733,7 +734,7 @@ function ToolCallSummaryBlock({
         )}
         <span className="ml-auto flex items-center gap-2 text-[11px] text-zinc-500">
           {typeof call.duration_ms === 'number' && call.duration_ms > 0 && (
-            <span>{formatDuration(call.duration_ms)}</span>
+            <span>{formatDurationMs(call.duration_ms)}</span>
           )}
           {status === 'unknown' && <StatusPill tone="neutral" label={tr('状态未知', 'Status unknown')} />}
           {isPending && <StatusPill tone="info" pulse label={tr('运行中', 'Running')} />}
@@ -976,11 +977,6 @@ function argSummary(args: unknown): string {
 
 function truncate(s: string, n: number): string {
   return s.length > n ? s.slice(0, n - 1) + '…' : s;
-}
-
-function formatDuration(ms: number): string {
-  if (ms < 1000) return `${ms}ms`;
-  return `${(ms / 1000).toFixed(1)}s`;
 }
 
 // --- 行内审批卡 ---
