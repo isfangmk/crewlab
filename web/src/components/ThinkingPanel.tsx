@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Brain, ChevronDown } from 'lucide-react';
 import type { ChatMessage } from '@/api/chat';
 import { cn } from '@/lib/cn';
+import { secondsOneDecimal } from '@/lib/format';
 import { useI18n } from '@/i18n/locale';
 
 const AUTO_CLOSE_MS = 1000;
@@ -60,7 +61,7 @@ export function ThinkingPanel({
   const durationLabel = hasDuration
     ? (thinkingDurationMs! < 1000
         ? tr(`思考了 ${thinkingDurationMs} 毫秒`, `Thought for ${thinkingDurationMs} ms`)
-        : tr(`思考了 ${(thinkingDurationMs! / 1000).toFixed(1)} 秒`, `Thought for ${(thinkingDurationMs! / 1000).toFixed(1)} seconds`))
+        : tr(`思考了 ${secondsOneDecimal(thinkingDurationMs!)} 秒`, `Thought for ${secondsOneDecimal(thinkingDurationMs!)} seconds`))
     : tr('已思考片刻', 'Thought for a few seconds');
   const label = pending ? tr('思考中…', 'Thinking…') : durationLabel;
 

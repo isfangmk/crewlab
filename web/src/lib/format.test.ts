@@ -3,7 +3,7 @@
  * 对话气泡与运行轨迹账本共用此函数，确保两侧展示一致。
  */
 import { describe, expect, it } from 'vitest';
-import { formatDurationMs } from './format';
+import { formatDurationMs, secondsOneDecimal } from './format';
 
 describe('formatDurationMs', () => {
   it('空值与非法值不显示', () => {
@@ -23,5 +23,11 @@ describe('formatDurationMs', () => {
     expect(formatDurationMs(2500)).toBe('2.5s');
     expect(formatDurationMs(10310)).toBe('10.3s');
     expect(formatDurationMs(46900)).toBe('46.9s');
+  });
+
+  it('secondsOneDecimal 供句子复用，与 formatDurationMs 同一小数口径', () => {
+    expect(secondsOneDecimal(10310)).toBe('10.3');
+    expect(secondsOneDecimal(2453)).toBe('2.5');
+    expect(secondsOneDecimal(1000)).toBe('1.0');
   });
 });

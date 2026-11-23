@@ -77,6 +77,14 @@ def _tool_start(cid: str) -> SseFrame:
     })
 
 
+def _final(mid: str, event: str, elapsed_ms: int) -> SseFrame:
+    """段结束帧（delta=""、final=true）：与 stream_bridge 终包去重产物同形状。"""
+    return SseFrame(event=event, data={
+        "message_id": mid, "delta": "", "partial": False,
+        "final": True, "elapsed_ms": elapsed_ms,
+    })
+
+
 def _tool_end(cid: str) -> SseFrame:
     return SseFrame(event="tool_end", data={
         "tool_call_id": cid, "name": "query_metric", "status": "success",
@@ -262,4 +270,60 @@ async def test_error_frame_also_carries_snapshot() -> None:
     snapshot = err_frames[0].data.get("messages")
     assert isinstance(snapshot, list)
     assert [m["id"] for m in snapshot] == [r.id for r in rows]
+
+
+@pytest.mark.asyncio
+async def test_segment_end_frame_keeps_terminal_stats_and_no_empty_row() -> None:
+    """段结束帧不得打断落库：终态统计挂载、思考耗时定格、无空行。
+
+    根因回归：段结束帧（delta=""、final=true）此前触发 _flush_all，清空
+    _current_assistant_key 归属指针，done 帧的 duration_ms/token 挂不上任何
+    正文行 → 刷新后统计丢失。段结束是纯控制信号，落库统一由 done 收口。
+    """
+    import json
+
+    frames = [
+        _think("t1", "思考中", 719),
+        _final("t1", "thinking_delta", 2453),
+        _delta("m1", "正文"),
+        _final("m1", "assistant_delta", 6000),
+        SseFrame(event="done", data={
+            "duration_ms": 6000, "usage": {"total_tokens": 42},
+        }),
+    ]
+    rows, out = await _replay(frames, "segfinal")
+
+    by_kind = {r.kind: r for r in rows}
+    # 无空行：思考段与正文各一条，内容完整
+    assert by_kind["thinking"].content == "思考中"
+    assert by_kind["message"].content == "正文"
+    # 终态统计挂在正文行，思考耗时取段结束帧定格值（非末个 partial）
+    assert json.loads(by_kind["message"].stats_json or "{}") == {
+        "duration_ms": 6000, "total_tokens": 42,
+    }
+    assert json.loads(by_kind["thinking"].stats_json or "{}") == {
+        "thinking_duration_ms": 2453,
+    }
+    # 段结束帧回写权威分段 key（此处无重名，即原 id）
+    finals = [f for f in out if f.event in ("thinking_delta", "assistant_delta")
+              and f.data.get("final") is True]
+    assert [f.data["message_id"] for f in finals] == ["t1", "m1"]
+
+
+@pytest.mark.asyncio
+async def test_segment_end_frame_rewrites_suffixed_segment_key() -> None:
+    """重名分段（~2）时，段结束帧回写落库 key 而非原始 base id。"""
+    frames = [
+        _delta("m1", "第一段"),
+        SseFrame(event="tool_start", data={"tool_call_id": "c1", "name": "q", "status": "pending", "arguments": {}}),
+        _delta("m1", "第二段"),  # m1 已落库 → _buffer_delta 生成 m1~2
+        _final("m1", "assistant_delta", 3000),
+        SseFrame(event="done", data={"duration_ms": 3000}),
+    ]
+    rows, out = await _replay(frames, "segsuffix")
+
+    assert {r.id for r in rows if r.kind == "message"} == {"m1", "m1~2"}
+    finals = [f for f in out if f.event == "assistant_delta" and f.data.get("final")]
+    assert len(finals) == 1
+    assert finals[0].data["message_id"] == "m1~2"
 

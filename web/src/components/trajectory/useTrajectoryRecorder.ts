@@ -6,10 +6,10 @@
  * 去重真相源 knownKeys 也在 reducer 里，实时与 seed 共用同一份。
  */
 import { useCallback, useState } from 'react';
-import type { ChatMessage } from '@/api/chat';
+import type { ChatMessage, PostMessageResponse } from '@/api/chat';
 import type { ChatTurnAction } from '@/api/chat';
 import {
-  emptyLedger, ingestLedger, rebuildLedger,
+  doneInfoFromReply, emptyLedger, ingestLedger, rebuildLedger,
   type LedgerState,
 } from './trajectoryIngest';
 
@@ -22,9 +22,25 @@ export function useTrajectoryRecorder() {
 
   const reset = useCallback(() => setLedger(emptyLedger()), []);
 
-  /** 权威快照一次性重建：done 帧 / getMessages wire 同款输入。 */
-  const rebuild = useCallback((messages: ChatMessage[]) => {
-    setLedger(rebuildLedger(messages));
+  /**
+   * 权威快照一次性重建。reply 来自 done 帧：done 行的耗时/时戳从它派生；
+   * 纯 refetch 无 reply 时从当前账本已有的 done 行继承，避免重建丢失。
+   */
+  const rebuild = useCallback((
+    messages: ChatMessage[],
+    reply?: PostMessageResponse | null,
+  ) => {
+    setLedger((prev) => {
+      const info = reply != null
+        ? doneInfoFromReply(reply)
+        : (() => {
+            const done = prev.events.find((e) => e.key === 'done');
+            return done
+              ? { durationMs: done.durationMs, wallTime: done.wallTime }
+              : undefined;
+          })();
+      return rebuildLedger(messages, info);
+    });
   }, []);
 
   return {

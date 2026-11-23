@@ -3,6 +3,7 @@
  * 三页签与原型一致；token 与耗时放这里，不进主账本。
  */
 import { useEffect, useState } from 'react';
+import { formatDurationMs } from '@/lib/format';
 import type { TrajectoryEvent } from './trajectoryTypes';
 import { kindLabel } from './trajectoryTypes';
 
@@ -49,7 +50,7 @@ export function TrajectoryInspector({ event, onClose, t }: Props) {
         </div>
         <div className="traj-insp-id">
           {event.id}
-          {event.durationMs != null ? ` · ${event.durationMs}ms` : ''}
+          {event.durationMs != null ? ` · ${formatDurationMs(event.durationMs)}` : ''}
           {event.messageId ? ` · ${event.messageId}` : ''}
         </div>
       </div>
@@ -87,7 +88,7 @@ export function TrajectoryInspector({ event, onClose, t }: Props) {
             {event.durationMs != null && (
               <>
                 <div className="traj-kv-k">{t('耗时', 'Duration')}</div>
-                <div className="traj-kv-v traj-mono">{event.durationMs}ms</div>
+                <div className="traj-kv-v traj-mono">{formatDurationMs(event.durationMs)}</div>
               </>
             )}
             {event.startedAt && (

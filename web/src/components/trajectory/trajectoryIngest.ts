@@ -22,12 +22,14 @@ export type LedgerState = {
   seq: number;
   /** 每个消息段首帧的序号：delta 条宽从这里起算。 */
   msgStart: Record<string, number>;
+  /** 已收口的段 key：段结束单调不可逆，迟到的 partial 不得把 success 改回 running。 */
+  finalizedKeys: Set<string>;
   /** 唯一去重真相源：所有输入路径共用。 */
   knownKeys: Set<string>;
 };
 
 export function emptyLedger(): LedgerState {
-  return { events: [], seq: 0, msgStart: {}, knownKeys: new Set() };
+  return { events: [], seq: 0, msgStart: {}, finalizedKeys: new Set(), knownKeys: new Set() };
 }
 
 /** 真实发生时间：服务端时戳优先，否则取接收时刻。 */
@@ -63,10 +65,16 @@ function upsert(
   return { ...s, events: [...s.events, e], knownKeys };
 }
 
-/** 流入中文本（思考/正文）终态收口：只改 running 的，历史 success 不误伤。 */
+/** 流入中文本（思考/正文）终态收口：只改 running 的，历史 success 不误伤。
+ * 同时把所有文本段登记为已收口，回合终结后迟到的 partial 不得再改状态。 */
 function finalizeText(s: LedgerState, status: 'success' | 'error'): LedgerState {
+  const finalizedKeys = new Set(s.finalizedKeys);
+  for (const e of s.events) {
+    if (e.type === 'thinking' || e.type === 'assistant') finalizedKeys.add(e.key);
+  }
   return {
     ...s,
+    finalizedKeys,
     events: s.events.map((e) =>
       (e.type === 'thinking' || e.type === 'assistant') && e.status === 'running'
         ? { ...e, status }
@@ -90,31 +98,49 @@ function ingestDelta(
 ): LedgerState {
   if (!e.message_id) return s;
   const key = `msg:${e.message_id}`;
-  // 段流入结束空终帧（delta=""、final=true）：不追加文本，按段收口为 success，
-  // 耗时定格在该帧 elapsed_ms。这样不必等整轮 done，多工具回合中途也不残留进行中。
+  // 段结束帧（delta=""、final=true）：不追加文本，按段收口为 success，
+  // 耗时定格在该帧 elapsed_ms。登记 finalizedKeys 使收口单调不可逆——
+  // SSE 重连/跨标签回放可能送来迟到的 partial，不得把已收口段改回 running。
   if (e.final === true && e.delta === '') {
-    return upsert(s, {
-      key, id: e.message_id, ts: s.msgStart[key] ?? nextTs(s), wallTime: wall(),
-      type, status: 'success', durationMs: e.elapsed_ms, messageId: e.message_id,
-    }, (cur) => ({
-      ...cur,
-      status: 'success',
-      durationMs: e.elapsed_ms ?? cur.durationMs,
-    }));
+    // 与 partial 同源登记 msgStart：终帧先到（重放场景）也能锚定同一时间轴位置。
+    const ts = s.msgStart[key] ?? nextTs(s);
+    const msgStart = { ...s.msgStart, [key]: ts };
+    const finalizedKeys = new Set(s.finalizedKeys);
+    finalizedKeys.add(key);
+    return upsert(
+      { ...s, msgStart, finalizedKeys },
+      {
+        key, id: e.message_id, ts, wallTime: wall(),
+        type, status: 'success', durationMs: e.elapsed_ms, messageId: e.message_id,
+      },
+      (cur) => ({
+        ...cur,
+        status: 'success',
+        durationMs: e.elapsed_ms ?? cur.durationMs,
+      }),
+    );
   }
   if (typeof e.delta !== 'string' || e.delta === '') return s;
   const ts = s.msgStart[key] ?? nextTs(s);
   const msgStart = { ...s.msgStart, [key]: ts };
+  // 已收口段收到迟到 partial：只补文本/刷新耗时，保持 success 与已锚定的 ts 不变。
+  const finalized = s.finalizedKeys.has(key);
   const created: TrajectoryEvent = {
-    key, id: e.message_id, ts, wallTime: wall(), type, status: 'running',
+    key, id: e.message_id, ts, wallTime: wall(), type,
+    status: finalized ? 'success' : 'running',
     durationMs: e.elapsed_ms, text: e.delta, messageId: e.message_id,
   };
   return upsert(
     { ...s, msgStart },
     created,
     (cur) => ({
-      ...cur, type, status: 'running', durationMs: e.elapsed_ms ?? cur.durationMs,
-      text: `${cur.text ?? ''}${e.delta}`, ts,
+      ...cur,
+      type,
+      status: finalized ? 'success' : 'running',
+      // 已收口段的耗时定格，不被迟到 partial 的更小 elapsed_ms 覆盖。
+      durationMs: finalized ? cur.durationMs : (e.elapsed_ms ?? cur.durationMs),
+      text: `${cur.text ?? ''}${e.delta}`,
+      ts: finalized ? cur.ts : ts,
     }),
   );
 }
@@ -170,11 +196,28 @@ function ingestDone(s: LedgerState, a: Extract<ChatTurnAction, { kind: 'done' }>
   });
 }
 
+/** done 行的权威信息：只能来自 done 帧 reply，快照 messages 里没有这一行。 */
+export type DoneInfo = { durationMs?: number; wallTime?: number };
+
+/** 从 done reply 派生 done 行信息；时戳取快照末条消息（done 帧 created_at 为空壳）。 */
+export function doneInfoFromReply(
+  reply: { duration_ms?: number | null; messages?: ChatMessage[] } | null | undefined,
+): DoneInfo | undefined {
+  if (!reply) return undefined;
+  const found = [...(reply.messages ?? [])].reverse().find((m) => m.created_at);
+  const wallTime = found?.created_at ? Date.parse(found.created_at) : undefined;
+  return {
+    durationMs: reply.duration_ms ?? undefined,
+    wallTime: wallTime != null && !Number.isNaN(wallTime) ? wallTime : undefined,
+  };
+}
+
 /**
  * 权威快照重建：done 帧 / getMessages 返回的同款 wire 列表，一次性重建整本账本。
- * 这样实时收口与刷新回放得到完全一致的事件集，彻底消除暂态重复。
+ * doneInfo 由调用方从 done 帧 reply 传入；无 reply 的纯 refetch 由 hook 层继承
+ * 当前账本已有的 done 行信息，rebuild 自身绝不伪造缺失的耗时/时戳。
  */
-export function rebuildLedger(messages: ChatMessage[]): LedgerState {
+export function rebuildLedger(messages: ChatMessage[], doneInfo?: DoneInfo): LedgerState {
   let s = emptyLedger();
   for (const m of messages) {
     if (m.role === 'user' && m.id) {
@@ -200,21 +243,33 @@ export function rebuildLedger(messages: ChatMessage[]): LedgerState {
     }
     if (m.role === 'assistant' && m.id) {
       const type = m.kind === 'thinking' ? 'thinking' : 'assistant';
+      // 快照里的消息均已落库、流入结束：显式 success 并登记单调收口，
+      // 迟到的实时 partial 重放不得把它们改回 running。
+      const key = `msg:${m.id}`;
+      s = {
+        ...s,
+        finalizedKeys: new Set(s.finalizedKeys).add(key),
+      };
       s = upsert(s, {
-        key: `msg:${m.id}`, id: m.id, ts: nextTs(s), wallTime: wall(m.created_at), type,
-        // 历史消息已落库、流入结束，显式 success，不显示进行中。
+        key, id: m.id, ts: nextTs(s), wallTime: wall(m.created_at), type,
         status: 'success',
-        // 思考耗时从落库 stats 恢复（刷新后仍有值）；无数据留空，不造假。
-        durationMs: type === 'thinking' ? m.stats?.thinking_duration_ms : undefined,
+        // 耗时从落库 stats 恢复（刷新后仍有值）；思考与正文各取对应字段，无数据留空不造假。
+        durationMs: type === 'thinking'
+          ? m.stats?.thinking_duration_ms
+          : m.stats?.duration_ms,
         text: m.content, messageId: m.id,
       });
     }
   }
-  // 快照里没有 done 消息行，但账本需要它标记「本轮已完成」：
-  // 补一个固定 key 的 done 事件，与实时 ingest 的 done 同 key 保持幂等。
+  // 快照里没有 done 消息行：done 行由调用方传入的 reply 信息重建，
+  // 与实时 ingestDone 的 wallTime/duration 完全同源，避免「完成」丢耗时/回到 1970。
   if (messages.length > 0) {
     s = upsert(s, {
-      key: 'done', id: 'done', ts: nextTs(s), type: 'done', status: 'success', text: '完成',
+      key: 'done', id: 'done', ts: nextTs(s),
+      wallTime: doneInfo?.wallTime ?? undefined,
+      type: 'done', status: 'success',
+      text: doneInfo?.durationMs != null ? `完成 · ${doneInfo.durationMs}ms` : '完成',
+      durationMs: doneInfo?.durationMs,
     });
   }
   return s;

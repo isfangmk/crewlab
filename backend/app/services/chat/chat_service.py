@@ -1426,6 +1426,9 @@ class AdkFramePersister:
         # 否则前端拿无后缀的 buf id 找不到落库气泡（stats 挂错/丢失）。
         self._last_persisted_assistant_key: str | None = None
         self._thinking_segments: dict[str, list[str]] = {}
+        # 当前正在缓冲的思考段 key（含 ~N），与 _current_assistant_key 对称；
+        # 思考段结束帧据此回写权威分段 id，不再从已落库集合里猜。
+        self._current_thinking_key: str | None = None
         self._current_thinking_id: str | None = None
         # 每段思考最后一个 elapsed_ms（后端 monotonic，与轨迹账本同口径），按落库
         # segment_key 存（含 ~N），flush 时写进 thinking 行的 stats_json。
@@ -1434,6 +1437,9 @@ class AdkFramePersister:
         self._segment_order: list[tuple[str, str]] = []
         # 已落库的行 id：同一 message_id 跨边界再到达时换后缀行，防主键撞车丢文本
         self._written_ids: set[str] = set()
+        # base id → 最近落库的分段 key（含 ~N）。段结束帧到达时该段可能已被
+        # 工具边界 flush，据此确定回写权威 key，不从无序集合里猜。
+        self._last_flushed_key_by_base: dict[str, str] = {}
         # 本回合实际使用的模型上下文；审批恢复必须沿用它
         self._turn_context: dict | None = turn_context
         # 插话打断：done 帧带 interrupted 时打标记；同时持有 abort_signal 供段落提前
@@ -1577,6 +1583,9 @@ class AdkFramePersister:
             len(content),
         )
         self._written_ids.add(message_id)
+        # 记录 base id → 最近落库 key，供段结束帧（可能晚于工具边界 flush）确定回写。
+        # 分段 key 形如 base 或 base~N，split 取 base 即原始 message_id。
+        self._last_flushed_key_by_base[message_id.split("~", 1)[0]] = message_id
         if kind == "message":
             # 记住最后落库的正文分段 key，done 帧据此对齐 assistant_message.id
             self._last_persisted_assistant_key = message_id
@@ -1611,6 +1620,7 @@ class AdkFramePersister:
         self._current_assistant_id = None
         self._current_assistant_key = None
         self._current_thinking_id = None
+        self._current_thinking_key = None
         for kind, message_id in order:
             await self._flush_segment(
                 kind,
@@ -1800,11 +1810,15 @@ class AdkFramePersister:
             if not isinstance(delta, str):
                 raise TypeError("assistant_delta.delta 必须是 str")
             if delta == "" and frame.data.get("final") is True:
-                # 段流入结束空帧（stream_bridge 终包去重后补发）：文本为空，
-                # 只把当前段 flush 落库（含统计），不缓冲空串、不建空行；
-                # 透传时写回落库分段 key，前端据此按段收口。
-                seg_key = self._current_assistant_key or message_id
-                await self._flush_all()
+                # 段结束帧（delta=""、final=true）是纯控制信号：只把权威落库分段 key
+                # 回写给前端按段收口，不触发落库。落库统一由 done/error 与段切换时的
+                # _flush_all 负责——终态统计依赖 _current_assistant_key，若在此处提前
+                # flush 会把统计归属指针清空，导致正文耗时/token 丢失。
+                # 段可能已被工具边界的 flush 落库（此时缓冲 key 已清空），
+                # 用 base id 查最近落库 key——确定映射，不从无序集合猜。
+                seg_key = self._current_assistant_key or self._last_flushed_key_by_base.get(message_id)
+                if seg_key is None:
+                    raise ValueError(f"assistant 段结束帧无对应段 message_id={message_id}")
                 return SseFrame(
                     event=frame.event,
                     data={**frame.data, "message_id": seg_key},
@@ -1839,20 +1853,16 @@ class AdkFramePersister:
             if not isinstance(delta, str):
                 raise TypeError("thinking_delta.delta 必须是 str")
             if delta == "" and frame.data.get("final") is True:
-                # 段流入结束空帧：记录末帧 elapsed_ms 后 flush 落库（stats 定格），
-                # 不缓冲空串、不建空行；透传时写回落库分段 key，前端据此按段收口。
+                # 同正文：段结束帧只回写权威分段 key，不触发落库（统计由终态统一收口）。
+                # 段可能已被工具边界 flush，用 base id 查最近落库 key（确定映射）。
+                seg_key = self._current_thinking_key or self._last_flushed_key_by_base.get(message_id)
+                if seg_key is None:
+                    raise ValueError(f"思考段结束帧无对应段 message_id={message_id}")
+                # 思考耗时以本帧 elapsed_ms 定格（比末个 partial 更准）；仅在段仍缓冲
+                # 时有效——已 flush 的段统计已落库，不重复写。
                 elapsed_ms = frame.data.get("elapsed_ms")
-                # 终帧带原始 base id，落库段可能是 t1/t1~2（带后缀）。
-                # 未 flush 的当前段缓冲 key 是权威（此刻还在 _thinking_segments），
-                # 找不到再退回已落库的最末 key。
-                candidates = [
-                    k for k in list(self._thinking_segments) + list(self._written_ids)
-                    if k == message_id or k.startswith(f"{message_id}~")
-                ]
-                seg_key = candidates[0] if candidates else message_id
-                if isinstance(elapsed_ms, int):
+                if isinstance(elapsed_ms, int) and self._current_thinking_key is not None:
                     self._thinking_elapsed_ms[seg_key] = elapsed_ms
-                await self._flush_all()
                 return SseFrame(
                     event=frame.event,
                     data={**frame.data, "message_id": seg_key},
@@ -1861,6 +1871,7 @@ class AdkFramePersister:
                 await self._flush_all()
                 self._current_thinking_id = message_id
             segment_key = self._buffer_delta("thinking", message_id, delta)
+            self._current_thinking_key = segment_key
             # 记录本段末帧 elapsed_ms（后端 monotonic，与轨迹账本同口径），
             # flush 时写进 thinking 行 stats_json，供刷新后 seed 恢复 recorder。
             elapsed_ms = frame.data.get("elapsed_ms")

@@ -49,13 +49,19 @@ export function formatDateTimeLocal(value: string): string {
 }
 
 /**
- * 耗时展示统一口径：<1s 用毫秒，≥1s 用秒且保留一位小数。
+ * 耗时展示统一口径：<1s 用毫秒，≥1s 秒保留一位小数。
  * 对话气泡与运行轨迹账本共用，避免两处各自实现导致小数位漂移。
  */
+
+/** 秒部分保留一位小数（如 10310ms → "10.3"），供"思考了 X 秒"等句子复用。 */
+export function secondsOneDecimal(ms: number): string {
+  return (ms / 1000).toFixed(1);
+}
+
 export function formatDurationMs(ms: number | null | undefined): string {
   if (ms == null || Number.isNaN(ms)) return '';
   if (ms < 1000) return `${ms}ms`;
-  return `${(ms / 1000).toFixed(1)}s`;
+  return `${secondsOneDecimal(ms)}s`;
 }
 
 export function formatNumber(n: number): string {

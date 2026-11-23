@@ -61,7 +61,7 @@ describe('useTrajectoryRecorder 去重', () => {
     const { result } = renderHook(() => useTrajectoryRecorder());
     act(() => {
       result.current.rebuild([
-        { id: 'a1', role: 'assistant', kind: 'message', content: '正文' },
+        { id: 'a1', role: 'assistant', kind: 'message', content: '正文', stats: { duration_ms: 6000 } },
         { id: 't1', role: 'assistant', kind: 'thinking', content: '思考', stats: { thinking_duration_ms: 2453 } },
       ]);
     });
@@ -69,6 +69,33 @@ describe('useTrajectoryRecorder 去重', () => {
     expect(texts).toHaveLength(2);
     expect(texts.every((e) => e.status === 'success')).toBe(true);
     expect(texts.find((e) => e.type === 'thinking')?.durationMs).toBe(2453);
+    // 正文耗时也从落库 stats 恢复，不再因 rebuild 变空
+    expect(texts.find((e) => e.type === 'assistant')?.durationMs).toBe(6000);
+  });
+
+  it('done 快照重建从 reply 派生 done 行耗时与时戳，不回退为 1970', () => {
+    const { result } = renderHook(() => useTrajectoryRecorder());
+    const created = '2026-11-23T02:00:00.000Z';
+    act(() => {
+      result.current.rebuild(
+        [
+          { id: 'a1', role: 'assistant', kind: 'message', content: '正文' },
+          { id: 'u1', role: 'user', content: '问题', created_at: created },
+        ],
+        {
+          ...doneReply,
+          duration_ms: 6000,
+          messages: [
+            { id: 'u1', role: 'user', content: '问题', created_at: created },
+            { id: 'a1', role: 'assistant', kind: 'message', content: '正文' },
+          ],
+        },
+      );
+    });
+    const done = result.current.events.find((e) => e.key === 'done');
+    expect(done?.durationMs).toBe(6000);
+    expect(done?.text).toBe('完成 · 6000ms');
+    expect(done?.wallTime).toBe(Date.parse(created));
   });
 });
 
@@ -144,6 +171,22 @@ describe('useTrajectoryRecorder 文本流式耗时与状态', () => {
     const a1 = result.current.events.find((e) => e.type === 'assistant');
     expect(a1?.status).toBe('success');
     expect(a1?.durationMs).toBe(6000);
+    expect(result.current.events.filter((e) => e.type === 'assistant')).toHaveLength(1);
+  });
+
+  it('收口后迟到的 partial 只补文本，不把 success 改回 running、不搬动时间轴', () => {
+    const { result } = renderHook(() => useTrajectoryRecorder());
+    act(() => {
+      result.current.ingest({ kind: 'assistant_delta', event: { message_id: 'a1', delta: '正文', elapsed_ms: 20 } });
+      result.current.ingest({ kind: 'assistant_delta', event: { message_id: 'a1', delta: '', final: true, elapsed_ms: 6000 } });
+      // SSE 重连/跨标签回放送来终帧之前的 partial
+      result.current.ingest({ kind: 'assistant_delta', event: { message_id: 'a1', delta: '补字', elapsed_ms: 30 } });
+    });
+    const a1 = result.current.events.find((e) => e.type === 'assistant');
+    expect(a1?.status).toBe('success');
+    expect(a1?.text).toBe('正文补字');
+    expect(a1?.durationMs).toBe(6000);
+    // 只有一条事件，时间轴位置未被迟到 partial 搬动
     expect(result.current.events.filter((e) => e.type === 'assistant')).toHaveLength(1);
   });
 });

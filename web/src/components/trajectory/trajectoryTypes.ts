@@ -112,9 +112,11 @@ const STEP_FALLBACK = 400;
 /** 毫秒耗时展示：与对话侧同一口径（<1s 用 ms，否则秒保留一位小数）。 */
 export { formatDurationMs as formatDuration } from '@/lib/format';
 
-/** 事件真实发生时间展示：YYYY/MM/DD HH:MM:SS（本地时区）。 */
+/** 事件真实发生时间展示：YYYY/MM/DD HH:MM:SS（本地时区）；无时戳留空，不造假。 */
 export function formatTimestamp(e: TrajectoryEvent): string {
-  const d = new Date(e.wallTime ?? 0);
+  if (e.wallTime == null) return '';
+  const d = new Date(e.wallTime);
+  if (Number.isNaN(d.getTime())) return '';
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ` +
     `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
