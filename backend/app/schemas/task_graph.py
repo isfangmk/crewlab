@@ -16,9 +16,10 @@ from typing import Annotated, Literal, Union
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-# 节点局部 id：字母开头，字母/数字/下划线/短横线，最长 64。
-# 字母开头是为了与编排器注入的 start/end/join 保留 id 区分。
-_NODE_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
+from app.schemas.workflow import NODE_ID_PATTERN
+
+# 节点局部 id 与编排器 WorkflowNode 共用同一正则（见 workflow.NODE_ID_PATTERN）：
+# 两处口径必须一致，否则「草稿能建、执行时才炸」。
 # 节点指定助理的标识：与 UserAgent 命名规则同款（小写字母开头的标识）。
 _AGENT_ID_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
 
@@ -48,8 +49,8 @@ class TaskGraphNodeSpec(BaseModel):
     @classmethod
     def _validate_id(cls, value: str) -> str:
         node_id = value.strip()
-        if not _NODE_ID_RE.match(node_id):
-            raise ValueError(f"节点 id 不合法: {value!r}")
+        if NODE_ID_PATTERN.fullmatch(node_id) is None:
+            raise ValueError(f"节点 id 不合法: {value!r}（只能字母/下划线开头，字母/数字/下划线，最长 64）")
         if node_id.lower() in {item.lower() for item in _RESERVED_NODE_IDS}:
             raise ValueError(f"节点 id 是编排器保留字: {node_id}")
         return node_id

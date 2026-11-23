@@ -67,6 +67,14 @@ def test_graph_spec_validation() -> None:
     # 保留字被拒
     with pytest.raises(ValidationError):
         TaskGraphNodeSpec(id="start", target="x")
+    # 节点 id 口径必须与编排器 WorkflowNode 一致：连字符在草稿层就被拒，
+    # 不再出现「草稿能建、build_definition 时才炸」的静默失败。
+    with pytest.raises(ValidationError):
+        TaskGraphNodeSpec(id="alert-context", target="x")
+    # 合法 id 能一路构建成 DAG，不触发编排器校验错误
+    assert graph_builder.build_definition(
+        TaskGraphSpec(nodes=[TaskGraphNodeSpec(id="alert_context", target="x")])
+    )
     # 显式边合并进 depends_on
     spec = TaskGraphSpec(
         nodes=[
@@ -150,3 +158,67 @@ async def test_submit_and_update_graph_draft() -> None:
             )
         ).all()
         assert len(nodes) == 2
+
+
+async def test_fail_graph_closes_terminal_state_on_assembly_error() -> None:
+    """装配前置失败必须把图收口成 failed 并发布终态，不能静默卡在 running。"""
+    from app.models.task_graph import TaskGraphNode as NodeModel
+
+    session_id = f"tg-test-{uuid.uuid4().hex[:8]}"
+    graph_uid = ""
+    try:
+        async with SessionLocal() as db:
+            db.add(ChatSession(
+                id=session_id, title="失败收口测试", provider="test",
+                model="test", adk_user_id="tg-test-user",
+            ))
+            await db.commit()
+        budget = WorkerBudget(max_steps=3, timeout_seconds=30, token_budget=1000)
+        async with SessionLocal() as db:
+            graph = await task_graph_service.submit_graph(
+                db, session_id=session_id, spec=_mixed_spec(), budget=budget
+            )
+            graph.status = "running"
+            nodes = (
+                await db.scalars(select(NodeModel).where(NodeModel.graph_id == graph.id))
+            ).all()
+            for node in nodes:
+                if node.status in ("pending", "queued"):
+                    node.status = "running"
+            await db.commit()
+            graph_uid = graph.graph_uid
+
+        events: list[dict] = []
+
+        async def publish(event: dict) -> None:
+            events.append(event)
+
+        await task_graph_service._fail_graph(graph_uid, "任务图执行失败：非法节点 id", publish)
+
+        async with SessionLocal() as db:
+            g = (await db.scalars(
+                select(TaskGraphRun).where(TaskGraphRun.graph_uid == graph_uid)
+            )).first()
+            assert g is not None and g.status == "failed"
+            assert "非法节点 id" in g.error
+            ns = (
+                await db.scalars(select(NodeModel).where(NodeModel.graph_id == g.id))
+            ).all()
+            assert all(n.status == "failed" and n.error for n in ns)
+        assert any(e["event"] == "graph_updated" and e["status"] == "failed" for e in events)
+        assert any(e["event"] == "graph_finished" and e["status"] == "failed" for e in events)
+    finally:
+        if graph_uid:
+            async with SessionLocal() as db:
+                g = (await db.scalars(
+                    select(TaskGraphRun).where(TaskGraphRun.graph_uid == graph_uid)
+                )).first()
+                if g is not None:
+                    await db.execute(
+                        NodeModel.__table__.delete().where(NodeModel.graph_id == g.id)
+                    )
+                    await db.delete(g)
+                await db.execute(
+                    ChatSession.__table__.delete().where(ChatSession.id == session_id)
+                )
+                await db.commit()

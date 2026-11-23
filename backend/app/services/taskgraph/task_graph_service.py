@@ -272,6 +272,35 @@ def _spawn(coro: Any) -> None:
 # ---------------------------------------------------------------------------
 
 
+async def _fail_graph(graph_uid: str, error: str, publish: Any) -> None:
+    """装配/编排前置失败：整图置 failed 并发布终态，避免后台任务静默死掉、页面卡住。"""
+    logger.error("任务图执行前置失败 graph_uid=%s err=%s", graph_uid, error)
+    async with SessionLocal() as db:
+        graph = await _get_graph(db, graph_uid)
+        if graph is None:
+            return
+        nodes = await _nodes_of(db, graph.id)
+        for node in nodes:
+            if node.status not in _TERMINAL_NODE:
+                node.status = "failed"
+                node.error = error
+                node.finished_at = datetime.now(timezone.utc)
+        graph.status = "failed"
+        graph.error = error
+        graph.finished_at = datetime.now(timezone.utc)
+        graph.duration_ms = _wall_clock_ms(graph, finished=graph.finished_at)
+        stats = _stats_of(nodes)
+        await db.commit()
+    await publish({
+        "event": "graph_updated", "graph_uid": graph_uid,
+        "status": "failed", "stats": stats,
+    })
+    await publish({
+        "event": "graph_finished", "graph_uid": graph_uid,
+        "status": "failed", "summary_message_id": None, "stats": stats,
+    })
+
+
 async def _run_graph(graph_uid: str, session_id: str) -> None:
     """一次图运行：建工作流运行、注入 task_runner、执行 DAG。"""
 
@@ -346,6 +375,9 @@ async def _run_graph(graph_uid: str, session_id: str) -> None:
         # 正常执行完毕（或异常兜底后）统一聚合并收尾，确保终态与汇总写回对话流。
         async with SessionLocal() as db:
             await _refresh_graph_state(db, graph_uid, publish)
+    except Exception as exc:  # noqa: BLE001 - 装配/编排前置失败也要收口，不能静默死在后台任务
+        logger.exception("任务图运行异常 graph_uid=%s", graph_uid)
+        await _fail_graph(graph_uid, f"任务图执行失败：{exc}", publish)
     finally:
         await runtime.set_running(False)
 
