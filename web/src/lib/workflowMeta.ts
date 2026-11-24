@@ -221,6 +221,7 @@ export function emptyNode(kind: NodeKind, id: string, position: { x: number; y: 
     headers: {},
     body: '',
     code: kind === 'code' ? 'def run(state):\n    return state\n' : '',
+    sandbox_profile: 'safe',
     assignments: {},
     branches: kind === 'switch' ? ['yes', 'no'] : [],
     expression: '',

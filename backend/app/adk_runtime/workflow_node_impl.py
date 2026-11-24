@@ -658,6 +658,7 @@ class CodeNode(CanvasNode):
                 workflow_run_id=self.run_ctx.run_uid,
             ),
             libraries=list(self.node_def.libraries),
+            profile=self.node_def.sandbox_profile,
         )
         # 无论成功失败都把读到的键登记下来：失败原因往往就出在这些值上
         self._reads = _parse_sandbox_reads(result.stdout)

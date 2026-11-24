@@ -1,4 +1,4 @@
-"""沙盒 API 集成测试：列表、详情、概览与手动试跑。
+"""沙盒 API 集成测试：列表、详情、概览。
 
 覆盖范围：
   - 未登录访问被拒；
@@ -6,7 +6,6 @@
   - 详情能按 id 取回单条记录；
   - 概览统计与列表口径一致；
   - 非法筛选值返回 400，不是 500；
-  - 手动试跑落一条 manual 来源的记录。
 """
 
 from __future__ import annotations
@@ -133,33 +132,3 @@ async def test_sandbox_detail_404_for_unknown_id(env: dict[str, str], api_base: 
             "/api/v1/sandbox/executions/not-exist-id", headers=headers
         )
         assert resp.status_code == 404, resp.text
-
-
-@pytest.mark.asyncio
-async def test_sandbox_manual_run_is_recorded(env: dict[str, str], api_base: str) -> None:
-    """手动试跑要落一条 manual 来源的记录。"""
-
-    async with httpx.AsyncClient(base_url=api_base, timeout=120.0) as client:
-        if (await client.get("/healthz")).status_code != 200:
-            pytest.skip("后端未就绪")
-        token = await login_access_token(client, env)
-        headers = {"Authorization": f"Bearer {token}"}
-
-        resp = await client.post(
-            "/api/v1/sandbox/run",
-            json={"code": "print('api-manual')"},
-            headers=headers,
-        )
-        if resp.status_code == 503:
-            pytest.skip("沙盒环境不可用")
-        assert resp.status_code == 200, resp.text
-        payload = resp.json()
-        assert payload["status"] == "succeeded"
-        assert "api-manual" in payload["stdout"]
-        assert payload["execution_id"]
-
-        detail = await client.get(
-            f"/api/v1/sandbox/executions/{payload['execution_id']}", headers=headers
-        )
-        assert detail.status_code == 200, detail.text
-        assert detail.json()["source"] == "manual"

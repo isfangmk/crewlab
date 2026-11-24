@@ -1,20 +1,18 @@
 import { useDebouncedEffect } from '@/lib/useDebouncedEffect';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Loader2, Play, RefreshCw, Terminal, Timer } from 'lucide-react';
+import { Play, RefreshCw, Terminal, Timer } from 'lucide-react';
 import {
   getSandboxExecution,
   getSandboxSummary,
   listSandboxExecutions,
-  runSandboxCode,
   type SandboxExecution,
   type SandboxSource,
   type SandboxStatus,
   type SandboxSummary,
 } from '@/api/sandbox';
-import { ApiError } from '@/api/client';
 import { Modal } from '@/components/Modal';
-import { flash, Button, Chip, CodeBlock, COL, DetailSection, DetailStat, DetailStatGrid, EmptyStateCard, ErrorBanner, FilterBar, FilterChip, FilterPill, Input, Label, MetricCard, PageHeader, RowAction, SearchInput, Select, SortableHead, StatusPill, TableCard, TableHead, TablePager, Textarea, tableLayout } from '@/components/ui';
 import { useI18n } from '@/i18n/locale';
+import { flash, Button, Chip, CodeBlock, COL, DetailSection, DetailStat, DetailStatGrid, EmptyStateCard, ErrorBanner, FilterBar, FilterChip, FilterPill, MetricCard, PageHeader, RowAction, SearchInput, Select, SortableHead, StatusPill, TableCard, TableHead, TablePager, tableLayout } from '@/components/ui';
 import { useAssistantPage } from '@/lib/assistantPage';
 import { cn } from '@/lib/cn';
 import { errorText } from '@/lib/errors';
@@ -68,7 +66,6 @@ export default function SandboxPage() {
     order: 'asc' | 'desc';
   }>({ by: 'started_at', order: 'desc' });
   const [viewing, setViewing] = useState<SandboxExecution | null>(null);
-  const [runOpen, setRunOpen] = useState(false);
   const seq = useRequestSeq();
 
   useAssistantPage('沙箱', 'Sandbox', {
@@ -187,8 +184,8 @@ export default function SandboxPage() {
       <PageHeader
         title={tr('沙箱', 'Sandbox')}
         subtitle={tr(
-          '不可信代码的统一执行入口：技能脚本、工作流代码节点与手动试跑都走沙盒执行器（SANDBOX_EXECUTOR 配置 docker/local），宿主只拿到输出',
-          'One execution path for untrusted code: skill scripts, workflow code nodes and manual runs all go through the configured executor (SANDBOX_EXECUTOR: docker/local)',
+          '不可信代码的统一执行入口：技能脚本与工作流代码节点都走沙盒执行器，宿主只拿到输出',
+          'One execution path for untrusted code: skill scripts and workflow code nodes go through the configured executor',
         )}
         actions={
           <>
@@ -200,10 +197,6 @@ export default function SandboxPage() {
             >
               {tr('刷新', 'Refresh')}
             </RowAction>
-            <Button variant="primary" size="sm" onClick={() => setRunOpen(true)}>
-              <Play size={12} aria-hidden />
-              {tr('运行代码', 'Run code')}
-            </Button>
           </>
         }
       />
@@ -371,19 +364,14 @@ export default function SandboxPage() {
             hint={
               hasFilter
                 ? tr('换个关键字，或清除筛选条件。', 'Try another keyword or clear filters.')
-                : tr('技能脚本、工作流代码节点与手动试跑都会留在这里。', 'Skill scripts, workflow nodes and manual runs all land here.')
+                : tr('技能脚本与工作流代码节点都会留在这里。', 'Skill scripts and workflow code nodes land here.')
             }
             action={
               hasFilter ? (
                 <Button variant="ghost" size="sm" onClick={clearAll}>
                   {tr('清除筛选', 'Clear filters')}
                 </Button>
-              ) : (
-                <Button variant="primary" size="sm" onClick={() => setRunOpen(true)}>
-                  <Play size={12} aria-hidden />
-                  {tr('跑一段试试', 'Run something')}
-                </Button>
-              )
+              ) : undefined
             }
           />
         ) : (
@@ -449,28 +437,6 @@ export default function SandboxPage() {
           execution={viewing}
           onClose={() => setViewing(null)}
           onCopied={() => flash('ok', tr('已复制执行 ID', 'Execution ID copied'))}
-        />
-      )}
-
-      {runOpen && (
-        <RunCodeModal
-          onClose={() => setRunOpen(false)}
-          onDone={(result) => {
-            setRunOpen(false);
-            if (result.status === 'succeeded') {
-              flash('ok', tr('沙盒执行成功', 'Sandbox run succeeded'));
-            } else {
-              flash('err', tr(`沙盒执行${STATUS_META[result.status].zh}`, `Sandbox run ${STATUS_META[result.status].en.toLowerCase()}`));
-            }
-            void load(true);
-            void (async () => {
-              try {
-                setViewing(await getSandboxExecution(result.execution_id));
-              } catch {
-                // 详情拉取失败不影响「这次跑完了」这个结论，列表刷新已经足够
-              }
-            })();
-          }}
         />
       )}
 
@@ -630,102 +596,6 @@ function ExecutionModal({
             />
           </DetailStatGrid>
         </DetailSection>
-      </div>
-    </Modal>
-  );
-}
-
-function RunCodeModal({
-  onClose,
-  onDone,
-}: {
-  onClose(): void;
-  onDone(result: { execution_id: string; status: SandboxStatus }): void;
-}) {
-  const { tr } = useI18n();
-  const [code, setCode] = useState("print('hello from sandbox')");
-  const [libraries, setLibraries] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-
-  const submit = useCallback(async () => {
-    setBusy(true);
-    setErr(null);
-    try {
-      const packages = libraries
-        .split(/[\s,]+/)
-        .map((name) => name.trim())
-        .filter((name) => name !== '');
-      const result = await runSandboxCode(code, packages);
-      onDone({ execution_id: result.execution_id, status: result.status });
-    } catch (e) {
-      // 环境不可用（503）与入参非法（400）都要留在弹窗里：关掉弹窗用户就看不到原因了
-      setErr(e instanceof ApiError ? e.message : errorText(e));
-    } finally {
-      setBusy(false);
-    }
-  }, [code, libraries, onDone]);
-
-  return (
-    <Modal
-      open
-      onClose={onClose}
-      title={tr('运行代码', 'Run code')}
-      size="xl"
-      resizable
-      footer={
-        <>
-          <Button variant="outline" size="sm" onClick={onClose} disabled={busy}>
-            {tr('取消', 'Cancel')}
-          </Button>
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={() => void submit()}
-            disabled={busy || code.trim() === ''}
-          >
-            {busy ? <Loader2 size={12} className="animate-spin" aria-hidden /> : <Play size={12} aria-hidden />}
-            {busy ? tr('运行中…', 'Running…') : tr('运行', 'Run')}
-          </Button>
-        </>
-      }
-    >
-      <div className="flex flex-col gap-3">
-        {err !== null && <ErrorBanner>{err}</ErrorBanner>}
-
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="sandbox-code">{tr('Python 代码', 'Python code')}</Label>
-          <Textarea
-            id="sandbox-code"
-            className="min-h-[14rem] font-sans text-[11.5px]"
-            value={code}
-            spellCheck={false}
-            onChange={(event) => setCode(event.target.value)}
-          />
-        </div>
-
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="sandbox-libraries">{tr('依赖（可选，逗号分隔）', 'Dependencies (optional, comma separated)')}</Label>
-          <Input
-            id="sandbox-libraries"
-            value={libraries}
-            placeholder="requests==2.31.0, numpy"
-            onChange={(event) => setLibraries(event.target.value)}
-          />
-          <p className="text-[11px] leading-4 text-zinc-500">
-            {tr(
-              '沙盒默认断网，pip 装不了依赖；需要预装依赖请换镜像，或先打开 SANDBOX_NETWORK_ENABLED。',
-              'The sandbox is offline by default, so pip cannot fetch packages; use a prebuilt image or enable SANDBOX_NETWORK_ENABLED.',
-            )}
-          </p>
-        </div>
-
-        <p className="text-[11px] leading-4 text-zinc-600">
-          {tr(
-            '代码在一次性容器里执行：断网、丢弃全部 capability、限制内存与进程数；宿主机只拿到输出与退出码。',
-            'Code runs in a disposable container: no network, all capabilities dropped, memory and process limits; the host only gets output and the exit code.',
-          )}
-        </p>
       </div>
     </Modal>
   );

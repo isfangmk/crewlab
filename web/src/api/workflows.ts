@@ -91,6 +91,7 @@ export type WorkflowNode = {
 
   // code
   code: string;
+  sandbox_profile: 'safe' | 'network';
 
   // assign
   assignments: Record<string, string>;
@@ -271,6 +272,7 @@ export function blankDefinition(): WorkflowDefinition {
         headers: {},
         body: '',
         code: '',
+        sandbox_profile: 'safe',
         assignments: {},
         branches: [],
         expression: '',

@@ -34,7 +34,6 @@ _EXCLUDE_OID_TOKENS = (
     "playground",      # 真调 LLM
     "run_tool",        # 执行 MCP 工具
     "run_builtin_tool",# 执行内置工具
-    "run_sandbox_code",# 沙盒执行
     "reindex",         # 全量重建索引
     "sync_source",     # 外部源同步（网络）
     "install_skill",   # 从网址安装技能（网络+落盘）

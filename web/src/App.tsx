@@ -45,6 +45,7 @@ const SettingsLLM = lazy(() => import('@/pages/settings/LLM'));
 const SettingsPreferences = lazy(() => import('@/pages/settings/Preferences'));
 const SettingsAgent = lazy(() => import('@/pages/settings/Agent'));
 const SettingsKnowledge = lazy(() => import('@/pages/settings/Knowledge'));
+const SettingsSandbox = lazy(() => import('@/pages/settings/Sandbox'));
 const SettingsAbout = lazy(() => import('@/pages/settings/About'));
 const SettingsSecrets = lazy(() => import('@/pages/settings/Secrets'));
 
@@ -141,6 +142,7 @@ export default function App() {
           <Route path="secrets" element={<SettingsSecrets />} />
           <Route path="agent" element={<SettingsAgent />} />
           <Route path="knowledge" element={<SettingsKnowledge />} />
+          <Route path="sandbox" element={<SettingsSandbox />} />
           <Route path="preferences" element={<SettingsPreferences />} />
           <Route path="about" element={<SettingsAbout />} />
         </Route>

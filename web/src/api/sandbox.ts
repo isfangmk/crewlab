@@ -39,16 +39,6 @@ export type SandboxSummary = {
   avg_duration_ms: number;
 };
 
-export type SandboxRunResult = {
-  execution_id: string;
-  stdout: string;
-  stderr: string;
-  exit_code: number | null;
-  status: SandboxStatus;
-  error: string;
-  duration_ms: number;
-};
-
 export type SandboxListParams = {
   query?: string;
   source?: SandboxSource | '';
@@ -80,14 +70,4 @@ export function getSandboxExecution(executionId: string) {
 /** 概览：各来源 / 各状态的数量与平均耗时。 */
 export function getSandboxSummary() {
   return request<SandboxSummary>('GET', '/sandbox/summary');
-}
-
-/**
- * 手动跑一段代码。
- *
- * 沙盒默认断网，此时传 libraries 会被后端明确拒绝：
- * pip 装依赖需要联网，与其在容器里报一堆网络错误，不如在提交前说清楚。
- */
-export function runSandboxCode(code: string, libraries: string[] = []) {
-  return request<SandboxRunResult>('POST', '/sandbox/run', { code, libraries });
 }

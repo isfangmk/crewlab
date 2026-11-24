@@ -197,6 +197,8 @@ class WorkflowNode(BaseModel):
     execution_mode: Literal["sandbox", "restricted"] = Field(default="sandbox", description="代码执行模式：sandbox 沙盒内执行（默认，可装库、隔离宿主机）/ restricted 进程内受限命名空间（纯计算）")
     # code：沙盒执行前要装的第三方库（pip 包名）
     libraries: list[str] = Field(default_factory=list, description="沙盒执行前要安装的第三方库（pip 包名，可用 == 固定版本），最多 20 个")
+    # code：沙箱档位。safe 默认断网；network 需租户授权才可联网（可装库/下载执行二进制）
+    sandbox_profile: Literal["safe", "network"] = Field(default="safe", description="沙箱档位：safe 默认断网 / network 需租户授权才可联网，默认 safe")
 
     # assign：按顺序写多个变量
     assignments: dict[str, str] = Field(default_factory=dict, description="变量赋值表，键为变量名、值为赋值表达式，按顺序写入状态；assign 节点至少一项")
@@ -373,7 +375,9 @@ class WorkflowNode(BaseModel):
             # 代码节点的执行模式与依赖库：默认的 sandbox 对所有节点都成立
             # （不填就是沙盒），只有显式改成 restricted 或填了库才算「填了」。
             "code_exec": (
-                self.execution_mode != "sandbox" or bool(self.libraries)
+                self.execution_mode != "sandbox"
+                or bool(self.libraries)
+                or self.sandbox_profile != "safe"
             ),
         }
         for key, value in checks.items():

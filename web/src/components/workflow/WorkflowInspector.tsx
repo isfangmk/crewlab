@@ -713,6 +713,18 @@ function CodeFields({ node, onNodeChange }: { node: WorkflowNode; onNodeChange(p
   const { tr } = useI18n();
   return (
     <>
+      <Field label={tr('沙箱档位', 'Sandbox profile')} hint={tr('联网档需管理员授权，且每次执行会写审计与告警日志', 'Network profile needs admin authorization and leaves audit/warning logs')}>
+        <Select
+          value={node.sandbox_profile}
+          onValueChange={(value) => onNodeChange({ sandbox_profile: value as 'safe' | 'network' })}
+          options={[
+            { value: 'safe', label: tr('安全档（断网）', 'Safe (offline)') },
+            { value: 'network', label: tr('联网档（需授权）', 'Network (authorized)') },
+          ]}
+          aria-label={tr('沙箱档位', 'Sandbox profile')}
+          className="h-8 w-full text-[11.5px]"
+        />
+      </Field>
       <Field label={tr('代码', 'Code')} required hint={tr('定义 run(state) -> Any，返回值会写入结果变量', 'Define run(state) -> Any; the return value becomes the result variable')}>
         <Textarea
           value={node.code}

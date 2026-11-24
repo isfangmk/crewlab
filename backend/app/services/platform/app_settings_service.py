@@ -47,7 +47,11 @@ _KNOWLEDGE_KEYS = frozenset(
 )
 # 用量软限额：空值/缺键 = 不限；只提醒不拦截
 _USAGE_KEYS = frozenset({"daily_token_soft_limit"})
-_SUPPORTED_CATEGORIES = frozenset({"agent", "observability", "knowledge", "usage"})
+# 沙箱档位：仅一个租户级开关，决定该租户是否允许联网档（默认 false）。
+_SANDBOX_KEYS = frozenset({"network_enabled"})
+_SUPPORTED_CATEGORIES = frozenset(
+    {"agent", "observability", "knowledge", "usage", "sandbox"}
+)
 
 
 def _setting_pk(category: str, key: str) -> str:
@@ -216,6 +220,25 @@ async def ensure_system_timezone(db: AsyncSession) -> None:
     logger.info("已写入系统时区种子 value=%s", DEFAULT_SYSTEM_TIMEZONE)
 
 
+async def ensure_sandbox_settings(db: AsyncSession) -> None:
+    """种子写入沙箱档位策略；已存在的键不动。
+
+    初始值取全局 env SANDBOX_NETWORK_ENABLED，作为新建租户的默认授权；
+    运行时判定不再读 env，只读本表的租户级值（见 get_sandbox_network_enabled）。
+    """
+
+    from app.config import get_settings
+
+    pk = _setting_pk("sandbox", "network_enabled")
+    row = await db.scalar(select(AppSetting).where(AppSetting.key == pk))
+    if row is not None:
+        return
+    seed = "true" if get_settings().sandbox_network_enabled else "false"
+    db.add(AppSetting(key=pk, value=seed))
+    await db.commit()
+    logger.info("已写入沙箱档位种子 network_enabled=%s", seed)
+
+
 async def ensure_default_settings(db: AsyncSession) -> None:
     """初始化租户的全部默认设置；启动 seed 与新建租户共用单一入口。
 
@@ -226,6 +249,17 @@ async def ensure_default_settings(db: AsyncSession) -> None:
     await ensure_agent_runtime(db)
     await ensure_knowledge_settings(db)
     await ensure_system_timezone(db)
+    await ensure_sandbox_settings(db)
+
+
+async def get_sandbox_network_enabled(db: AsyncSession) -> bool:
+    """读取本租户是否授权联网沙箱档；缺配置返回 false（fail-closed，默认安全）。"""
+
+    pk = _setting_pk("sandbox", "network_enabled")
+    row = await db.scalar(select(AppSetting).where(AppSetting.key == pk))
+    if row is None:
+        return False
+    return row.value == "true"
 
 
 async def get_system_timezone(db: AsyncSession) -> tuple[str, timezone]:
@@ -321,6 +355,11 @@ async def put_setting(
                 limit = int(value)
                 if limit < 1:
                     raise ValueError("daily_token_soft_limit 必须 >= 1（空值 = 不限）")
+    elif category == "sandbox":
+        if key not in _SANDBOX_KEYS:
+            raise ValueError(f"不支持的 sandbox key: {key}")
+        if key == "network_enabled" and value not in ("true", "false"):
+            raise ValueError("network_enabled 只能是 true/false")
 
     pk = _setting_pk(category, key)
     row = await db.scalar(select(AppSetting).where(AppSetting.key == pk))

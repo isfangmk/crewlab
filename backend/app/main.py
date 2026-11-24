@@ -55,11 +55,7 @@ from app.db import SessionLocal, engine
 from app.logging_setup import setup_logging
 from app.middleware_request_id import RequestIdMiddleware
 from app.models import Base
-from app.services.platform.app_settings_service import (
-    ensure_agent_runtime,
-    ensure_knowledge_settings,
-    ensure_system_timezone,
-)
+from app.services.platform.app_settings_service import ensure_default_settings
 from app.services.platform.auth_service import ensure_bootstrap_admin
 from app.services.platform.llm_config import ensure_seed_provider
 
@@ -193,9 +189,7 @@ async def lifespan(_app: FastAPI):
     async with SessionLocal() as db:
         await ensure_bootstrap_admin(db)
         await ensure_seed_provider(db)
-        await ensure_agent_runtime(db)
-        await ensure_knowledge_settings(db)
-        await ensure_system_timezone(db)
+        await ensure_default_settings(db)
         # 向量表 tool_name 必须与 wire 规则一致，否则检索装配会查错名。
         from app.services.mcp.tool_search_index import assert_embedding_names_consistent
 

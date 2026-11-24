@@ -52,6 +52,7 @@ const ROUTE_DEFS: RouteDef[] = [
   { path: '/settings/llm', zh: '设置 / 模型', en: 'Settings / LLM', keywords: ['llm', 'model', 'moxing'], group: '设置' },
   { path: '/settings/secrets', zh: '设置 / 凭证', en: 'Settings / Credentials', keywords: ['secrets', 'credentials', 'pingzheng'], group: '设置' },
   { path: '/settings/agent', zh: '设置 / 助理', en: 'Settings / Agent', keywords: ['agent', 'timeout', 'locale'], group: '设置' },
+  { path: '/settings/sandbox', zh: '设置 / 沙箱档位', en: 'Settings / Sandbox', keywords: ['sandbox', 'network', 'shaxiang', 'wangluo'], group: '设置' },
   { path: '/settings/preferences', zh: '设置 / 偏好', en: 'Settings / Preferences', keywords: ['preferences', 'pianhao', 'timezone', 'shiqu'], group: '设置' },
   { path: '/settings/about', zh: '设置 / 关于', en: 'Settings / About', keywords: ['about', 'version', 'guanyu'], group: '设置' },
 ];

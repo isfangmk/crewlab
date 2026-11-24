@@ -12,7 +12,7 @@
 「不可信代码」在本项目有三个来源：
 - 技能脚本（技能包里的 scripts/，内容可能来自第三方导入包）
 - 工作流代码节点（画布上的 Python 片段）
-- 手动试跑（页面上的沙盒试跑）
+- 对话解释器（模型生成的代码，锁死 safe 档）
 
 三者的差别只有来源标识与上下文，执行路径完全一致，
 所以只有这一个 run_code()：差异在调用方，不在执行器。
@@ -77,6 +77,11 @@ SOURCE_MANUAL = "manual"
 SOURCE_CHAT = "chat"
 SandboxSource = Literal["skill", "workflow", "manual", "chat"]
 SOURCES: frozenset[str] = frozenset({SOURCE_SKILL, SOURCE_WORKFLOW, SOURCE_MANUAL, SOURCE_CHAT})
+
+# 沙箱档位：safe 默认断网；network 需租户授权才可联网（可 pip/下载执行二进制）。
+PROFILE_SAFE = "safe"
+PROFILE_NETWORK = "network"
+PROFILES: frozenset[str] = frozenset({PROFILE_SAFE, PROFILE_NETWORK})
 
 # 执行结果状态
 STATUS_SUCCEEDED = "succeeded"
@@ -147,8 +152,8 @@ def _validate_libraries(libraries: list[str]) -> list[str]:
     """校验 pip 包名。
 
     包名最终会进容器里的 pip 命令，必须先挡掉 shell 元字符与路径穿越写法。
-    画布上的代码节点已在 schema 层校验过，手动试跑走的是这条，
-    两处共用同一套规则，避免一个入口宽松一个入口严格。
+    画布上的代码节点已在 schema 层校验过，这里是执行前的统一兜底校验，
+    保证每个入口都走同一套规则，不会出现某一处宽松、另一处严格。
     """
 
     names: list[str] = []
@@ -245,6 +250,78 @@ def _record_sessionmaker() -> async_sessionmaker[AsyncSession]:
     return async_sessionmaker(_record_engine(), expire_on_commit=False)
 
 
+async def _tenant_allows_network() -> bool:
+    """读取本租户是否授权联网档；缺配置/无上下文一律 false（fail-closed）。
+
+    用独立会话读 AppSetting：沙盒执行常发生在工作流/技能的独立事件循环里，
+    不复用业务 session；AppSetting 的 tenant_id 由 ContextVar 自动过滤，
+    没有租户上下文时读取不到（返回 false），不会串到别的租户。
+    """
+
+    from app.services.platform.app_settings_service import get_sandbox_network_enabled
+
+    async with _record_sessionmaker()() as db:
+        return await get_sandbox_network_enabled(db)
+
+
+async def _log_profile_decision(
+    execution_id: str,
+    profile: str,
+    ctx: SandboxContext,
+    network_enabled: bool,
+    executor: str,
+    image: str,
+) -> None:
+    """记录档位决策：谁、哪个租户、什么档、为何联网/断网。
+
+    联网档额外写一条可筛审计 + WARNING 日志，作为安全告警信号。
+    """
+
+    from app.request_context import get_tenant_id, user_id_var
+
+    uid = user_id_var.get()
+    tenant_id = get_tenant_id()
+    reason = "联网档已授权" if network_enabled else f"档位 {profile} 默认断网"
+    logger.info(
+        "沙箱档位决策 execution_id=%s uid=%s tenant_id=%s source=%s ref=%s "
+        "profile=%s network=%s executor=%s image=%s reason=%s",
+        execution_id,
+        uid,
+        tenant_id,
+        ctx.source,
+        ctx.source_ref,
+        profile,
+        network_enabled,
+        executor,
+        image or "-",
+        reason,
+    )
+    if network_enabled:
+        logger.warning(
+            "联网沙箱执行告警 execution_id=%s uid=%s tenant_id=%s source=%s ref=%s image=%s",
+            execution_id,
+            uid,
+            tenant_id,
+            ctx.source,
+            ctx.source_ref,
+            image,
+        )
+        from app.services.observability.audit_service import write_audit
+
+        await write_audit(
+            actor_user_id=int(uid) if uid.isdigit() else None,
+            action="sandbox.network_run",
+            resource_type="sandbox_execution",
+            resource_id=execution_id,
+            detail={
+                "profile": profile,
+                "source": ctx.source,
+                "source_ref": ctx.source_ref,
+                "image": image,
+                "uid": uid,
+            },
+        )
+
 
 @lru_cache(maxsize=1)
 def _teardown_session_class() -> type:
@@ -285,9 +362,12 @@ async def run_code(
     ctx: SandboxContext,
     libraries: list[str] | None = None,
     timeout_seconds: int | None = None,
+    profile: str = PROFILE_SAFE,
 ) -> SandboxResult:
-    """按配置的执行器跑一段 Python 代码，并记录这次执行。
+    """按档位与执行器跑一段 Python 代码，并记录这次执行。
 
+    profile=safe 默认断网；profile=network 需本租户授权才可联网
+    （可 pip 装依赖、下载执行二进制），未授权显式拒绝，绝不静默降级。
     docker = 容器隔离执行，宿主机只拿到 stdout / stderr / 退出码；
     local  = 本地不安全执行（无隔离），仅供可信开发环境。
     执行记录无论成功失败都写一条：失败的那次恰恰最需要留痕。
@@ -299,6 +379,8 @@ async def run_code(
     # 避免脏记录落库（Literal 只是静态约束，运行时仍可传入任意字符串）。
     if ctx.source not in SOURCES:
         raise ValueError(f"沙盒来源非法: {ctx.source!r}（可选 {sorted(SOURCES)}）")
+    if profile not in PROFILES:
+        raise ValueError(f"沙箱档位非法: {profile!r}（可选 {sorted(PROFILES)}）")
 
     settings = get_settings()
     executor = settings.sandbox_executor
@@ -308,28 +390,33 @@ async def run_code(
         )
 
     packages = _validate_libraries(libraries or [])
-    if executor == "docker":
-        image, network_enabled, default_timeout = _sandbox_settings()
-        if packages and not network_enabled:
-            # pip 需要联网。断网是默认姿态，与其让 pip 在容器里报一堆网络错误，
-            # 不如在这里明确告诉调用方：要么换预装好依赖的镜像，要么显式打开联网。
+    image, _env_network, default_timeout = _sandbox_settings()
+    # 联网与否只由档位 + 租户授权决定；全局 env 仅作为 seed 初始值，不参与运行时。
+    network_enabled = False
+    if profile == PROFILE_NETWORK:
+        if not await _tenant_allows_network():
             raise ValueError(
-                "沙盒默认断网，无法安装依赖；请改用预装好依赖的镜像，"
-                "或打开 SANDBOX_NETWORK_ENABLED 后重试"
+                "本租户未授权联网沙箱档：请在 设置 → 沙箱 中由管理员开启联网授权"
             )
-    else:
+        network_enabled = True
+    if executor == "local":
+        # local 无容器网络概念，档位不生效；local 仍禁止装库（污染宿主机）。
         image = ""
         network_enabled = False
         default_timeout = settings.sandbox_timeout_seconds
         if packages:
-            # 本地执行器不隔离，往宿主机环境装依赖既污染又危险：
-            # 显式拒绝，需要依赖请改用 docker 执行器。
             raise ValueError("local 执行器不支持安装依赖；请改用 docker 执行器")
+    if packages and not network_enabled:
+        raise ValueError(
+            "当前沙箱档位未联网，无法安装依赖；请使用联网档（需租户授权）或预装好依赖的镜像"
+        )
     timeout = default_timeout if timeout_seconds is None else timeout_seconds
     if timeout <= 0 or timeout > MAX_TIMEOUT_SECONDS:
         raise ValueError(f"沙盒超时非法: {timeout}（范围 1..{MAX_TIMEOUT_SECONDS}）")
 
     execution_id = str(uuid4())
+    await _log_profile_decision(execution_id, profile, ctx, network_enabled, executor, image)
+
     # 记录的开始时间取自真正开始执行的那一刻；落库时才取会让起止时间相同。
     started_at = datetime.now(timezone.utc)
     started = time.perf_counter()

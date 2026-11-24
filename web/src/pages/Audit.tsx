@@ -64,6 +64,7 @@ const ACTION_LABELS: Record<string, { zh: string; en: string }> = {
   'memory.delete': { zh: '删除记忆', en: 'Delete memory' },
   'tool.run': { zh: '运行内置工具', en: 'Run builtin tool' },
   'sandbox.run': { zh: '运行沙盒代码', en: 'Run sandbox code' },
+  'sandbox.network_run': { zh: '联网沙箱执行', en: 'Network sandbox run' },
   'mcp.tool_run': { zh: '运行 MCP 工具', en: 'Run MCP tool' },
   'mcp.server_create': { zh: '新增 MCP Server', en: 'Create MCP server' },
   'mcp.server_update': { zh: '修改 MCP Server', en: 'Update MCP server' },

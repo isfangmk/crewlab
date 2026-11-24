@@ -20,7 +20,7 @@ from app.services.platform.auth_service import AuthUser
 router = APIRouter(tags=["system-settings"])
 
 # 快照包含这些分类；llm 走 llm_admin 的展平视图。
-_SNAPSHOT_CATEGORIES = ("agent", "observability", "knowledge", "usage")
+_SNAPSHOT_CATEGORIES = ("agent", "observability", "knowledge", "usage", "sandbox")
 
 
 class SettingPutIn(BaseModel):
@@ -32,7 +32,7 @@ class SettingPutIn(BaseModel):
 
 @router.get("/system-settings")
 async def list_settings(
-    category: str | None = Query(None, description="设置分类：llm / agent / observability / knowledge / usage；必填，留空报 400"),
+    category: str | None = Query(None, description="设置分类：llm / agent / observability / knowledge / usage / sandbox；必填，留空报 400"),
     db: AsyncSession = Depends(get_db),
     _user: AuthUser = Depends(require_auth),
 ) -> dict:
@@ -45,7 +45,7 @@ async def list_settings(
     if category == "llm":
         items = await llm_admin.list_llm_settings(db)
         return {"items": items, "total": len(items)}
-    if category in {"agent", "observability", "knowledge", "usage"}:
+    if category in _SNAPSHOT_CATEGORIES:
         try:
             items = await app_settings_service.list_category(db, category)
         except ValueError as exc:
@@ -90,13 +90,13 @@ async def export_settings(
 
 @router.put("/system-settings/{category}/{key}")
 async def put_setting(
-    category: str = Path(description="设置分类：agent / observability / knowledge / usage"),
+    category: str = Path(description="设置分类：agent / observability / knowledge / usage / sandbox"),
     key: str = Path(description="要写入的设置键名"),
     body: SettingPutIn = Body(description="要写入的值及敏感标记"),
     db: AsyncSession = Depends(get_db),
     user: AuthUser = Depends(require_admin),
 ) -> dict:
-    """管理员写入一项设置（agent/observability/knowledge/usage 分类）；成功返回更新结果。"""
+    """管理员写入一项设置（agent/observability/knowledge/usage/sandbox 分类）；成功返回更新结果。"""
     try:
         result = await app_settings_service.put_setting(
             db,

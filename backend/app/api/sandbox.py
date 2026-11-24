@@ -1,7 +1,7 @@
-"""沙盒执行记录 API：列表、详情、概览、手动试跑。
+"""沙盒执行记录 API：列表、详情、概览。
 
 执行记录是「谁在沙盒里跑了什么、结果如何」的账本：
-对话里的技能脚本、工作流里的代码节点、页面上的手动试跑都在这里。
+对话里的技能脚本、工作流里的代码节点都在这里。
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ import logging
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import require_auth
@@ -59,27 +59,6 @@ class SandboxSummaryOut(BaseModel):
     by_source: dict[str, int]
     by_status: dict[str, int]
     avg_duration_ms: int
-
-
-class SandboxRunInput(BaseModel):
-    """手动试跑的入参。"""
-
-    model_config = ConfigDict(extra="forbid")
-
-    code: str = Field(min_length=1, max_length=20000, description="要执行的代码，1-20000 字")
-    libraries: list[str] = Field(default_factory=list, description="执行前需要预装的第三方库列表")
-
-
-class SandboxRunOut(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    execution_id: str
-    stdout: str
-    stderr: str
-    exit_code: int | None
-    status: str
-    error: str
-    duration_ms: int
 
 
 @router.get("/sandbox/executions", response_model=SandboxExecutionListOut)
@@ -148,37 +127,3 @@ async def sandbox_summary(
     """汇总沙盒执行记录：总数、按来源/状态分布与平均耗时。"""
 
     return SandboxSummaryOut(**await sandbox_query_service.summarize(db))
-
-
-@router.post("/sandbox/run", response_model=SandboxRunOut)
-async def run_sandbox_code(
-    payload: SandboxRunInput,
-    _db: AsyncSession = Depends(get_db),
-    user: AuthUser = Depends(require_auth),
-) -> SandboxRunOut:
-    """手动跑一段代码：用于验证沙盒环境是否正常。"""
-
-    try:
-        result = await sandbox_service.run_code(
-            code=payload.code,
-            ctx=sandbox_service.SandboxContext(
-                source=sandbox_service.SOURCE_MANUAL,
-                source_ref="manual",
-            ),
-            libraries=payload.libraries,
-        )
-    except sandbox_service.SandboxUnavailable as exc:
-        # 沙盒不可用要明确告诉前端：让它显示「环境不可用」，
-        # 而不是笼统的 500，让人以为是自己的代码写错了。
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return SandboxRunOut(
-        execution_id=result.execution_id,
-        stdout=result.stdout,
-        stderr=result.stderr,
-        exit_code=result.exit_code,
-        status=result.status,
-        error=result.error,
-        duration_ms=result.duration_ms,
-    )

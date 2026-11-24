@@ -10,6 +10,7 @@ import {
   Info,
   Lock,
   Shield,
+  ShieldAlert,
 } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import type { IconType } from '@/lib/icon';
@@ -31,6 +32,7 @@ const RAIL_ITEMS: RailItem[] = [
   { to: 'secrets', icon: Lock, labelZh: '凭证', labelEn: 'Credentials', hintZh: '密钥托管', hintEn: 'Secret vault' },
   { to: 'agent', icon: Bot, labelZh: '助理', labelEn: 'Agent', hintZh: '运行参数', hintEn: 'Runtime options' },
   { to: 'knowledge', icon: Database, labelZh: '知识库', labelEn: 'Knowledge', hintZh: '切块与检索阈值', hintEn: 'Chunking and retrieval thresholds' },
+  { to: 'sandbox', icon: ShieldAlert, labelZh: '沙箱', labelEn: 'Sandbox', hintZh: '联网档位授权', hintEn: 'Network profile authorization' },
   { to: 'preferences', icon: Gauge, labelZh: '偏好', labelEn: 'Preferences', hintZh: '界面偏好', hintEn: 'UI preferences' },
   { to: 'about', icon: Info, labelZh: '关于', labelEn: 'About', hintZh: '版本信息', hintEn: 'Version info' },
 ];

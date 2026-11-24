@@ -1,4 +1,4 @@
-// 沙箱页测试 — 列表 / 筛选 / 详情 / 手动运行的错误回显都走真实接口形状。
+// 沙箱页测试 — 列表 / 筛选 / 详情都走真实接口形状。
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
@@ -161,29 +161,8 @@ describe('SandboxPage', () => {
     renderPage();
 
     expect(await screen.findByText('还没有执行记录')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '跑一段试试' })).toBeInTheDocument();
-  });
-
-  it('运行被拒绝时把原因留在弹窗里', async () => {
-    useList([succeededRun]);
-    server.use(
-      http.post('/api/v1/sandbox/run', () =>
-        HttpResponse.json(
-          { detail: '沙盒默认断网，无法安装依赖；请改用预装好依赖的镜像，或打开 SANDBOX_NETWORK_ENABLED 后重试' },
-          { status: 400 },
-        ),
-      ),
-    );
-    renderPage();
-    await screen.findByRole('button', { name: 'print(6 * 7)' });
-
-    await userEvent.click(screen.getByRole('button', { name: '运行代码' }));
-    const dialog = await screen.findByRole('dialog', { name: '运行代码' });
-    await userEvent.click(within(dialog).getByRole('button', { name: '运行' }));
-
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent('沙盒默认断网');
-    // 等「运行中」状态收尾，避免 React 在测试结束后才落地这次更新
-    await waitFor(() => expect(within(dialog).getByRole('button', { name: '运行' })).toBeEnabled());
+    expect(screen.queryByRole('button', { name: '运行代码' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '跑一段试试' })).not.toBeInTheDocument();
   });
 
   it('筛选条口径：计数用「共 N 条」，指标卡数量与网格列数一致', async () => {

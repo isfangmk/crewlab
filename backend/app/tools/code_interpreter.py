@@ -203,6 +203,8 @@ async def run_python(
             source_ref=(purpose or "chat")[:120],
             session_id=session_id,
         ),
+        # 模型生成的工具参数不可信：chat 路径锁死安全档，杜绝 LLM 自行提权联网。
+        profile=sandbox_service.PROFILE_SAFE,
     )
 
     payload = parse_envelope(result.stdout, label="解释器", missing_hint="脚本可能被强制终止")
