@@ -585,7 +585,8 @@ function AssistantBubble({ message, onConfirmConfigDraft, followupsActive, onUse
           </div>
         </div>
       )}
-      {stats != null && Object.keys(stats).length > 0 ? (
+      {/* 插话打断的半句：耗时/统计与「已打断」标识统一收口到插话消息上方，这里不重复展示 */}
+      {!message.interrupted && stats != null && Object.keys(stats).length > 0 ? (
         <div
           className="ml-auto flex items-center gap-1.5 text-[10.5px] text-zinc-500"
           title={
@@ -612,11 +613,6 @@ function AssistantBubble({ message, onConfirmConfigDraft, followupsActive, onUse
           ) : stats?.total_tokens !== undefined ? (
             <span>{fmtTokens(stats.total_tokens)} tokens</span>
           ) : null}
-        </div>
-      ) : null}
-      {message.interrupted ? (
-        <div className="ml-auto mt-0.5">
-          <Chip dense tone="warning">{tr('已打断', 'Interrupted')}</Chip>
         </div>
       ) : null}
     </div>

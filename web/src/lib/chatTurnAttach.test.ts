@@ -38,10 +38,19 @@ describe('attachActiveTurn', () => {
   it('无进行中回合时不订阅，返回 false', async () => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ turn_id: null }));
     vi.stubGlobal('fetch', fetchMock);
-    expect(await attachActiveTurn('s1')).toBe(false);
-    // 只发了 active-turn 查询，没有连 events
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    vi.unstubAllGlobals();
+    const seen: ChatLiveDetail[] = [];
+    const onLive = (ev: Event) => seen.push((ev as CustomEvent<ChatLiveDetail>).detail);
+    window.addEventListener(CHAT_LIVE_EVENT, onLive);
+    try {
+      expect(await attachActiveTurn('s1')).toBe(false);
+      // 只发了 active-turn 查询，没有连 events
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      // 没 attach 上就不能改 busy，否则发送按钮被误锁在排队态
+      expect(seen.filter((d) => d.type === 'busy')).toHaveLength(0);
+    } finally {
+      window.removeEventListener(CHAT_LIVE_EVENT, onLive);
+      vi.unstubAllGlobals();
+    }
   });
 
   it('有进行中回合时整帧 relay 到 chatLiveBus（含 user_message 等所有帧）', async () => {
@@ -74,8 +83,13 @@ describe('attachActiveTurn', () => {
       expect(events).toEqual(['user_message', 'assistant_delta', 'done']);
       const deltaFrame = (frames[1] as Extract<ChatLiveDetail, { type: 'turn_frame' }>).frame;
       expect(deltaFrame.data).toContain('"elapsed_ms":42');
-      // done 之后发 turn_done 供页面收口 UI
-      expect(seen.filter((d) => d.type === 'turn_done')).toHaveLength(1);
+      // done 经 turn_frame 交给 reducer 收口，不再额外发 turn_done（避免与审批路径的收口重复）
+      expect(seen.filter((d) => d.type === 'turn_done')).toHaveLength(0);
+      // attach 的回合非本标签发起：busy true 让发送走「排队」，done 后 false 放开
+      const busy = seen.filter((d) => d.type === 'busy') as Extract<ChatLiveDetail, { type: 'busy' }>[];
+      expect(busy.map((d) => d.busy)).toEqual([true, false]);
+      // busy 带会话 id，切会话后旧 attach 的收口不会误锁/误解锁别的会话
+      expect(busy.every((d) => d.sessionId === 's1')).toBe(true);
     } finally {
       window.removeEventListener(CHAT_LIVE_EVENT, onLive);
       vi.unstubAllGlobals();

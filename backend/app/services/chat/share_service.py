@@ -52,7 +52,10 @@ async def resolve_share(db: AsyncSession, raw_token: str) -> str:
         select(ShareToken).where(ShareToken.token_hash == hash_token(raw_token))
     )
     if row is None:
+        logger.warning("分享访问失败：令牌无效")
         raise LookupError("分享令牌无效")
     if row.expires_at < datetime.now(timezone.utc):
+        logger.warning("分享访问失败：令牌已过期 session_id=%s", row.session_id)
         raise LookupError("分享令牌已过期")
+    logger.info("分享访问成功 session_id=%s", row.session_id)
     return row.session_id

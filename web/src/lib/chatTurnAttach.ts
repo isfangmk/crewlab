@@ -26,18 +26,25 @@ export async function attachActiveTurn(
   }
   if (!turnId) return false;
 
-  const res = await openTurnEventStream(sessionId, turnId, signal);
-  await readSseFrames(res, (frame) => {
-    // 整帧透传，字段一个不丢；done/error 之后额外发 turn_done 让页面收口 UI。
-    emitChatLive({ type: 'turn_frame', frame });
-    if (frame.event === 'done' || frame.event === 'error') {
-      // 回合收口：与 send() 的 onDone 对齐，清流式残留 pending（放开建议卡），
-      // 再让页面 refetch 一次与落库最终态对齐（权威快照已随 done 帧下发）。
-      emitChatLive({ type: 'turn_done' });
-      requestChatRefetch();
-      return false; // 停止读取，释放连接
-    }
+  // attach 的回合不是本标签发起的：置 busy 让发送按钮切到「排队」态。
+  // 否则用户输入时按空闲直接发 messages/stream，被后端以「已有进行中回合」409 拒绝。
+  emitChatLive({ type: 'busy', busy: true, sessionId: String(sessionId) });
+  try {
+    const res = await openTurnEventStream(sessionId, turnId, signal);
+    await readSseFrames(res, (frame) => {
+      // 整帧透传，字段一个不丢；done/error 之后额外发 turn_done 让页面收口 UI。
+      emitChatLive({ type: 'turn_frame', frame });
+      if (frame.event === 'done' || frame.event === 'error') {
+        // done/error 帧已作为 turn_frame 交给 onLive 的 reducer 收口（清 pending /
+        // 合 interrupted）；这里只触发 refetch 把落库最终态的 stats/sources 补齐。
+        requestChatRefetch();
+        return false; // 停止读取，释放连接
+      }
+      return true;
+    });
     return true;
-  });
-  return true;
+  } finally {
+    // done/error、流断开、切会话 abort 都在此清 busy，避免发送按钮卡在排队态。
+    emitChatLive({ type: 'busy', busy: false, sessionId: String(sessionId) });
+  }
 }

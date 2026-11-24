@@ -7,9 +7,9 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
+from collections.abc import Callable
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -32,7 +32,7 @@ class AdkFramePersister:
         *,
         trace_id: str,
         turn_context: dict | None = None,
-        abort_signal: asyncio.Event | None = None,
+        is_interject: Callable[[], bool] | None = None,
     ) -> None:
         self._db = db
         self._session_id = session_id
@@ -63,10 +63,11 @@ class AdkFramePersister:
         self._last_flushed_key_by_base: dict[str, str] = {}
         # 本回合实际使用的模型上下文；审批恢复必须沿用它
         self._turn_context: dict | None = turn_context
-        # 插话打断：done 帧带 interrupted 时打标记；同时持有 abort_signal 供段落提前
-        # flush 时实时判定（中断信号可能在 done 帧之前到达，缓冲已落库则 done 标记不到）。
+        # 插话打断：done 帧带 interrupted 时打标记；同时持有 is_interject 供段落
+        # 提前 flush 时判定（中断信号可能在 done 前到达、缓冲已落库则 done 标记不到）。
+        # 用 is_interject 而非 abort_signal：停止也置 abort_signal，但不该标「已打断」。
         self._interrupted: bool = False
-        self._abort_signal = abort_signal
+        self._is_interject: Callable[[], bool] | None = is_interject
         # 本回合 run_python 落库的产出物，按出现顺序保留；正文检测到 [[图:]] 时按标题匹配发内联帧。
         self._inline_artifacts: list[dict] = []
         # 跨 assistant_delta 累积的正文，用于检测可能被 delta 切分的锚点。
@@ -218,11 +219,19 @@ class AdkFramePersister:
             # 思考段耗时取末帧 elapsed_ms（后端 monotonic，与轨迹账本同口径）；
             # 用独立 key，避免与正文回答统计 duration_ms 混淆。无 elapsed_ms 则保持 NULL。
             stats = {"thinking_duration_ms": self._thinking_elapsed_ms.pop(message_id)}
-        # 中断标记取两处并集：done 帧显式带 interrupted，或 abort_signal 已置位。
-        # 后者覆盖「段落因段切换在 done 前提前 flush、done 时 buffer 已空」的情形。
+        # 只有插话标「已打断」；停止置了 abort_signal 但语义是 stopped，不能混。
         interrupted = self._interrupted or (
-            self._abort_signal is not None and self._abort_signal.is_set()
+            self._is_interject is not None and self._is_interject()
         )
+        if interrupted:
+            logger.info(
+                "落库被打断的半句 session_id=%s message_id=%s kind=%s done标记=%s 插话判定=%s",
+                self._session_id,
+                message_id,
+                kind,
+                self._interrupted,
+                self._is_interject() if self._is_interject is not None else None,
+            )
         await chat_service._add_message(
             self._db,
             message_id=message_id,

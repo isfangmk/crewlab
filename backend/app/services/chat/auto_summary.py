@@ -110,10 +110,12 @@ async def run_auto_summary(
     """
 
     message_id = f"auto-summary-{kind}-{run_uid}"
+    logger.info("自动汇总开始 session_id=%s kind=%s uid=%s items=%s", session_id, kind, run_uid, len(items))
     try:
         # 幂等：同一次运行重复收口只写一条
         existing = await db.get(chat_service.ChatMessage, message_id)
         if existing is not None:
+            logger.info("自动汇总跳过（幂等） session_id=%s message_id=%s", session_id, message_id)
             return message_id
         body = await _generate(
             db,
@@ -128,6 +130,7 @@ async def run_auto_summary(
         await chat_service.append_assistant_message(
             db, session_id=session_id, message_id=message_id, content=content
         )
+        logger.info("自动汇总写回完成 session_id=%s message_id=%s", session_id, message_id)
         return message_id
     except Exception:  # noqa: BLE001 - 汇总失败不阻塞终态收口
         logger.exception("自动汇总写回失败 session_id=%s kind=%s uid=%s", session_id, kind, run_uid)

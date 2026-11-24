@@ -10,7 +10,8 @@ import type { SseFrame } from '@/api/sse';
 export const CHAT_LIVE_EVENT = 'ongrid:chat-live';
 
 export type ChatLiveDetail =
-  | { type: 'busy'; busy: boolean }
+  // sessionId 有值时只作用于该会话：带外 attach 的 busy 切会话后不能解锁/锁住别的会话。
+  | { type: 'busy'; busy: boolean; sessionId?: string }
   // 执行态（计划/排查）与聊天回合独立：带外启动，由执行锁按 uid 计数广播，
   // 避免被回合收口的 setSubmitting(false) 误清。
   | { type: 'exec'; busy: boolean }

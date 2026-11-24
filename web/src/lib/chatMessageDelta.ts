@@ -109,6 +109,22 @@ function applyToolEnd(list: ChatMessage[], t: ToolStreamEvent): ChatMessage[] {
  */
 export function applyChatMessageDelta(list: ChatMessage[], action: ChatTurnAction): ChatMessage[] | null {
   switch (action.kind) {
+    case 'user': {
+      const e = action.event;
+      if (!e.message_id) return null;
+      // 本标签 send 由 onUserMessage 回调建乐观气泡并换成落库 id；跨标签 attach
+      // 的 user_message 帧走这里补出用户气泡。按 id 去重，避免重放/回填插出两条。
+      if (list.some((m) => m.id === e.message_id)) return null;
+      return [
+        ...list,
+        {
+          id: e.message_id,
+          role: 'user',
+          content: e.content,
+          created_at: new Date().toISOString(),
+        },
+      ];
+    }
     case 'thinking_delta': {
       const e = action.event;
       if (!e.message_id || typeof e.delta !== 'string') return null;

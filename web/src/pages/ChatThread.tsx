@@ -1102,6 +1102,9 @@ export default function ChatThreadPage() {
         return;
       }
       if (detail.type === 'busy') {
+        // 带 sessionId 的 busy（attach）切会话后不得作用到当前会话；
+        // 审批等无 sessionId 的广播维持原行为（作用于当前打开的会话）。
+        if (detail.sessionId !== undefined && detail.sessionId !== sessionId) return;
         submittingRef.current = detail.busy;
         setSubmitting(detail.busy);
         return;
@@ -2319,8 +2322,7 @@ export default function ChatThreadPage() {
 
             ) : (
 
-              renderedMessages.map((m) => (
-
+              renderedMessages.map((m, i) => (
                 <div
                   key={m.id}
                   id={`msg-${m.id}`}
@@ -2329,6 +2331,14 @@ export default function ChatThreadPage() {
                     highlightedId === m.id ? 'ring-2 ring-indigo-400/70 bg-indigo-400/5' : '',
                   )}
                 >
+                  {/* 紧跟在「已打断」半句之后的就是插话消息：在它上方标出上一条被打断 */}
+                  {renderedMessages[i - 1]?.interrupted ? (
+                    <div className="mb-1 mt-3 flex justify-end">
+                      <span className="rounded-md bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-500">
+                        {tr('已打断', 'Interrupted')}
+                      </span>
+                    </div>
+                  ) : null}
                   <MessageBubble
 
                     message={m}

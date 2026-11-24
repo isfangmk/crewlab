@@ -137,7 +137,9 @@ async def list_by_session(db: AsyncSession, session_id: str) -> list[Artifact]:
         .where(Artifact.session_id == session_id)
         .order_by(Artifact.created_at.asc(), Artifact.seq.asc(), Artifact.id.asc())
     )
-    return list(rows.all())
+    result = list(rows.all())
+    logger.debug("列出会话产出物 session_id=%s count=%s", session_id, len(result))
+    return result
 
 
 async def get_artifact(db: AsyncSession, artifact_id: str) -> Artifact:

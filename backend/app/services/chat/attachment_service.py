@@ -133,6 +133,7 @@ async def get_attachment(
 ) -> ChatAttachment:
     row = await db.get(ChatAttachment, attachment_id)
     if row is None or row.session_id != session_id:
+        logger.warning("附件读取失败 session_id=%s attachment_id=%s 不存在或不属于该会话", session_id, attachment_id)
         raise LookupError(f"附件不存在: {attachment_id}")
     return row
 

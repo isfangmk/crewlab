@@ -105,6 +105,7 @@ async def publish(turn_id: str, *, event: str, data: dict[str, Any]) -> str:
     )
     # 首帧起设 TTL：整条 Stream 在结束后一段时间自动回收，无需显式删除
     await redis.expire(key, _TURN_TTL)
+    logger.debug("帧发布 turn_id=%s event=%s stream_id=%s", turn_id, event, stream_id)
     return stream_id
 
 
@@ -116,6 +117,7 @@ async def finish_turn(session_id: str, *, status: str = "finished") -> None:
     # 用短 TTL 保留一会儿，供刚到的订阅者判断"回合已结束"
     await cast(Awaitable[int], redis.hset(key, "status", status))
     await cast(Awaitable[bool], redis.expire(key, 60))
+    logger.info("对话回合结束登记 session_id=%s status=%s", session_id, status)
 
 
 async def active_turn(session_id: str) -> dict[str, str] | None:
@@ -143,9 +145,11 @@ async def subscribe(
     redis = get_redis()
     key = _turn_key(turn_id)
     cursor = last_id
+    logger.info("订阅对话帧流 turn_id=%s last_id=%s", turn_id, last_id)
     # 第一段：补发历史。last_id=0-0 时用 "-"（含全部）；"(0-0" 是非法 Stream ID。
     start = "-" if last_id == "0-0" else f"({last_id}"
     backlog = await redis.xrange(key, min=start, max="+")
+    logger.info("帧流补发开始 turn_id=%s backlog=%s last_id=%s", turn_id, len(backlog), last_id)
     for stream_id, fields in backlog:
         cursor = stream_id
         event = fields.get("event", "")
@@ -179,3 +183,4 @@ async def drop_stream(turn_id: str) -> None:
     """删除某回合帧流（正常不用，靠 TTL 回收；仅显式清理时调用）。"""
 
     await get_redis().delete(_turn_key(turn_id))
+    logger.info("删除对话帧流 turn_id=%s", turn_id)

@@ -62,10 +62,10 @@ type Props = {
   onSubmit(payload: SubmitPayload): void;
   /**
    * 回答中且有内容时，把消息排进队列（不打断当前回合）。传入后发送按钮进入三态：
-   * 空闲走 onSubmit；busy 且输入为空走 onStop（中断）；busy 且有内容走 onQueue。
+   * 空闲走 onSubmit；busy 且输入为空走 onStop（停止）；busy 且有内容走 onQueue。
    */
   onQueue?(payload: SubmitPayload): void;
-  /** 中断当前回答。busy 且输入为空时主按钮变中断按钮，点击触发。 */
+  /** 停止当前回答。busy 且输入为空时主按钮变停止按钮，点击触发。 */
   onStop?(): void;
   /** 当前会话是否正在回答。只影响发送按钮形态，不锁输入框/工具栏。 */
   busy?: boolean;
@@ -597,7 +597,7 @@ export function ChatInput({
           </div>
 
           <div className="flex items-center gap-1.5">
-            {/* 单按钮三态：空闲=发送；busy+空=中断；busy+有内容=排队发送。 */}
+            {/* 单按钮三态：空闲=发送；busy+空=停止；busy+有内容=排队发送。 */}
             {(() => {
               if (busy && empty) {
                 return (
@@ -607,12 +607,12 @@ export function ChatInput({
                     type="button"
                     disabled={disabled || !onStop}
                     onClick={onStop}
-                    aria-label={tr('中断回答', 'Stop answering')}
-                    title={tr('中断当前回答', 'Interrupt the current reply')}
+                    aria-label={tr('停止回答', 'Stop answering')}
+                    title={tr('停止当前回答', 'Stop the current reply')}
                     className="inline-flex items-center gap-1 rounded-full px-3"
                   >
                     <Square size={12} fill="currentColor" />
-                    <span className="text-[12px]">{tr('中断', 'Stop')}</span>
+                    <span className="text-[12px]">{tr('停止', 'Stop')}</span>
                   </Button>
                 );
               }

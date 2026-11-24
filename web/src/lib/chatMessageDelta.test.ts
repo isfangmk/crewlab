@@ -7,6 +7,19 @@ import { describe, expect, it } from 'vitest';
 import { applyChatMessageDelta } from './chatMessageDelta';
 import type { ChatMessage } from '@/api/chat';
 
+describe('applyChatMessageDelta user 帧', () => {
+  it('跨标签插话的 user_message 帧即时插入用户气泡，按 id 幂等去重', () => {
+    const action = { kind: 'user' as const, event: { message_id: 'u-interject', content: '看下北京的天气' } };
+    let list = applyChatMessageDelta([], action)!;
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ id: 'u-interject', role: 'user', content: '看下北京的天气' });
+
+    // 重放同一帧不再插入第二条
+    const again = applyChatMessageDelta(list, action);
+    expect(again).toBeNull();
+  });
+});
+
 describe('applyChatMessageDelta 段结束空终帧', () => {
   it('delta 流入时新建/累加 pending 气泡，空终帧把该气泡 pending 清掉且内容不变', () => {
     let list: ChatMessage[] = [];

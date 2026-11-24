@@ -9,7 +9,7 @@ import asyncio
 import json
 import logging
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from typing import Any  # noqa: I001 — used by extra_tools
 from uuid import uuid4
@@ -311,8 +311,13 @@ async def _iter_runner_events(
     seed_tool_started_at: dict[str, float] | None = None,
     max_llm_calls: int = 0,
     abort_signal: asyncio.Event | None = None,
+    should_rewind: Callable[[], bool] | None = None,
 ) -> AsyncIterator[SseFrame]:
-    """把一次 Runner.run_async 转成有序 SSE 帧；abort_signal 置位即中止 ADK invocation。"""
+    """把一次 Runner.run_async 转成有序 SSE 帧；abort_signal 置位即中止 ADK invocation。
+
+    should_rewind：abort 发生时回调决定是否 rewind 被中断的 invocation。插话要
+    rewind（避免下一轮延续旧任务），停止（stop）不要（保留上下文供「重新生成」）。
+    """
 
     if model == "":
         raise ValueError("model 不能为空")
@@ -425,6 +430,34 @@ async def _iter_runner_events(
                     session_id,
                     event_error_code,
                 )
+                # 用 ADK 官方 rewind 撤销本次 invocation：否则 session 里留下
+                # 「上一问 + 空回复」，下一轮模型会误以为上一问没答完而延续旧任务。
+                # 停止（非插话）不 rewind，保留上下文供「重新生成」。
+                invocation_id = getattr(event, "invocation_id", None)
+                do_rewind = bool(invocation_id) and (should_rewind is None or should_rewind())
+                logger.info(
+                    "中断收口判定 session_id=%s invocation_id=%s rewind=%s（False=停止，保留上下文）",
+                    session_id,
+                    invocation_id,
+                    do_rewind,
+                )
+                if do_rewind:
+                    try:
+                        await runner.rewind_async(
+                            user_id=user_id,
+                            session_id=session_id,
+                            rewind_before_invocation_id=invocation_id,
+                        )
+                    except Exception:  # noqa: BLE001 - rewind 失败不能冒泡成 error 帧，那会重新弹出插话要消除的红框
+                        # ADK 在 invocation 不在 session 时会抛 InvocationNotFoundError；
+                        # 中断已按 done 收尾，此处只记录，不让 exceptionally 污染终态。
+                        logger.exception(
+                            "插话 rewind 失败 session_id=%s invocation_id=%s",
+                            session_id,
+                            invocation_id,
+                        )
+                # break 立即跳出走 done 收尾：前端即时收到终态，不弹红框，
+                # 队列里的插话消息也能立刻起新回合。
                 break
             readable = str(event_error_message or event_error_code)
             logger.error(
@@ -732,6 +765,7 @@ async def stream_adk_turn(
     builtin_tools: list[str] = all_builtin_tool_names(),
     include_followups: bool = True,
     abort_signal: asyncio.Event | None = None,
+    should_rewind: Callable[[], bool] | None = None,
     max_tool_result_chars: int | None = None,
     context_compaction_threshold: int | None = None,
 ) -> AsyncIterator[SseFrame]:
@@ -787,6 +821,7 @@ async def stream_adk_turn(
             thinking_enabled=thinking_enabled,
             max_llm_calls=max_turns,
             abort_signal=abort_signal,
+            should_rewind=should_rewind,
         ):
             yield frame
     finally:

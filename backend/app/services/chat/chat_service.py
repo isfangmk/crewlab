@@ -1759,7 +1759,10 @@ async def stream_session_message(
         db,
         session_id,
         trace_id=obs.trace_id,
-        abort_signal=abort_signal,
+        # 「已打断」只标插话：stop 也置 abort_signal，但语义是 stopped，不是插话。
+        is_interject=lambda: abort_signal is not None
+        and abort_signal.is_set()
+        and not turn_control.is_stopped(session_id),
         # 记录本回合实际使用的模型上下文；审批恢复必须沿用同一模型与超时
         turn_context={
             "provider": llm.provider_id,
@@ -1834,6 +1837,8 @@ async def stream_session_message(
             skills=runtime_skills,
             builtin_tools=resolved_agent.builtin_tools,
             abort_signal=abort_signal,
+            # abort 发生时才判断：停止不 rewind（保留上下文供重新生成），插话 rewind。
+            should_rewind=lambda: not turn_control.is_stopped(session_id),
         ):
             if turn_control.is_stopped(session_id):
                 logger.info("回合被停止 session_id=%s", session_id)
@@ -1908,4 +1913,18 @@ async def stop_session(session_id: str) -> dict:
     """
 
     stopped = await turn_control.request_stop(session_id)
+    if stopped:
+        # 帧级轮询要等下一帧才感知停止，卡在 LLM/工具在途时会延迟数秒。
+        # 复用插话的 abort_event 走 ADK 官方中断通道立即唤醒在途 invocation；
+        # 局部 import 避开编排层与本模块的循环依赖。
+        from app.services.chat.chat_stream_orchestrator import request_abort_local
+
+        abort_hit = request_abort_local(session_id)
+        logger.info(
+            "停止回合已置位 abort session_id=%s abort_hit=%s（False 表示活跃回合在别的 worker）",
+            session_id,
+            abort_hit,
+        )
+    else:
+        logger.info("停止请求忽略：无进行中回合 session_id=%s", session_id)
     return {"stopped": stopped}

@@ -61,13 +61,24 @@ def _unregister_abort_event(session_id: str, event: asyncio.Event) -> None:
 redis_distributed.register_interrupt_hook(_fire_local_interrupt)
 
 
+def request_abort_local(session_id: str) -> bool:
+    """仅置位本进程该会话的 abort_event，不走插话广播。
+
+    供「停止」复用 ADK 的 abort 通道做即时中断（帧级轮询要等下一帧，
+    卡在 LLM/工具在途时延迟数秒）。stop 不 rewind、不标插话，与插话区分
+    由 turn_control.is_stopped 决定。
+    """
+
+    return _fire_local_interrupt(session_id)
+
+
 async def request_interrupt(session_id: str) -> bool:
     """请求打断某会话当前回合：本进程立即置位 + 广播给其他 worker。
 
     返回是否在本进程命中活跃回合（跨 worker 的命中无法同步得知，返回 False 不代表没打断）。
     """
 
-    local_hit = _fire_local_interrupt(session_id)
+    local_hit = request_abort_local(session_id)
     try:
         await redis_distributed.set_flag(f"chat-interrupt:{session_id}", True)
     except Exception:  # noqa: BLE001 - 广播失败不能影响本地中断
@@ -79,13 +90,13 @@ async def request_interrupt(session_id: str) -> bool:
 def _decorate_terminal_frame(
     event: str, data: dict[str, Any], *, interrupted: bool = False
 ) -> dict[str, Any]:
-    """终态帧挂钩点：插话打断时在此注入 interrupted 字段。
+    """给异常 error 帧注入 interrupted，供前端区分「插话中断后的异常」与真实失败。
 
-    所有 done/error 帧统一经此，前端与订阅者按此字段判断是否为打断收尾；
-    非终态帧原样返回。
+    done 帧的 interrupted 由落库器在 chat_service 收口时写入权威快照，这里不再
+    setdefault——否则 stop 合成的 done 会被塞入无意义的 interrupted=False。
     """
 
-    if event not in ("done", "error"):
+    if event != "error":
         return data
     decorated = dict(data)
     decorated.setdefault("interrupted", interrupted)
