@@ -37,6 +37,7 @@ from app.api import (
     models,
     observability,
     publish,
+    runtime_coverage,
     sandbox,
     secrets,
     shares,
@@ -306,6 +307,7 @@ def create_app() -> FastAPI:
     app.include_router(workflows.router, prefix="/api/v1")
     app.include_router(triggers.router, prefix="/api/v1")
     app.include_router(publish.router, prefix="/api/v1")
+    app.include_router(runtime_coverage.router, prefix="/api/v1")
     # OpenAI 兼容端点在根路径，便于外部 SDK 直接指向工作台
     app.include_router(publish.public_router)
     return app

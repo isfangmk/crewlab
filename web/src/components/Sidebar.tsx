@@ -40,6 +40,7 @@ import {
   ScrollText,
   Activity,
   Coins,
+  Gauge,
   TestTube2,
   Globe,
   Users,
@@ -465,6 +466,7 @@ export function Sidebar() {
           items={[
             { key: 'observability', to: '/observability', icon: Activity, label: tr('可观测', 'Observability') },
             { key: 'usage', to: '/usage', icon: Coins, label: tr('用量与成本', 'Usage & cost') },
+            { key: 'runtime-coverage', to: '/runtime-coverage', icon: Gauge, label: tr('运行时覆盖率', 'Runtime coverage') },
             { key: 'evals', to: '/evals', icon: TestTube2, label: tr('评测', 'Evals') },
           ]}
         />

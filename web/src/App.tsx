@@ -33,6 +33,7 @@ const KnowledgeSourcesPage = lazy(() => import('@/pages/KnowledgeSources'));
 const SessionsPage = lazy(() => import('@/pages/Sessions'));
 const ObservabilityPage = lazy(() => import('@/pages/Observability'));
 const UsagePage = lazy(() => import('@/pages/Usage'));
+const RuntimeCoveragePage = lazy(() => import('@/pages/RuntimeCoverage'));
 const AuditPage = lazy(() => import('@/pages/Audit'));
 const UsersPage = lazy(() => import('@/pages/Users'));
 const TenantsPage = lazy(() => import('@/pages/Tenants'));
@@ -120,6 +121,7 @@ export default function App() {
         <Route path="/approvals/:id" element={<ApprovalDetailPage key={location.pathname} />} />
         <Route path="/observability" element={<ObservabilityPage />} />
         <Route path="/usage" element={<UsagePage />} />
+        <Route path="/runtime-coverage" element={<RuntimeCoveragePage />} />
         <Route path="/sandbox" element={<SandboxPage />} />
         <Route path="/audit" element={<AuditPage />} />
         <Route path="/users" element={<UsersPage />} />
