@@ -18,7 +18,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Awaitable, cast
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adk_runtime.headless import WorkerBudget
@@ -592,6 +592,45 @@ async def stop_graph(db: AsyncSession, graph_uid: str) -> bool:
         await _refresh_graph_state(db, graph_uid, task_graph_events.open(graph_uid))
     logger.info("停止任务图 graph_uid=%s active=%s", graph_uid, any_active)
     return True
+
+
+async def purge_graphs(db: AsyncSession, graph_uids: list[str]) -> int:
+    """级联清除任务图：编辑重发截断消息时同步删掉该消息产出的图。
+
+    运行中的图先置停止标志，调度下个屏障即停；执行节点写回时 _get_graph
+    已查不到行会安全返回，不会幽灵复活。DB 行（节点 CASCADE）、Redis
+    状态/节点集合/停止标志、事件流一并清掉，避免残留 uid 被工作台拉到。
+    """
+    if not graph_uids:
+        return 0
+    redis = redis_distributed.get_redis()
+    # 删前留通知所需归属（created_by/session_id）：工作台据此知道列表变了。
+    owners = {
+        r.graph_uid: (r.created_by, r.session_id)
+        for r in (
+            await db.scalars(select(TaskGraphRun).where(TaskGraphRun.graph_uid.in_(graph_uids)))
+        ).all()
+    }
+    for uid in graph_uids:
+        await _ensure_runtime(uid).set_stop_requested(True)
+    result = await db.execute(delete(TaskGraphRun).where(TaskGraphRun.graph_uid.in_(graph_uids)))
+    await db.commit()
+    deleted = result.rowcount or 0
+    for uid in graph_uids:
+        await cast(Awaitable[int], redis.delete(_state_key(uid), _nodes_key(uid)))
+        await _ensure_runtime(uid).set_stop_requested(False)
+        await task_graph_events.drop(uid)
+    for uid in graph_uids:
+        owner = owners.get(uid)
+        if owner is None:
+            continue
+        await notification_bus.publish(
+            owner[0],
+            kind="graph_deleted",
+            payload={"graph_uid": uid, "session_id": owner[1]},
+        )
+    logger.info("清除任务图 uid=%s rows=%s", graph_uids, deleted)
+    return int(deleted)
 
 
 async def retry_node(db: AsyncSession, graph_uid: str, node_uid: str) -> TaskGraphNode | None:

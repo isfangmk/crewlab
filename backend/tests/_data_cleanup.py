@@ -76,14 +76,22 @@ def _pk_sql(table: str, columns: list[str]) -> str:
     if len(columns) == 1:
         # 表名/列名来自 information_schema，非外部输入
         return f"SELECT {columns[0]}::text FROM {table}"  # noqa: S608
-    parts = ", ".join(f"{c}::text" for c in columns)
-    return f"SELECT concat_ws('\\x1f', {parts}) FROM {table}"  # noqa: S608
+    # PG 标准字符串不解释 \x 转义，必须用 E'' 扩展串才能产出真 0x1F 分隔符，
+    # 否则与下方 Python 的 "\x1f" split 不一致，复合主键切不开导致缺 bind 参数、
+    # 清理中途抛错整批回滚（典型受害者：ADK sessions 的复合主键）。
+    # NULL 列用哨兵占位，保证段数与列数一致；_pk_where 同步用 coalesce 匹配。
+    _NULL_SENTINEL = "_PK_NULL_"
+    parts = ", ".join(f"coalesce({c}::text, '{_NULL_SENTINEL}')" for c in columns)
+    return f"SELECT concat_ws(E'\\x1f', {parts}) FROM {table}"  # noqa: S608
 
 
 def _pk_where(table: str, columns: list[str]) -> str:
     """构造按主键删除的 WHERE 条件，参数名 pk0/pk1...。"""
 
-    parts = " AND ".join(f"{c}::text = :pk{i}" for i, c in enumerate(columns))
+    _NULL_SENTINEL = "_PK_NULL_"
+    parts = " AND ".join(
+        f"coalesce({c}::text, '{_NULL_SENTINEL}') = :pk{i}" for i, c in enumerate(columns)
+    )
     return f"DELETE FROM {table} WHERE {parts}"  # noqa: S608
 
 

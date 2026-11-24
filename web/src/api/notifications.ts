@@ -11,10 +11,12 @@ import { readSseFrames } from '@/api/sse';
 
 export type NotificationKind =
   | 'chat_refetch'
+  | 'turn_started'
   | 'approval_decided'
   | 'approval_created'
   | 'graph_created'
   | 'graph_updated'
+  | 'graph_deleted'
   | 'graph_finished'
   | 'knowledge_sync_done'
   | 'eval_run_done'

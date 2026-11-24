@@ -31,7 +31,11 @@ export type ChatLiveDetail =
   // create_plan 的继任者 submit_task_graph 落库：右栏工作台据此重拉列表并切到新图。
   | { type: 'graph_created'; graphUid: string }
   // 草稿图被对话/卡片改动：已打开同一张图的工作台据此静默重拉快照。
-  | { type: 'graph_updated'; graphUid: string };
+  | { type: 'graph_updated'; graphUid: string }
+  // 编辑重发清掉了旧图：工作台据此清掉选中/聚焦快照并重载列表。
+  | { type: 'graph_deleted'; graphUid: string }
+  // 另一标签/带外入口发起了新回合：已打开该会话的标签据此立即 attach 续流。
+  | { type: 'turn_started'; sessionId: string };
 
 export function emitChatLive(detail: ChatLiveDetail): void {
   window.dispatchEvent(new CustomEvent<ChatLiveDetail>(CHAT_LIVE_EVENT, { detail }));

@@ -310,6 +310,8 @@ export default function ChatThreadPage() {
   // controller 引用仅用于 abort——它一挂载就存在，但多数会话并无活跃回合。
   const attachControllerRef = useRef<AbortController | null>(null);
   const attachActiveRef = useRef(false);
+  // onLive 是空依赖 effect：用 ref 持有最新 attach 函数，供 turn_started 实时触发。
+  const tryAttachRef = useRef<() => void>(() => {});
 
   const localStreams = useRef(new WeakSet<AbortController>());
 
@@ -1024,12 +1026,14 @@ export default function ChatThreadPage() {
     return () => window.removeEventListener(CHAT_QUEUE_CHANGED_EVENT, onQueueChanged);
   }, [refreshQueue, sessionId]);
 
-  // 多标签页续流：打开/切到本会话时，若 Redis 登记有进行中回合且不是本标签发起的，
-  // attach 该回合事件流，补发已产出帧并续推后续帧（走 onLive 复用同一套渲染）。
-  useEffect(() => {
+  // 多标签页续流：打开/切到本会话，或收到 turn_started 通知时，若 Redis 登记有
+  // 进行中回合且不是本标签发起的，attach 该回合事件流补发+续推（走 onLive 同一套渲染）。
+  const tryAttachActiveTurn = useCallback(() => {
     if (!sessionId) return;
     // 本标签正在发（自己持有 controller）时由自己的 SSE 路径消费，不重复 attach
     if (getChatTurnController(sessionId) !== null) return;
+    // 已 attach 且未中止：避免 turn_started 重复触发时叠第二条流。
+    if (attachControllerRef.current && !attachControllerRef.current.signal.aborted) return;
     const ctrl = new AbortController();
     attachControllerRef.current = ctrl;
     void attachActiveTurn(sessionId, ctrl.signal)
@@ -1043,18 +1047,29 @@ export default function ChatThreadPage() {
         attachActiveRef.current = false;
         if (attachControllerRef.current === ctrl) attachControllerRef.current = null;
       });
-    return () => {
-      ctrl.abort();
-      attachActiveRef.current = false;
-      if (attachControllerRef.current === ctrl) attachControllerRef.current = null;
-    };
   }, [sessionId]);
+  tryAttachRef.current = tryAttachActiveTurn;
+
+  useEffect(() => {
+    tryAttachActiveTurn();
+    return () => {
+      attachControllerRef.current?.abort();
+      attachActiveRef.current = false;
+      attachControllerRef.current = null;
+    };
+  }, [tryAttachActiveTurn]);
 
   // 审批 SSE 续跑：把增量帧接到当前会话消息列表，恢复打字机
   useEffect(() => {
     const onLive = (ev: Event) => {
       const detail = (ev as CustomEvent<ChatLiveDetail>).detail;
       if (!detail) return;
+      if (detail.type === 'turn_started') {
+        // 另一标签发起了本会话的新回合：立即 attach 续流，实时看到输出，
+        // 不必等回合结束的 chat_refetch（发起页持有 controller，tryAttach 内部会跳过）。
+        if (detail.sessionId === sessionId) tryAttachRef.current();
+        return;
+      }
       if (detail.type === 'busy') {
         submittingRef.current = detail.busy;
         setSubmitting(detail.busy);

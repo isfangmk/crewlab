@@ -192,6 +192,14 @@ async def begin_streamed_turn(
 
     # start_turn 原子 check-and-set：并发双提交只有一个能占位成功。
     turn_id = await chat_stream_bus.start_turn(session_id)
+    # 回合开始广播：已打开同一会话的其它标签页据此立即 attach 续流，
+    # 不必等回合结束的 chat_refetch 才看到输出（发起页自己走 SSE，不重复 attach）。
+    if owner_uid is not None:
+        await notification_bus.publish(
+            owner_uid,
+            kind="turn_started",
+            payload={"session_id": session_id, "turn_id": turn_id},
+        )
     _spawn(
         _produce(
             session_id=session_id,

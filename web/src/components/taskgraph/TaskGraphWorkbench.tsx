@@ -129,13 +129,22 @@ export function TaskGraphWorkbench({
 
   useEffect(() => { void loadList(); }, [loadList]);
 
-  // graph_created 切到新图；graph_updated 只刷新已打开的同一张图（对话改草稿后拓扑即时更新）。
+  // graph_created 切到新图；graph_updated 只刷新已打开的同一张图（对话改草稿后拓扑即时更新）；
+  // graph_deleted 清掉已删图的选中/聚焦快照，再由 loadList 重选剩余图。
   useEffect(() => {
     const onLive = (e: Event) => {
       const detail = (e as CustomEvent<ChatLiveDetail>).detail;
       if (detail?.type === 'graph_created' && detail.graphUid) {
         setSelectedUid(detail.graphUid);
         setFocusUid(null);
+        void loadList();
+      } else if (detail?.type === 'graph_deleted' && detail.graphUid) {
+        if (detail.graphUid === selectedUid) {
+          setSelectedUid(null);
+          setFocusUid(null);
+          setWire(null);
+          setLiveProcess({});
+        }
         void loadList();
       } else if (detail?.type === 'graph_updated' && detail.graphUid === selectedUid) {
         void loadWire(selectedUid, true);

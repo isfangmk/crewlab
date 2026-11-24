@@ -350,12 +350,6 @@ export function TaskGraphCard({
               <div className="whitespace-pre-wrap text-zinc-300">{selectedNode.instruction}</div>
             </div>
           )}
-          {selectedNode.summary && (
-            <div className="mt-1.5">
-              <div className="text-zinc-500">{tr('结论', 'Conclusion')}</div>
-              <div className="whitespace-pre-wrap text-zinc-300">{selectedNode.summary}</div>
-            </div>
-          )}
         </div>
       )}
 

@@ -23,7 +23,6 @@ PIP_NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}(==[A-Za-z0-9._+
 # 任务图 spec 直接复用本常量：草稿校验与执行装配必须同一口径，否则含 `-` 的 id
 # 能过草稿却在 build_definition 处抛 ValidationError，后台任务静默死掉。
 NODE_ID_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
-_NODE_ID_PATTERN = NODE_ID_PATTERN  # 兼容本模块内既有引用
 # 变量名：与节点 ID 同规则，便于 {{var}} 插值时不会误吞标点。
 _VAR_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 # {{ var }} / {{ var.field[0] }} 插值；这里只取根变量名做「有没有节点产出」的提示。
@@ -223,7 +222,7 @@ class WorkflowNode(BaseModel):
     def _check_id(cls, value: str) -> str:
         if value in _RESERVED_NODE_IDS:
             raise ValueError(f"节点 ID 不能使用保留名: {value}")
-        if _NODE_ID_PATTERN.fullmatch(value) is None:
+        if NODE_ID_PATTERN.fullmatch(value) is None:
             raise ValueError(
                 f"节点 ID 只能包含字母、数字、下划线，且以字母或下划线开头: {value}"
             )
