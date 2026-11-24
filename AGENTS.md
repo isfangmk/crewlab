@@ -71,3 +71,13 @@ Never cut: validation at trust boundaries, error handling that prevents data los
 - 只有发生**表结构变更**（加列/加表/改字段）需要修复历史库时，才写一次性修复脚本。
 - 禁止为「业务数据看起来不对」写数据修复脚本去改用户历史数据——代码在根因处修好即可，
   历史数据保持原样，不要动。遇到历史数据问题只报告，不擅自改写。
+
+## 服务启停只用项目脚本，禁止自己写启动方式
+
+- 后端 / 前端 / MCP / Redis / 沙箱的启动、停止、重启一律走 `scripts/service.ps1`，
+  禁止自己拼 `uvicorn` / `npm run dev` 命令、禁止用 `Start-Process` / `nohup` / 手动重定向日志
+  另起一套——项目已有唯一收口，自造方式会造成日志编码乱码、重复进程链、pid 文件与实际监听不符。
+- 用法：`scripts/service.ps1 start|stop|restart [backend|frontend|mcp|redis|sandbox|all]`。
+  只需重启某项就带该项，如 `scripts/service.ps1 restart backend`。
+- 脚本统一设置 `PYTHONUTF8=1`、维护 `logs/<name>.pid`、由各服务 logger 覆盖写 `logs/<name>.log`，
+  这些都是自己起进程时容易漏掉的部分。
