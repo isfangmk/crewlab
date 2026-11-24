@@ -1071,10 +1071,54 @@ async def _open_mcp_session(db: AsyncSession, server: McpServer):
     return manager, session
 
 
+async def _probe_http_server_lightweight(
+    params: StreamableHTTPConnectionParams, timeout: float
+) -> bool:
+    """streamable-http 探活：裸 initialize 握手，不建完整 session。
+
+    ADK 的完整会话会拉一条常驻 GET SSE 通知流；探活每次建完即关，必然让 SDK
+    打「GET stream disconnected / Error on session runner task」的周期噪音。
+    裸 initialize 同样是端到端握手（带同一套凭证/OAuth header），但不拉 GET stream；
+    服务端若下发 Mcp-Session-Id 则显式 DELETE 清理，不泄漏会话。
+    """
+
+    import httpx
+
+    body = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2024-11-05",
+            "capabilities": {},
+            "clientInfo": {"name": "health-probe", "version": "1"},
+        },
+    }
+    # headers 由 connection_params_for_server 收口（模板渲染 + OAuth/凭证），这里不另造。
+    headers = {
+        **(params.headers or {}),
+        "Accept": "application/json, text/event-stream",
+        "Content-Type": "application/json",
+    }
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        response = await client.post(params.url, json=body, headers=headers)
+        if response.status_code != 200 or '"result"' not in response.text:
+            return False
+        session_id = response.headers.get("mcp-session-id")
+        if session_id:
+            # 服务端要求显式终止会话：DELETE 清理，避免每轮探活泄漏 session。
+            await client.delete(
+                params.url, headers={**headers, "Mcp-Session-Id": session_id}
+            )
+        return True
+
+
 async def probe_server_health(db: AsyncSession, server: McpServer) -> bool:
-    """轻量探活：initialize 握手 + ping，只更新 status / last_error / last_probed_at。
+    """轻量探活：initialize 握手，只更新 status / last_error / last_probed_at。
 
     与 test_server 分工：探活不刷工具缓存、不探测附加能力、不动嵌入同步。
+    HTTP 走裸 initialize（不建完整会话、不拉 GET SSE 流，零断连噪音）；
+    stdio 无 SSE 流，仍走完整会话握手。
     """
 
     import asyncio
@@ -1085,13 +1129,21 @@ async def probe_server_health(db: AsyncSession, server: McpServer) -> bool:
     # stdio 每次探活都要拉起一个本机进程，握手比 HTTP 慢
     probe_timeout = STDIO_CONNECT_TIMEOUT_SECONDS if server.transport == "stdio" else 10
     try:
-        manager, session = await asyncio.wait_for(
-            _open_mcp_session(db, server), timeout=probe_timeout
-        )
-        await asyncio.wait_for(session.send_ping(), timeout=probe_timeout)
-        ok = True
-        server.status = "ok"
-        server.last_error = ""
+        if server.transport == "http":
+            params = await connection_params_for_server(db, server)
+            ok = await asyncio.wait_for(
+                _probe_http_server_lightweight(params, probe_timeout),
+                timeout=probe_timeout,
+            )
+        else:
+            manager, session = await asyncio.wait_for(
+                _open_mcp_session(db, server), timeout=probe_timeout
+            )
+            await asyncio.wait_for(session.send_ping(), timeout=probe_timeout)
+            ok = True
+        if ok:
+            server.status = "ok"
+            server.last_error = ""
     except Exception as exc:  # noqa: BLE001 — 探活失败只记状态，不向调用方抛
         server.status = "error"
         server.last_error = f"{type(exc).__name__}: {exc}"
