@@ -335,6 +335,8 @@ async def _iter_runner_events(
     # 生产端两种报错都可能发生：异常由外层 try/except 转 error 帧，错误 Event
     # 过去却被这里跳过（后续即便不抛也会误发 done）。统一在此收口：见过错误
     # Event 就发 error 终态帧，并压掉末尾的 done，避免成功形状的静默失败。
+    # 用户主动插话置位 abort_signal 时 ADK 也会报 INVOCATION_ABORTED：这种情况
+    # 直接 break 走 done 收尾，不发 error（否则用户操作被弹成红框）。
     error_frame_emitted = False
 
     def _absorb_usage(event: Any) -> None:
@@ -413,6 +415,17 @@ async def _iter_runner_events(
         event_error_code = getattr(event, "error_code", None)
         event_error_message = getattr(event, "error_message", None)
         if event_error_code and not error_frame_emitted:
+            # 用户主动插话置位 abort_signal 时 ADK 报 INVOCATION_ABORTED。
+            # break 立即跳出走 done 收尾：前端即时收到终态，不弹红框，
+            # 队列里的插话消息也能立刻起新回合。由 chat_service 据 abort_signal
+            # 给 done 打 interrupted，半句照常落库并标"已打断"。
+            if abort_signal is not None and abort_signal.is_set():
+                logger.info(
+                    "用户中断的 ADK 错误事件已收口 session_id=%s code=%s",
+                    session_id,
+                    event_error_code,
+                )
+                break
             readable = str(event_error_message or event_error_code)
             logger.error(
                 "ADK 错误事件 session_id=%s code=%s message=%s",
