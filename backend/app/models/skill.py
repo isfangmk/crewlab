@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import String, Text, func
+from sqlalchemy import Integer, String, Text, func, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.models.base import AwareDateTime, Base
+from app.models.base import AwareDateTime, Base, TenantScopedMixin
 
 
-class UserSkill(Base):
+class UserSkill(TenantScopedMixin, Base):
     """用户创建的技能；内置磁盘技能（backend/skills）不落库。
 
     字段与 ADK 的 Skill 模型一一对应：
@@ -23,7 +23,13 @@ class UserSkill(Base):
 
     __tablename__ = "user_skills"
 
-    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "key", name="uq_userskill_tenant_key"),
+        {"sqlite_autoincrement": True},
+    )
+
+    key: Mapped[str] = mapped_column(String(64), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)
     # frontmatter 的 allowed-tools（ADK 实验字段，空格分隔；本平台不据此放行审批）
     preapproved_tools: Mapped[str] = mapped_column(

@@ -7,6 +7,7 @@
 // 不用 EventSource（带不上 Authorization），沿用 fetch + readSseFrames。
 
 import { getToken } from '@/store/auth';
+import { authHeaders } from '@/api/client';
 import { readSseFrames } from '@/api/sse';
 
 export type NotificationKind =
@@ -41,7 +42,7 @@ export function subscribeNotifications(onNotification: NotificationHandler): () 
         const res = await fetch(url.toString(), {
           headers: {
             Accept: 'text/event-stream',
-            Authorization: `Bearer ${token}`,
+            ...authHeaders(),
           },
           signal: controller.signal,
         });

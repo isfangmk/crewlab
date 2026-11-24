@@ -13,7 +13,7 @@ from sqlalchemy import JSON, Boolean, ForeignKey, Integer, String, Text, func, t
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.models.base import AwareDateTime, Base
+from app.models.base import AwareDateTime, Base, TenantScopedMixin
 
 if TYPE_CHECKING:
     from app.models.knowledge_source import KnowledgeSource
@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 TagsJSON = JSON().with_variant(JSONB(), "postgresql")
 
 
-class KnowledgeDoc(Base):
+class KnowledgeDoc(TenantScopedMixin, Base):
     """知识库文档正文与元数据。"""
 
     __tablename__ = "knowledge_docs"
@@ -75,7 +75,7 @@ class KnowledgeDoc(Base):
     )
 
 
-class KnowledgeChunk(Base):
+class KnowledgeChunk(TenantScopedMixin, Base):
     """文档切块；向量按切块 id 存在向量库里。"""
 
     __tablename__ = "knowledge_chunks"

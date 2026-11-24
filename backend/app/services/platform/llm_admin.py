@@ -300,7 +300,7 @@ async def validate_and_save(
         row.enabled = False
         # default_provider 不能指向刚被禁用的 provider：
         # 否则模型目录会整体报错，且用户拿不到任何可选模型。
-        setting = await db.get(AppSetting, "default_provider")
+        setting = await db.scalar(select(AppSetting).where(AppSetting.key == "default_provider"))
         if setting is not None and setting.value == provider:
             await db.delete(setting)
             logger.info(
@@ -374,7 +374,7 @@ async def validate_and_save(
         row.tls_insecure = tls_insecure
         row.model_prices_json = normalized_prices
 
-    setting = await db.get(AppSetting, "default_provider")
+    setting = await db.scalar(select(AppSetting).where(AppSetting.key == "default_provider"))
     if setting is None:
         db.add(AppSetting(key="default_provider", value=provider))
     await db.commit()

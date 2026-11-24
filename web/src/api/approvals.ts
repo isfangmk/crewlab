@@ -1,5 +1,4 @@
-import { getToken } from '@/store/auth';
-import { request } from './client';
+import { request, authHeaders } from './client';
 import { consumeSseResponse, type StreamCallbacks } from './chat';
 
 // 审批收件箱 API：/v1/approvals/*。
@@ -109,8 +108,7 @@ export async function streamApproveApproval(
     Accept: 'text/event-stream',
     'Content-Type': 'application/json',
   };
-  const token = getToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
+  Object.assign(headers, authHeaders());
 
   let approval: Approval | null = null;
   const res = await fetch(`/api/v1/approvals/${encodeURIComponent(id)}/approve/stream`, {

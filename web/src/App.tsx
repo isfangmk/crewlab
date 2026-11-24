@@ -35,6 +35,7 @@ const ObservabilityPage = lazy(() => import('@/pages/Observability'));
 const UsagePage = lazy(() => import('@/pages/Usage'));
 const AuditPage = lazy(() => import('@/pages/Audit'));
 const UsersPage = lazy(() => import('@/pages/Users'));
+const TenantsPage = lazy(() => import('@/pages/Tenants'));
 const ShareViewPage = lazy(() => import('@/pages/ShareView'));
 const EvalShareViewPage = lazy(() => import('@/pages/EvalShareView'));
 const ExportSharePage = lazy(() => import('@/pages/ExportShare'));
@@ -121,6 +122,7 @@ export default function App() {
         <Route path="/sandbox" element={<SandboxPage />} />
         <Route path="/audit" element={<AuditPage />} />
         <Route path="/users" element={<UsersPage />} />
+        <Route path="/tenants" element={<TenantsPage />} />
         <Route path="/agents" element={<AgentsPage />} />
         <Route path="/mcp" element={<McpPage />} />
         <Route path='/workflows' element={<WorkflowsPage />} />

@@ -11,10 +11,10 @@ from datetime import datetime
 from sqlalchemy import Boolean, Integer, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.models.base import AwareDateTime, Base
+from app.models.base import AwareDateTime, Base, TenantScopedMixin
 
 
-class MemoryItem(Base):
+class MemoryItem(TenantScopedMixin, Base):
     """一条长期记忆；scope_agent_id 为空 = 全局记忆（所有助理可回忆）。"""
 
     __tablename__ = "memory_items"

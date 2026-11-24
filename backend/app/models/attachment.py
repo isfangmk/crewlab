@@ -7,10 +7,10 @@ from datetime import datetime
 from sqlalchemy import ForeignKey, Integer, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.models.base import AwareDateTime, Base
+from app.models.base import AwareDateTime, Base, TenantScopedMixin
 
 
-class ChatAttachment(Base):
+class ChatAttachment(TenantScopedMixin, Base):
     """一条消息引用的图片附件；内容以 base64 存于 data_url。"""
 
     __tablename__ = "chat_attachments"

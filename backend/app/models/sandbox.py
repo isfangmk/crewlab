@@ -12,10 +12,10 @@ from datetime import datetime
 from sqlalchemy import Integer, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.models.base import AwareDateTime, Base
+from app.models.base import AwareDateTime, Base, TenantScopedMixin
 
 
-class SandboxExecution(Base):
+class SandboxExecution(TenantScopedMixin, Base):
     """一次沙盒代码执行的记录。"""
 
     __tablename__ = "sandbox_executions"

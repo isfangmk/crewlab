@@ -71,8 +71,8 @@ async def resolve_chunk_params(db: AsyncSession) -> tuple[int, int]:
 
     from app.models.llm import AppSetting
 
-    size_row = await db.get(AppSetting, "knowledge.chunk_size")
-    overlap_row = await db.get(AppSetting, "knowledge.chunk_overlap")
+    size_row = await db.scalar(select(AppSetting).where(AppSetting.key == "knowledge.chunk_size"))
+    overlap_row = await db.scalar(select(AppSetting).where(AppSetting.key == "knowledge.chunk_overlap"))
     if size_row is None:
         raise ValueError("缺少 knowledge.chunk_size")
     if overlap_row is None:
@@ -756,7 +756,7 @@ async def resolve_rrf_min_score(db: AsyncSession) -> float:
 
     from app.models.llm import AppSetting
 
-    row = await db.get(AppSetting, "knowledge.rrf_min_score")
+    row = await db.scalar(select(AppSetting).where(AppSetting.key == "knowledge.rrf_min_score"))
     if row is None:
         raise ValueError("缺少 knowledge.rrf_min_score")
     try:
@@ -994,16 +994,19 @@ def extract_upload_text(*, filename: str, raw: bytes) -> str:
 
 
 def source_file_path(doc_id: str, filename: str) -> Path:
-    """上传原件的落盘路径：{存储目录}/{文档 id}{原扩展名}。
+    """上传原件的落盘路径：{存储目录}/t{tenant_id}/{文档 id}{原扩展名}。
 
     扩展名取自原件名且必须在上传白名单内，防止任意路径拼接。
+    按租户分目录，文件系统层面也隔离。
     """
 
     lower = filename.lower()
     ext = Path(lower).suffix
     if ext not in (".md", ".txt", ".pdf", ".docx"):
         raise ValueError(f"源文件扩展名不受支持: {ext or '(无)'}")
-    directory = Path(get_settings().knowledge_upload_dir)
+    from app.request_context import require_tenant_id
+
+    directory = Path(get_settings().knowledge_upload_dir) / f"t{require_tenant_id()}"
     directory.mkdir(parents=True, exist_ok=True)
     return directory / f"{doc_id}{ext}"
 

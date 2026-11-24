@@ -11,7 +11,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
 
-from app.request_context import set_request_id, set_session_id, set_user_id
+from app.request_context import set_request_id, set_session_id, set_tenant_id, set_user_id
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +24,9 @@ class RequestIdMiddleware(BaseHTTPMiddleware):
         set_request_id(rid)
         set_user_id("-")
         set_session_id("-")
+        # 每请求重置租户；由 require_auth 在鉴权后写入真实值。
+        # 不清除会让上一请求的租户泄漏到未鉴权路径。
+        set_tenant_id(None)
         start = time.perf_counter()
         status = 500
         try:

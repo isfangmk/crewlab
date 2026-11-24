@@ -125,10 +125,17 @@ async def _loop(root: Path) -> None:
         try:
             async with leader.hold() as held:
                 if held:
-                    from app.db import SessionLocal
+                    from app.services.tenant.tenant_context import (
+                        list_tenant_ids,
+                        tenant_session,
+                    )
 
-                    async with SessionLocal() as db:
-                        stats = await sync_vault_once(db, root)
+                    stats = {"created": 0, "updated": 0, "deleted": 0, "unchanged": 0}
+                    for tid in await list_tenant_ids():
+                        async with tenant_session(tid) as db:
+                            one = await sync_vault_once(db, root)
+                        for key in stats:
+                            stats[key] += one[key]
                     if first_round:
                         logger.info(
                             "内置知识库启动同步 dir=%s created=%s updated=%s deleted=%s unchanged=%s",

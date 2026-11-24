@@ -1,5 +1,19 @@
-import { getToken, useAuth } from '@/store/auth';
+import { getToken, getTenantId, useAuth } from '@/store/auth';
 import { getLocale } from '@/i18n/locale';
+
+/** 直连 fetch（SSE / 上传 / 导出）的统一鉴权与租户头。
+ *
+ * 这些调用不走 request()，但同样必须带 X-Tenant-Id，否则后端按默认租户取数，
+ * 平台管理员切换租户后会出现「界面切了、数据没切」的越界问题。
+ */
+export function authHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {};
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const tenantId = getTenantId();
+  if (tenantId !== null) headers['X-Tenant-Id'] = String(tenantId);
+  return headers;
+}
 
 export class ApiError extends Error {
   status: number;
@@ -36,8 +50,7 @@ export async function request<T = unknown>(
   };
 
   if (!opts.noAuth) {
-    const token = getToken();
-    if (token) headers['Authorization'] = `Bearer ${token}`;
+    Object.assign(headers, authHeaders());
   }
 
   let payload: BodyInit | undefined;
@@ -105,15 +118,12 @@ export async function requestFile(
   path: string,
   query?: URLSearchParams
 ): Promise<DownloadedFile> {
-  const token = getToken();
   const qs = query?.toString() ?? '';
   const url = `${BASE}${path.startsWith('/') ? path : `/${path}`}${qs ? `?${qs}` : ''}`;
 
   let res: Response;
   try {
-    res = await fetch(url, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
+    res = await fetch(url, { headers: authHeaders() });
   } catch (err) {
     throw new ApiError((err as Error).message || 'Network error', 0);
   }

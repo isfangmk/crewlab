@@ -3,13 +3,30 @@
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Generator
 from pathlib import Path
 
 import httpx
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+async def create_test_schema(conn) -> None:
+    """测试独立 SQLite 库建表：create_all 后补种子租户，满足 tenant_id 外键。
+
+    所有 TenantScopedMixin 表的 tenant_id 都引用 tenants(id)；独立测试库没有
+    lifespan 的 bootstrap，必须显式插入 id=1，否则写入业务表触发 FK 失败。
+    """
+
+    from sqlalchemy import text
+    from app.models import Base
+
+    await conn.run_sync(Base.metadata.create_all)
+    await conn.execute(text(
+        "INSERT OR IGNORE INTO tenants (id, name, slug, status) "
+        "VALUES (1, '测试租户', 'default', 'active')"
+    ))
 
 
 async def default_llm() -> tuple[str, str]:
@@ -69,6 +86,23 @@ async def collect_turn_events(
             if event_name == "done":
                 break
     return frames
+
+
+@pytest.fixture(autouse=True)
+def _test_tenant_context() -> Generator[None, None, None]:
+    """直连 DB 的测试不在 HTTP 请求里，显式设置默认租户上下文。
+
+    与 require_auth 中间件对每个请求做的事一致；测试需要写 TenantScopedMixin 表，
+    tenant_id 列默认值 require_tenant_id() 在无上下文时会显式失败。
+    """
+
+    from app.request_context import set_tenant_id, tenant_id_var
+
+    token = set_tenant_id(1)
+    try:
+        yield
+    finally:
+        tenant_id_var.reset(token)
 
 
 @pytest.fixture(autouse=True)

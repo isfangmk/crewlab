@@ -53,10 +53,14 @@ async def _loop() -> None:
         try:
             async with leader.hold() as held:
                 if held:
-                    from app.db import SessionLocal
+                    from app.services.tenant.tenant_context import (
+                        list_tenant_ids,
+                        tenant_session,
+                    )
 
-                    async with SessionLocal() as db:
-                        await probe_enabled_servers_once(db)
+                    for tid in await list_tenant_ids():
+                        async with tenant_session(tid) as db:
+                            await probe_enabled_servers_once(db)
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001 — 探活失败不拖垮进程，下一轮重试

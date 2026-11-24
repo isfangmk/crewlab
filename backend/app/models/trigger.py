@@ -4,16 +4,17 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, ForeignKey, Integer, String, Text, func
+from sqlalchemy import Boolean, ForeignKey, Integer, String, Text, func, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.models.base import AwareDateTime, Base
+from app.models.base import AwareDateTime, Base, TenantScopedMixin
 
 
-class TriggerRule(Base):
+class TriggerRule(TenantScopedMixin, Base):
     """触发器规则：到点/被调用时发起一次工作流运行或助理会话。"""
 
     __tablename__ = "trigger_rules"
+    __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_triggerrule_tenant_name"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     name: Mapped[str] = mapped_column(String(128), nullable=False)
@@ -36,7 +37,7 @@ class TriggerRule(Base):
     max_retries: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     # webhook 型：sha256(token)；其他类型存唯一占位值（列上有唯一约束）
     webhook_token_hash: Mapped[str] = mapped_column(
-        String(128), nullable=False, default="", unique=True
+        String(128), nullable=False, default=""
     )
     # 调度器缓存的下次触发时间；cron 型由调度器维护
     next_fire_at: Mapped[datetime | None] = mapped_column(AwareDateTime(), nullable=True)
@@ -47,7 +48,7 @@ class TriggerRule(Base):
     )
 
 
-class TriggerRun(Base):
+class TriggerRun(TenantScopedMixin, Base):
     """一次触发的执行留痕；ref_id 是工作流 run_uid 或会话 id。"""
 
     __tablename__ = "trigger_runs"

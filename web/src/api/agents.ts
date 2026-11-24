@@ -1,6 +1,5 @@
-import { request } from './client';
+import { request, authHeaders } from './client';
 import { tr as trInline } from '@/i18n/locale';
-import { getToken } from '@/store/auth';
 import { consumeSseResponse, type StreamCallbacks } from './chat';
 
 export type AgentSource = 'builtin' | 'disk' | 'user';
@@ -151,8 +150,7 @@ export async function playgroundStream(
     Accept: 'text/event-stream',
     'Content-Type': 'application/json',
   };
-  const token = getToken();
-  if (token) headers['Authorization'] = `Bearer ${token}`;
+  Object.assign(headers, authHeaders());
   const res = await fetch('/api/v1/agents/playground/stream', {
     method: 'POST',
     headers,

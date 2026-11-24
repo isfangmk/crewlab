@@ -26,6 +26,7 @@ from app.common.async_util import spawn_tracked
 from app.common.status import TERMINAL_NODE
 from app.db import SessionLocal
 from app.models.task_graph import TaskGraphNode, TaskGraphRun
+from app.redis import tenant_key
 from app.schemas.task_graph import TaskGraphSpec
 from app.services.platform import notification_bus, redis_distributed
 from app.services.platform.task_control import StopSignal
@@ -43,11 +44,11 @@ _TERMINAL_GRAPH = ("succeeded", "failed", "stopped")
 
 
 def _state_key(graph_uid: str) -> str:
-    return f"taskgraph:state:{graph_uid}"
+    return tenant_key("taskgraph:state", graph_uid)
 
 
 def _nodes_key(graph_uid: str) -> str:
-    return f"taskgraph:nodes:{graph_uid}"
+    return tenant_key("taskgraph:nodes", graph_uid)
 
 
 def _stop_flag(graph_uid: str) -> str:

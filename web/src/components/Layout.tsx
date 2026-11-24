@@ -3,19 +3,22 @@ import { Outlet } from 'react-router-dom';
 import { Sidebar } from './Sidebar';
 import { CommandPalette } from './CommandPalette';
 import { useUi } from '@/store/ui';
+import { useAuth } from '@/store/auth';
 import { useSystemTimezone } from '@/store/systemTimezone';
 import { tr as trInline } from '@/i18n/locale';
 
 export function Layout() {
   const paletteOpen = useUi((s) => s.paletteOpen);
   const setPaletteOpen = useUi((s) => s.setPaletteOpen);
+  // 系统时区属于租户配置：切换租户后必须重拉，否则沿用旧租户时区甚至报错。
+  const tenantId = useAuth((s) => s.tenantId);
   const refreshTimezone = useSystemTimezone((s) => s.refresh);
   const tzLoaded = useSystemTimezone((s) => s.loaded);
   const tzError = useSystemTimezone((s) => s.error);
 
   useEffect(() => {
     void refreshTimezone();
-  }, [refreshTimezone]);
+  }, [refreshTimezone, tenantId]);
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {

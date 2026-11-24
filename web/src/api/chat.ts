@@ -1,7 +1,6 @@
 import type { AssistantPage } from '@/lib/assistantPage';
-import { ApiError, request } from './client';
+import { ApiError, request, authHeaders } from './client';
 import { readSseFrames, type SseFrame } from './sse';
-import { getToken } from '@/store/auth';
 import { errorText } from '@/lib/errors';
 
 export type ChatRole = 'user' | 'assistant' | 'tool' | 'system';
@@ -238,9 +237,7 @@ export async function exportSession(
   sessionId: string,
   format: SessionExportFormat,
 ): Promise<string> {
-  const headers: Record<string, string> = {};
-  const token = getToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
+  const headers: Record<string, string> = { ...authHeaders() };
   const res = await fetch(
     `/api/v1/chat/sessions/${encodeURIComponent(sessionId)}/export?format=${format}`,
     { headers },
@@ -424,9 +421,7 @@ export function interjectQueueItem(sessionId: string | number, itemId: string) {
 export async function uploadChatAttachment(sessionId: string | number, file: File): Promise<ImageAttachment> {
   const form = new FormData();
   form.append('file', file);
-  const headers: Record<string, string> = {};
-  const token = getToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
+  const headers: Record<string, string> = { ...authHeaders() };
   const response = await fetch(`/api/v1/chat/sessions/${encodeURIComponent(String(sessionId))}/attachments`, {
     method: 'POST',
     headers,
@@ -439,9 +434,7 @@ export async function uploadChatAttachment(sessionId: string | number, file: Fil
 }
 
 export async function loadChatAttachment(sessionId: string | number, attachmentId: string): Promise<string> {
-  const headers: Record<string, string> = {};
-  const token = getToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
+  const headers: Record<string, string> = { ...authHeaders() };
   const response = await fetch(`/api/v1/chat/sessions/${encodeURIComponent(String(sessionId))}/attachments/${encodeURIComponent(attachmentId)}`, { headers });
   if (!response.ok) {
     throw new ApiError(await response.text(), response.status);
@@ -656,9 +649,7 @@ export async function openTurnEventStream(
   signal?: AbortSignal,
 ): Promise<Response> {
   const base = `/api/v1/chat/sessions/${encodeURIComponent(String(sessionId))}`;
-  const headers: Record<string, string> = { Accept: 'text/event-stream' };
-  const token = getToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
+  const headers: Record<string, string> = { Accept: 'text/event-stream', ...authHeaders() };
   return fetch(`${base}/events?turn_id=${encodeURIComponent(turnId)}`, {
     headers,
     signal,
@@ -680,9 +671,8 @@ export async function streamMessage(
   const base = `/api/v1/chat/sessions/${encodeURIComponent(String(sessionId))}`;
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
+    ...authHeaders(),
   };
-  const token = getToken();
-  if (token) headers['Authorization'] = `Bearer ${token}`;
 
   const body: Record<string, unknown> = {
     content,
@@ -797,9 +787,8 @@ export async function streamEditResend(
   const headers: Record<string, string> = {
     Accept: 'text/event-stream',
     'Content-Type': 'application/json',
+    ...authHeaders(),
   };
-  const token = getToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
   const base = `/api/v1/chat/sessions/${encodeURIComponent(String(sessionId))}`;
   const startRes = await fetch(`${base}/messages/edit-resend`, {
     method: 'POST',

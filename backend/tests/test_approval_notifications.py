@@ -13,6 +13,7 @@ from app.models.chat import ChatSession
 from app.redis import get_redis
 from app.services.chat import approval_service
 from app.services.platform import notification_bus
+from tests.conftest import create_test_schema
 
 
 def _new_sessionmaker(path):
@@ -32,7 +33,7 @@ async def test_create_pending_approval_publishes_notification(tmp_path) -> None:
     created_ids: list[str] = []
     try:
         async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+            await create_test_schema(conn)
 
         async with sessionmaker() as db:
             db.add(

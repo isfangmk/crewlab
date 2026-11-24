@@ -30,13 +30,10 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, cast
 
-from app.redis import get_redis
+from app.redis import get_redis, tenant_key
 
 logger = logging.getLogger(__name__)
 
-_ORDER_KEY = "chat:queue:{sid}"
-_DATA_KEY = "chat:queue:data:{sid}"
-_INT_KEY = "chat:queue:int:{sid}"
 # 队列 TTL（秒）：24h。回答中排队的消息是临时缓冲，长期不活跃自动回收
 _QUEUE_TTL = 24 * 3600
 
@@ -83,15 +80,15 @@ return result
 
 
 def _order_key(session_id: str) -> str:
-    return _ORDER_KEY.format(sid=session_id)
+    return tenant_key("chat:queue", session_id)
 
 
 def _data_key(session_id: str) -> str:
-    return _DATA_KEY.format(sid=session_id)
+    return tenant_key("chat:queue:data", session_id)
 
 
 def _int_key(session_id: str) -> str:
-    return _INT_KEY.format(sid=session_id)
+    return tenant_key("chat:queue:int", session_id)
 
 
 @dataclass(frozen=True)

@@ -11,17 +11,17 @@ from datetime import datetime
 from sqlalchemy import Boolean, ForeignKey, Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.models.base import AwareDateTime, Base
+from app.models.base import AwareDateTime, Base, TenantScopedMixin
 
 
-class McpServer(Base):
+class McpServer(TenantScopedMixin, Base):
     """外部 MCP Server 注册信息。"""
 
     __tablename__ = "mcp_servers"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    __table_args__ = {"sqlite_autoincrement": True}
-    name: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
+    __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_mcpserver_tenant_name"), { "sqlite_autoincrement": True })
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
     # http | stdio
     transport: Mapped[str] = mapped_column(String(32), nullable=False)
     # http 的端点 URL；stdio 时留空
@@ -71,7 +71,7 @@ class McpServer(Base):
     )
 
 
-class McpToolEmbedding(Base):
+class McpToolEmbedding(TenantScopedMixin, Base):
     """MCP 工具检索向量元数据（向量本体在 app.vector_store）。"""
 
     __tablename__ = "mcp_tool_embeddings"

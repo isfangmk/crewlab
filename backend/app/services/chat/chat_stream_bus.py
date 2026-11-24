@@ -8,7 +8,7 @@
 - Stream ID 即全局单调 seq：XRANGE 补发已发生帧，XREAD BLOCK 续推新帧。
 - done/error 是终态帧：订阅者读到即停止；帧本身也在流里，后到者能看到完整回合。
 
-key 约定：
+key 约定（均经 redis.tenant_key 加租户前缀，形如 t{tid}:chat:...）：
   chat:turn:{turn_id}  —— Stream，帧字段含 event/data
   chat:active:{sid}    —— Hash，turn_id/started_at/status，指向当前回合
 """
@@ -22,12 +22,10 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable
 from typing import Any, cast
 
-from app.redis import get_redis
+from app.redis import get_redis, tenant_key
 
 logger = logging.getLogger(__name__)
 
-_TURN_KEY = "chat:turn:{turn_id}"
-_ACTIVE_KEY = "chat:active:{sid}"
 # 单回合保留帧数上限：够一次长回合补发，又不让 Stream 无限增长
 _MAXLEN = 5000
 # 回合 Stream TTL（秒）：回合结束后保留供后到订阅者补看，超时自动回收
@@ -39,7 +37,11 @@ _BLOCK_MS = 1000
 
 
 def _turn_key(turn_id: str) -> str:
-    return _TURN_KEY.format(turn_id=turn_id)
+    return tenant_key("chat:turn", turn_id)
+
+
+def _active_key(session_id: str) -> str:
+    return tenant_key("chat:active", session_id)
 
 
 # 原子占位：仅当活跃键不存在或当前回合已终结（非 running）时才登记新回合。
@@ -53,10 +55,6 @@ redis.call('HSET', KEYS[1], 'turn_id', ARGV[1], 'started_at', ARGV[2], 'status',
 redis.call('EXPIRE', KEYS[1], ARGV[3])
 return {1, ''}
 """
-
-
-def _active_key(session_id: str) -> str:
-    return _ACTIVE_KEY.format(sid=session_id)
 
 
 async def try_start_turn(session_id: str) -> tuple[str | None, str | None]:

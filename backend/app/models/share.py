@@ -7,10 +7,10 @@ from datetime import datetime
 from sqlalchemy import ForeignKey, Integer, String, func
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.models.base import AwareDateTime, Base
+from app.models.base import AwareDateTime, Base, TenantScopedMixin
 
 
-class ShareToken(Base):
+class ShareToken(TenantScopedMixin, Base):
     """会话只读分享令牌；过期时间必填。"""
 
     __tablename__ = "share_tokens"

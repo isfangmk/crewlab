@@ -43,6 +43,9 @@ class AuthUser:
     email: str
     display_name: str
     role: str
+    # 用户固定归属的租户；平台管理员可跨租户切换
+    tenant_id: int
+    is_platform_admin: bool = False
 
 
 def hash_password(password: str) -> str:
@@ -93,6 +96,8 @@ async def ensure_bootstrap_admin(db: AsyncSession) -> User:
         password_hash=hash_password(settings.auth_token),
         role="admin",
         status="active",
+        tenant_id=1,
+        is_platform_admin=True,
     )
     db.add(row)
     await db.commit()
@@ -149,6 +154,8 @@ async def resolve_bearer(db: AsyncSession, raw_token: str) -> AuthUser:
         email=user.email,
         display_name=user.display_name,
         role=user.role,
+        tenant_id=user.tenant_id,
+        is_platform_admin=user.is_platform_admin,
     )
 
 
@@ -170,6 +177,8 @@ async def resolve_user_id(db: AsyncSession, user_id: int) -> AuthUser:
         email=user.email,
         display_name=user.display_name,
         role=user.role,
+        tenant_id=user.tenant_id,
+        is_platform_admin=user.is_platform_admin,
     )
 
 

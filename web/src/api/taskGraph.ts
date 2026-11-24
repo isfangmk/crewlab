@@ -3,9 +3,8 @@
 // 与旧排查/计划同款口径：fetch 流（不用 EventSource，带不上 Authorization），
 // 后端连上先补发缓冲再持续推，graph_finished 收尾。
 
-import { request } from './client';
+import { request, authHeaders } from './client';
 import { readSseFrames } from './sse';
-import { getToken } from '@/store/auth';
 import { errorText } from '@/lib/errors';
 
 export type GraphStatus = 'draft' | 'running' | 'paused' | 'succeeded' | 'failed' | 'stopped';
@@ -206,11 +205,10 @@ export async function subscribeGraphEvents(
   onEvent: (event: TaskGraphStreamEvent) => void,
   abortSignal?: AbortSignal,
 ): Promise<void> {
-  const token = getToken();
   const response = await fetch(
     `/api/v1/task-graphs/${encodeURIComponent(graphUid)}/events`,
     {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      headers: authHeaders(),
       signal: abortSignal,
     },
   );

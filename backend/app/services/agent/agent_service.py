@@ -447,7 +447,7 @@ async def get_agent(db: AsyncSession, name: str) -> ResolvedAgent:
         return await builtin_default_agent(db)
     if name == PLATFORM_AGENT_NAME:
         return builtin_platform_agent()
-    row = await db.get(UserAgent, name)
+    row = await db.scalar(select(UserAgent).where(UserAgent.name == name))
     if row is None:
         raise LookupError(f"助理不存在: {name}")
     return _row_to_resolved(row)
@@ -513,7 +513,7 @@ async def create_user_agent(
     validate_permission_mode(permission_mode)
     validate_output_format(output_format)
     scope = parse_scope(knowledge_scope)
-    existing = await db.get(UserAgent, name)
+    existing = await db.scalar(select(UserAgent).where(UserAgent.name == name))
     if existing is not None:
         raise ValueError(f"助理已存在: {name}")
     row = UserAgent(
@@ -567,7 +567,7 @@ async def update_user_agent(
     skills: list[str],
     builtin_tools: list[str] = all_builtin_tool_names(),
 ) -> ResolvedAgent:
-    row = await db.get(UserAgent, name)
+    row = await db.scalar(select(UserAgent).where(UserAgent.name == name))
     if row is None:
         raise LookupError(f"助理不存在: {name}")
     clean_display_name = validate_display_name(display_name)
@@ -673,7 +673,7 @@ async def delete_user_agent(db: AsyncSession, name: str) -> None:
         raise ValueError("不能删除内置助理 default")
     if name == PLATFORM_AGENT_NAME:
         raise ValueError("不能删除内置助理 platform-assistant")
-    row = await db.get(UserAgent, name)
+    row = await db.scalar(select(UserAgent).where(UserAgent.name == name))
     if row is None:
         raise LookupError(f"助理不存在: {name}")
     await db.delete(row)

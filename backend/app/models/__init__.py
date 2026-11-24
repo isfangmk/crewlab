@@ -1,5 +1,9 @@
 """ORM 模型导出。"""
 
+# Tenant 必须先导入：TenantScopedMixin 的 FK 指向 tenants 表，
+# create_all 时 metadata 里必须已注册该表。
+from app.models.tenant import Tenant
+
 from app.models.agent import UserAgent
 from app.models.approval import Approval
 from app.models.approval_rule import ApprovalRule
@@ -37,6 +41,7 @@ from app.models.workflow import Workflow, WorkflowNodeRun, WorkflowRun
 
 __all__ = [
     "Base",
+    "Tenant",
     "AppSetting",
     "LlmProvider",
     "Artifact",

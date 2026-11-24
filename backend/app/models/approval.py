@@ -7,10 +7,10 @@ from datetime import datetime
 from sqlalchemy import Integer, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.models.base import AwareDateTime, Base
+from app.models.base import AwareDateTime, Base, TenantScopedMixin
 
 
-class Approval(Base):
+class Approval(TenantScopedMixin, Base):
     """一次待人工确认的工具调用。"""
 
     __tablename__ = "approvals"

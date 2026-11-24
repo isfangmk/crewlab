@@ -4,20 +4,20 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import ForeignKey, Integer, String, Text, func
+from sqlalchemy import ForeignKey, Integer, String, Text, func, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.models.base import AwareDateTime, Base
+from app.models.base import AwareDateTime, Base, TenantScopedMixin
 
 
-class Workflow(Base):
+class Workflow(TenantScopedMixin, Base):
     """工作流的画布定义与版本。"""
 
     __tablename__ = "workflows"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    __table_args__ = {"sqlite_autoincrement": True}
-    name: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
+    __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_workflow_tenant_name"), { "sqlite_autoincrement": True })
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     # 画布定义（ADK 图结构）：nodes / edges / start
     definition_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
@@ -47,7 +47,7 @@ class Workflow(Base):
     )
 
 
-class WorkflowRun(Base):
+class WorkflowRun(TenantScopedMixin, Base):
     """一次工作流执行。"""
 
     __tablename__ = "workflow_runs"
@@ -83,7 +83,7 @@ class WorkflowRun(Base):
     finished_at: Mapped[datetime | None] = mapped_column(AwareDateTime(), nullable=True)
 
 
-class WorkflowNodeRun(Base):
+class WorkflowNodeRun(TenantScopedMixin, Base):
     """单个节点的执行记录（ADK 静态图节点每次执行一行）。"""
 
     __tablename__ = "workflow_node_runs"

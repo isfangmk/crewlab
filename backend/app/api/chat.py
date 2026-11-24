@@ -273,13 +273,7 @@ async def create_session(
         )
     except LookupError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    await write_audit(
-        actor_user_id=user.id,
-        action="session.create",
-        resource_type="chat_session",
-        resource_id=session.id,
-        detail={"title": session.title, "provider": session.provider, "model": session.model},
-    )
+    # 审计在 chat_service.create_session 统一写入，覆盖所有新增会话路径。
     return _session_out(session)
 
 
@@ -390,6 +384,7 @@ async def fork_session(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    # fork 审计在 chat_service.fork_session → create_session 统一写入（session.fork）。
     # fork 会把消息复制到新会话，统计必须按新会话 id 重新算，不能沿用源会话。
     stats = await chat_service.list_session_stats(db, [session.id])
     return _session_out(session, stats.get(session.id))

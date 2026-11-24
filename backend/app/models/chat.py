@@ -7,10 +7,10 @@ from datetime import datetime
 from sqlalchemy import Boolean, ForeignKey, Index, Integer, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.models.base import AwareDateTime, Base
+from app.models.base import AwareDateTime, Base, TenantScopedMixin
 
 
-class ChatSession(Base):
+class ChatSession(TenantScopedMixin, Base):
     """工作台对话会话元数据。"""
 
     __tablename__ = "chat_sessions"
@@ -40,7 +40,7 @@ class ChatSession(Base):
     )
 
 
-class ChatMessage(Base):
+class ChatMessage(TenantScopedMixin, Base):
     """投影到前端的消息（含工具意图 / 工具卡 / 正文）。"""
 
     __tablename__ = "chat_messages"

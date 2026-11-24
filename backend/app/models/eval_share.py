@@ -11,10 +11,10 @@ from datetime import datetime
 from sqlalchemy import ForeignKey, Integer, String, func
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.models.base import AwareDateTime, Base
+from app.models.base import AwareDateTime, Base, TenantScopedMixin
 
 
-class EvalShareToken(Base):
+class EvalShareToken(TenantScopedMixin, Base):
     __tablename__ = "eval_share_tokens"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)

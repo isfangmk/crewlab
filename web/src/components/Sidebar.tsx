@@ -43,6 +43,7 @@ import {
   TestTube2,
   Globe,
   Users,
+  ClipboardList,
 } from 'lucide-react';
 import { Avatar } from './Avatar';
 import { OngridLogo } from './OngridLogo';
@@ -54,6 +55,7 @@ import type { IconType } from '@/lib/icon';
 import { useAuth } from '@/store/auth';
 import { useUi } from '@/store/ui';
 import { useMe, usePermissions } from '@/store/me';
+import { Building2 } from 'lucide-react';
 import { approvalsPendingCount } from '@/api/approvals';
 import { APPROVAL_CREATED_EVENT, APPROVAL_DECIDED_EVENT } from '@/lib/useNotifications';
 
@@ -82,6 +84,8 @@ export function Sidebar() {
   const { me } = useMe();
   const { isAdmin } = usePermissions();
   const displayName = (me?.display_name?.trim() || email) ?? tr('Ongrid 用户', 'Ongrid user');
+  // 用户区第二行展示当前生效租户，切租户后随 /me 刷新实时更新。
+  const currentTenantName = me?.current_tenant?.name;
   const navigate = useNavigate();
   const location = useLocation();
   const [narrow, setNarrow] = useState(() => window.matchMedia?.('(max-width: 767px)').matches ?? false);
@@ -152,6 +156,11 @@ export function Sidebar() {
         <div className="mt-0.5 text-[11px] text-zinc-500">
           {role || 'developer'}
         </div>
+        {currentTenantName && (
+          <div className="mt-0.5 truncate text-[11px] text-zinc-500">
+            {tr(`租户：${currentTenantName}`, `Tenant: ${currentTenantName}`)}
+          </div>
+        )}
       </div>
       <div className="my-1 h-px bg-zinc-800" />
       {/* Language toggle — zh-CN ↔ en-US. tr() updates everywhere
@@ -325,7 +334,11 @@ export function Sidebar() {
             <div className="truncate text-[13px] font-medium text-zinc-100">
               {displayName}
             </div>
-            <div className="truncate text-[11px] text-zinc-500">{tr('AI 工作台', 'AI Workbench')}</div>
+            <div className="truncate text-[11px] text-zinc-500">
+              {currentTenantName
+                ? tr(`租户：${currentTenantName}`, `Tenant: ${currentTenantName}`)
+                : tr('AI 工作台', 'AI Workbench')}
+            </div>
           </div>
         </DropdownMenuTrigger>
         <Button variant="subtle" size="sm"
@@ -392,6 +405,7 @@ export function Sidebar() {
             { key: 'assistants', to: '/agents', icon: Bot, label: tr('助理', 'Assistants') },
             { key: 'playground', icon: FlaskConical, label: tr('试玩台', 'Playground'), planned: true },
             { key: 'memory', to: '/memory', icon: Brain, label: tr('记忆', 'Memory') },
+            { key: 'publish', to: '/publish', icon: Globe, label: tr('发布管理', 'Publishing') },
           ]}
         />
 
@@ -438,14 +452,33 @@ export function Sidebar() {
             { key: 'approvals', to: '/approvals', icon: ShieldCheck, label: tr('审批', 'Approvals'), badge: approvalPending },
             // 审批规则是 admin 策略配置：入口只给 admin，避免普通用户误点后被 403 兜底
             ...(isAdmin
-              ? [{ key: 'approval-rules', to: '/approval-rules', icon: ShieldCheck, label: tr('审批规则', 'Approval rules') }]
+              ? [{ key: 'approval-rules', to: '/approval-rules', icon: ClipboardList, label: tr('审批规则', 'Approval rules') }]
               : []),
             { key: 'audit', to: '/audit', icon: ScrollText, label: tr('审计日志', 'Audit logs') },
+          ]}
+        />
+
+        <CollapsibleSection
+          storageKey="operations"
+          title={tr('运维', 'Operations')}
+          defaultOpen
+          items={[
             { key: 'observability', to: '/observability', icon: Activity, label: tr('可观测', 'Observability') },
             { key: 'usage', to: '/usage', icon: Coins, label: tr('用量与成本', 'Usage & cost') },
-            { key: 'publish', to: '/publish', icon: Globe, label: tr('发布管理', 'Publishing') },
             { key: 'evals', to: '/evals', icon: TestTube2, label: tr('评测', 'Evals') },
+          ]}
+        />
+
+        <CollapsibleSection
+          storageKey="platform"
+          title={tr('平台管理', 'Platform')}
+          defaultOpen
+          items={[
             { key: 'users', to: '/users', icon: Users, label: tr('用户与权限', 'Users & roles') },
+            // 租户管理只对平台管理员开放（后端 require_platform_admin 兜底）
+            ...(me?.is_platform_admin
+              ? [{ key: 'tenants', to: '/tenants', icon: Building2, label: tr('租户管理', 'Tenants') }]
+              : []),
           ]}
         />
       </nav>

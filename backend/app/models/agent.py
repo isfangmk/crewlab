@@ -4,19 +4,25 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import Integer, String, Text, func
+from sqlalchemy import Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.models.base import AwareDateTime, Base
+from app.models.base import AwareDateTime, Base, TenantScopedMixin
 
 
-class UserAgent(Base):
+class UserAgent(TenantScopedMixin, Base):
     """用户自定义助理；内置 default 不落库。"""
 
     __tablename__ = "user_agents"
 
-    # name 是助理唯一标识与主键；display_name 是面向用户的显示名称
-    name: Mapped[str] = mapped_column(String(128), primary_key=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "name", name="uq_useragent_tenant_name"),
+        {"sqlite_autoincrement": True},
+    )
+
+    # name 是助理唯一标识；display_name 是面向用户的显示名称
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
     display_name: Mapped[str] = mapped_column(
         String(128), nullable=False, default="", server_default=""
     )

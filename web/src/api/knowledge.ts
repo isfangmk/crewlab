@@ -1,5 +1,4 @@
-import { request, requestFile } from './client';
-import { getToken } from '@/store/auth';
+import { request, requestFile, authHeaders } from './client';
 import { tr as trInline } from '@/i18n/locale';
 
 // 知识库文档 API。id 为 UUID 字符串。
@@ -196,10 +195,9 @@ export async function uploadDoc(
   if (opts?.title) fd.append('title', opts.title);
   if (opts?.path) fd.append('path', opts.path);
   if (opts?.tags && opts.tags.length) fd.append('tags', opts.tags.join(','));
-  const token = getToken();
   const res = await fetch('/api/v1/knowledge/upload', {
     method: 'POST',
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    headers: authHeaders(),
     body: fd,
   });
   if (!res.ok) {

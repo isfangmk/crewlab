@@ -253,7 +253,7 @@ async def create_user_skill(
     origin: SkillOrigin = "created",
 ) -> UserSkill:
     _validate_save_payload(payload, risk, group)
-    if await db.get(UserSkill, payload.key) is not None:
+    if await db.scalar(select(UserSkill).where(UserSkill.key == payload.key)) is not None:
         raise ValueError(f"技能已存在: {payload.key}")
     for entry in await list_skill_entries(db):
         if entry.skill.name == payload.key:
@@ -296,7 +296,7 @@ async def update_user_skill(
     if payload.key != key:
         raise ValueError(f"技能名不能修改: {key} -> {payload.key}")
     _validate_save_payload(payload, risk, group)
-    row = await db.get(UserSkill, key)
+    row = await db.scalar(select(UserSkill).where(UserSkill.key == key))
     if row is None:
         raise LookupError(f"技能不存在或为内置技能: {key}")
     row.description = payload.description
@@ -315,7 +315,7 @@ async def update_user_skill(
 
 
 async def delete_user_skill(db: AsyncSession, key: str) -> None:
-    row = await db.get(UserSkill, key)
+    row = await db.scalar(select(UserSkill).where(UserSkill.key == key))
     if row is None:
         raise LookupError(f"技能不存在或为内置技能: {key}")
     await db.delete(row)

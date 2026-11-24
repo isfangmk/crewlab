@@ -9,22 +9,23 @@ from __future__ import annotations
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, Integer, String, Text, func
+from sqlalchemy import Boolean, Integer, String, Text, func, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.models.base import AwareDateTime, Base
+from app.models.base import AwareDateTime, Base, TenantScopedMixin
 
 if TYPE_CHECKING:
     from app.models.knowledge import KnowledgeDoc
 
 
-class KnowledgeSource(Base):
+class KnowledgeSource(TenantScopedMixin, Base):
     """外部源配置；kind=url 拉取单页，kind=git 拉取仓库内文档。"""
 
     __tablename__ = "knowledge_sources"
+    __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_knowledgesource_tenant_name"),)
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    name: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
     # url | git
     kind: Mapped[str] = mapped_column(String(16), nullable=False)
     location: Mapped[str] = mapped_column(String(2048), nullable=False)

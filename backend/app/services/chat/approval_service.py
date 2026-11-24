@@ -69,7 +69,7 @@ async def get_approval_timeout_hours(db: AsyncSession) -> int:
 
     from app.models.llm import AppSetting
 
-    timeout_row = await db.get(AppSetting, "knowledge.approval_timeout_hours")
+    timeout_row = await db.scalar(select(AppSetting).where(AppSetting.key == "knowledge.approval_timeout_hours"))
     if timeout_row is None:
         raise ValueError("缺少 knowledge.approval_timeout_hours")
     hours = int(timeout_row.value)

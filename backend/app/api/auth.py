@@ -77,6 +77,11 @@ async def login(body: LoginRequest, db: AsyncSession = Depends(get_db)) -> Login
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    # 登录是 noAuth 端点，没有 require_auth 设租户上下文；身份确立后就地设置，
+    # 否则下面的审计写入（租户表）会因无 tenant_id 被默认策略拒绝。
+    from app.request_context import set_tenant_id
+
+    set_tenant_id(user.tenant_id)
     # 只记成功登录：失败尝试来自未认证请求，逐次落库会把审计表变成放大器。
     await write_audit(
         actor_user_id=user.id,
@@ -89,8 +94,32 @@ async def login(body: LoginRequest, db: AsyncSession = Depends(get_db)) -> Login
 
 
 @router.get("/me")
-async def me(user: AuthUser = Depends(require_auth)) -> dict:
-    """前端 useMe / getMe 使用的当前用户。"""
+async def me(
+    user: AuthUser = Depends(require_auth),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """前端 useMe / getMe 使用的当前用户（含租户上下文）。"""
+    from sqlalchemy import select
+    from app.models.tenant import Tenant
+
+    # 当前有效租户（平台 admin 可能已通过 X-Tenant-Id 切换）
+    from app.request_context import get_tenant_id
+    effective_id = get_tenant_id() or user.tenant_id
+    current = await db.get(Tenant, effective_id)
+
+    # 可切换的租户列表：平台 admin 全部，普通用户仅自己所属租户
+    if user.is_platform_admin:
+        tenants = await db.execute(select(Tenant).order_by(Tenant.id))
+        tenant_list = [
+            {"id": t.id, "name": t.name, "slug": t.slug, "status": t.status}
+            for t in tenants.scalars()
+        ]
+    else:
+        home = await db.get(Tenant, user.tenant_id)
+        tenant_list = (
+            [{"id": home.id, "name": home.name, "slug": home.slug, "status": home.status}]
+            if home is not None else []
+        )
 
     return {
         "id": user.id,
@@ -99,7 +128,18 @@ async def me(user: AuthUser = Depends(require_auth)) -> dict:
         "phone": "-",
         "role": user.role,
         "status": "active",
-        "memberships": [],
+        "tenant_id": effective_id,
+        "home_tenant_id": user.tenant_id,
+        "is_platform_admin": user.is_platform_admin,
+        "current_tenant": (
+            {"id": current.id, "name": current.name, "slug": current.slug}
+            if current is not None else None
+        ),
+        "tenants": tenant_list,
+        "memberships": [
+            {"org_id": t["id"], "org_name": t["name"], "role": "org_admin" if user.is_platform_admin else "member"}
+            for t in tenant_list
+        ],
     }
 
 

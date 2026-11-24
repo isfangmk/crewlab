@@ -7,10 +7,10 @@ from datetime import datetime
 from sqlalchemy import Integer, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.models.base import AwareDateTime, Base
+from app.models.base import AwareDateTime, Base, TenantScopedMixin
 
 
-class AuditLog(Base):
+class AuditLog(TenantScopedMixin, Base):
     """工具运行 / 审批 / 配置变更等审计记录。"""
 
     __tablename__ = "audit_logs"

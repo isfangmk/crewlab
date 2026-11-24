@@ -5,7 +5,7 @@
 本模块让后端在状态流转处发一条通知，所有标签页通过一个 SSE 连接即时收到。
 
 设计（复用 app.services.eventbus.redis_stream 的成熟语义）：
-- 每个 uid 一条 Stream（notify:{uid}），XADD 写通知，XREAD BLOCK 续推；
+- 每个 uid 一条 Stream（经 redis.tenant_key 加租户前缀），XADD 写通知，XREAD BLOCK 续推；
 - Stream ID 即单调 seq，SSE 用 id 字段支持 Last-Event-ID 断线续传；
 - 通知是「信号」不是「数据」：payload 只带变化标识（如 session_id / kind），
   前端收到后重拉权威数据，避免把大对象塞进 Redis 或与 DB 口径不一致；
@@ -19,18 +19,17 @@ import logging
 from collections.abc import AsyncIterator
 from typing import Any
 
-from app.redis import get_redis
+from app.redis import get_redis, tenant_key
 
 logger = logging.getLogger(__name__)
 
-_KEY = "notify:{uid}"
 _MAXLEN = 500
 _TTL = 3600
 _BLOCK_MS = 1000
 
 
 def _key(uid: str) -> str:
-    return _KEY.format(uid=uid)
+    return tenant_key("notify", uid)
 
 
 async def publish(uid: str | int | None, *, kind: str, payload: dict[str, Any] | None = None) -> None:

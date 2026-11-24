@@ -159,7 +159,7 @@ async def get_default_selection(db: AsyncSession) -> tuple[str, str]:
     providers = await list_enabled_providers(db)
     if not providers:
         raise LookupError("配置-模型为空，无法提供默认模型")
-    setting = await db.get(AppSetting, "default_provider")
+    setting = await db.scalar(select(AppSetting).where(AppSetting.key == "default_provider"))
     if setting is not None:
         try:
             provider = await get_provider(db, setting.value)

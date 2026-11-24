@@ -8,20 +8,20 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, Float, ForeignKey, Integer, String, Text, func
+from sqlalchemy import Boolean, Float, ForeignKey, Integer, String, Text, func, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.models.base import AwareDateTime, Base
+from app.models.base import AwareDateTime, Base, TenantScopedMixin
 
 
-class EvalDataset(Base):
+class EvalDataset(TenantScopedMixin, Base):
     """评测集：一组共享同一份助理配置的回归用例。"""
 
     __tablename__ = "eval_datasets"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    __table_args__ = {"sqlite_autoincrement": True}
-    name: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
+    __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_evaldataset_tenant_name"), { "sqlite_autoincrement": True })
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     # 门禁基线运行：与该运行对比判定回归；NULL = 未设门禁
     baseline_run_uid: Mapped[str | None] = mapped_column(String(32), nullable=True)
@@ -56,7 +56,7 @@ class EvalDataset(Base):
     )
 
 
-class EvalCase(Base):
+class EvalCase(TenantScopedMixin, Base):
     """单条用例：输入 + 确定性断言。"""
 
     __tablename__ = "eval_cases"
@@ -107,7 +107,7 @@ class EvalCase(Base):
     dataset: Mapped[EvalDataset] = relationship(back_populates="cases")
 
 
-class EvalRun(Base):
+class EvalRun(TenantScopedMixin, Base):
     """一次评测运行：发起时冻结用例与目标配置，跑完写汇总。"""
 
     __tablename__ = "eval_runs"
@@ -144,7 +144,7 @@ class EvalRun(Base):
     )
 
 
-class EvalCaseResult(Base):
+class EvalCaseResult(TenantScopedMixin, Base):
     """逐用例结果：保留输入快照、输出、断言失败原因与观测关联。"""
 
     __tablename__ = "eval_case_results"
@@ -175,7 +175,7 @@ class EvalCaseResult(Base):
     run: Mapped[EvalRun] = relationship(back_populates="results")
 
 
-class EvalJudgeConfig(Base):
+class EvalJudgeConfig(TenantScopedMixin, Base):
     """LLM 评分配置：与评测集 1:1，开启后对结果跑模型裁判。"""
 
     __tablename__ = "eval_judge_configs"
@@ -212,7 +212,7 @@ class EvalJudgeConfig(Base):
     )
 
 
-class EvalJudgeScore(Base):
+class EvalJudgeScore(TenantScopedMixin, Base):
     """一次 LLM 评分：按维度打分并留存理由，便于复核。"""
 
     __tablename__ = "eval_judge_scores"
@@ -232,7 +232,7 @@ class EvalJudgeScore(Base):
     )
 
 
-class EvalAnnotation(Base):
+class EvalAnnotation(TenantScopedMixin, Base):
     """人工标注：对单条评测结果给出判定与备注。"""
 
     __tablename__ = "eval_annotations"

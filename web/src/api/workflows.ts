@@ -3,9 +3,8 @@
 // 契约与后端 app/schemas/workflow.py 一一对应；节点字段按 kind 分权，
 // 不属于该 kind 的字段必须保持空值，否则后端会显式拒绝保存。
 
-import { request } from './client';
+import { request, authHeaders } from './client';
 import { readSseFrames } from './sse';
-import { getToken } from '@/store/auth';
 import { errorText } from '@/lib/errors';
 
 export type NodeKind =
@@ -418,9 +417,8 @@ export async function subscribeRunEvents(
   onEvent: (event: RunStreamEvent) => void,
   abortSignal?: AbortSignal,
 ): Promise<void> {
-  const token = getToken();
   const response = await fetch(`/api/v1/workflows/runs/${encodeURIComponent(runUid)}/events`, {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    headers: authHeaders(),
     signal: abortSignal,
   });
 

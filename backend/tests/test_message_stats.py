@@ -20,6 +20,7 @@ from app.models.base import Base
 from app.models.chat import ChatMessage, ChatSession
 from app.models.observation import ObservationTurn
 from app.services.chat.chat_service import AdkFramePersister, message_to_wire
+from tests.conftest import create_test_schema
 
 
 async def _persist_frames(frames: list[SseFrame], db_path) -> list[ChatMessage]:
@@ -28,7 +29,7 @@ async def _persist_frames(frames: list[SseFrame], db_path) -> list[ChatMessage]:
     engine = create_db_engine(f"sqlite+aiosqlite:///{db_path.as_posix()}")
     try:
         async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+            await create_test_schema(conn)
         session_factory = async_sessionmaker(engine, expire_on_commit=False)
         async with session_factory() as db:
             db.add(

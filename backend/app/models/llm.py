@@ -4,20 +4,20 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, Integer, String, Text, func
+from sqlalchemy import Boolean, Integer, String, Text, func, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.models.base import AwareDateTime, Base
+from app.models.base import AwareDateTime, Base, TenantScopedMixin
 
 
-class LlmProvider(Base):
+class LlmProvider(TenantScopedMixin, Base):
     """一个 LLM Provider 及其可用模型列表。"""
 
     __tablename__ = "llm_providers"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    __table_args__ = {"sqlite_autoincrement": True}
-    provider_id: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    __table_args__ = (UniqueConstraint("tenant_id", "provider_id", name="uq_llmprovider_tenant_provider_id"), { "sqlite_autoincrement": True })
+    provider_id: Mapped[str] = mapped_column(String(64), nullable=False)
     label: Mapped[str] = mapped_column(String(128), nullable=False)
     base_url: Mapped[str] = mapped_column(String(512), nullable=False)
     api_key: Mapped[str] = mapped_column(Text, nullable=False)
@@ -47,10 +47,15 @@ class LlmProvider(Base):
     )
 
 
-class AppSetting(Base):
+class AppSetting(TenantScopedMixin, Base):
     """键值配置（如默认 provider）。"""
 
     __tablename__ = "app_settings"
 
-    key: Mapped[str] = mapped_column(String(128), primary_key=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "key", name="uq_appsetting_tenant_key"),
+        {"sqlite_autoincrement": True},
+    )
+    key: Mapped[str] = mapped_column(String(128), nullable=False)
     value: Mapped[str] = mapped_column(Text, nullable=False)

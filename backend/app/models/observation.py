@@ -7,10 +7,10 @@ from datetime import datetime
 from sqlalchemy import Integer, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.models.base import AwareDateTime, Base
+from app.models.base import AwareDateTime, Base, TenantScopedMixin
 
 
-class ObservationTurn(Base):
+class ObservationTurn(TenantScopedMixin, Base):
     """一轮对话的 Trace：延迟、token、错误、会话关联。"""
 
     __tablename__ = "observation_turns"
@@ -44,7 +44,7 @@ class ObservationTurn(Base):
     ended_at: Mapped[datetime | None] = mapped_column(AwareDateTime(), nullable=True)
 
 
-class ObservationToolCall(Base):
+class ObservationToolCall(TenantScopedMixin, Base):
     """回合内的单次工具 / 技能调用。"""
 
     __tablename__ = "observation_tool_calls"

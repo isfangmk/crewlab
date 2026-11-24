@@ -16,7 +16,7 @@ from contextlib import asynccontextmanager
 from types import TracebackType
 from typing import Any, cast
 
-from app.redis import get_redis
+from app.redis import get_redis, tenant_key
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +33,7 @@ class RedisLock:
     """Redis 分布式锁（async with）；释放用 Lua 校验唯一值，绝不误删他人锁。"""
 
     def __init__(self, name: str, *, ttl_ms: int = 60_000) -> None:
-        self._key = f"lock:{name}"
+        self._key = tenant_key("lock", name)
         self._ttl_ms = ttl_ms
         self._token = uuid.uuid4().hex
 
@@ -99,11 +99,11 @@ _subscriber_task: asyncio.Task[None] | None = None
 
 
 def _stop_key(task_id: str) -> str:
-    return f"stop:{task_id}"
+    return tenant_key("stop", task_id)
 
 
 def _active_key(task_id: str) -> str:
-    return f"stop:active:{task_id}"
+    return tenant_key("stop:active", task_id)
 
 
 async def begin(task_id: str) -> None:
@@ -187,32 +187,43 @@ def _set_local_flag(name: str, value: bool) -> None:
 
 
 def _flag_key(name: str) -> str:
-    return f"flag:{name}"
+    return tenant_key("flag", name)
+
+
+def _local_flag_key(name: str) -> str:
+    """本地镜像键与 Redis 键同口径，避免跨租户同名标志在本地串味。"""
+
+    return _flag_key(name)
 
 
 async def set_flag(name: str, value: bool) -> None:
     """设置共享标志：写 Redis + 广播，所有 worker 同步本地镜像。"""
 
     redis = get_redis()
+    key = _flag_key(name)
     if value:
-        await redis.set(_flag_key(name), "1", ex=_FLAG_TTL)
+        await redis.set(key, "1", ex=_FLAG_TTL)
     else:
-        await redis.delete(_flag_key(name))
-    _set_local_flag(name, value)
-    await redis.publish(_FLAG_CHANNEL, json.dumps({"name": name, "value": value}))
+        await redis.delete(key)
+    _set_local_flag(key, value)
+    await redis.publish(
+        _FLAG_CHANNEL,
+        json.dumps({"key": key, "name": name, "value": value}),
+    )
 
 
 def get_flag(name: str) -> bool:
     """同步读（ADK stop_check 等热路径）：只读本地镜像。"""
 
-    return _local_flags.get(name, False)
+    return _local_flags.get(_local_flag_key(name), False)
 
 
 async def sync_flag(name: str) -> bool:
     """异步权威读：从 Redis 刷新本地镜像后返回（控制路径用）。"""
 
-    value = bool(await cast(Awaitable[int], get_redis().exists(_flag_key(name))))
-    _set_local_flag(name, value)
+    key = _flag_key(name)
+    value = bool(await cast(Awaitable[int], get_redis().exists(key)))
+    _set_local_flag(key, value)
     return value
 
 
@@ -220,16 +231,17 @@ async def set_add(key: str, member: str, *, ttl: int = _FLAG_TTL) -> None:
     """共享集合追加成员（原子 SADD，避免多 worker 追加丢更新）。"""
 
     redis = get_redis()
-    await cast(Awaitable[int], redis.sadd(key, member))
-    await cast(Awaitable[int], redis.expire(key, ttl))
+    scoped = tenant_key("set", key)
+    await cast(Awaitable[int], redis.sadd(scoped, member))
+    await cast(Awaitable[int], redis.expire(scoped, ttl))
 
 
 async def set_members(key: str) -> list[str]:
-    return list(await cast(Awaitable[set[str]], get_redis().smembers(key)))
+    return list(await cast(Awaitable[set[str]], get_redis().smembers(tenant_key("set", key))))
 
 
 async def set_has(key: str, member: str) -> bool:
-    return bool(await cast(Awaitable[int], get_redis().sismember(key, member)))
+    return bool(await cast(Awaitable[int], get_redis().sismember(tenant_key("set", key), member)))
 
 
 async def start_stop_listener() -> None:
@@ -274,12 +286,13 @@ async def _listen_stops() -> None:
                     _local_stopped.add(task_id)
                     logger.info("收到跨 worker 停止信号 task_id=%s", task_id)
             elif channel == _FLAG_CHANNEL:
-                name = payload.get("name")
-                if name:
+                key = payload.get("key")
+                name = payload.get("name", "")
+                if key:
                     flag_value = bool(payload.get("value"))
-                    _set_local_flag(name, flag_value)
-                    logger.info("收到跨 worker 共享标志 name=%s value=%s", name, flag_value)
-                    # 插话中断：chat-interrupt:{session_id} 的置位触发本地回调
+                    _set_local_flag(key, flag_value)
+                    logger.info("收到跨 worker 共享标志 key=%s value=%s", key, flag_value)
+                    # 插话中断：逻辑名 chat-interrupt:{session_id} 的置位触发本地回调
                     if name.startswith("chat-interrupt:") and payload.get("value"):
                         sid = name[len("chat-interrupt:"):]
                         for hook in list(_interrupt_hooks):

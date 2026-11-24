@@ -11,10 +11,10 @@ from datetime import datetime
 from sqlalchemy import ForeignKey, Integer, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.models.base import AwareDateTime, Base
+from app.models.base import AwareDateTime, Base, TenantScopedMixin
 
 
-class TaskGraphRun(Base):
+class TaskGraphRun(TenantScopedMixin, Base):
     """一次任务图运行：主代理提交图后进入草稿，确认后展开成 DAG 执行。"""
 
     __tablename__ = "task_graph_runs"
@@ -54,7 +54,7 @@ class TaskGraphRun(Base):
     finished_at: Mapped[datetime | None] = mapped_column(AwareDateTime(), nullable=True)
 
 
-class TaskGraphNode(Base):
+class TaskGraphNode(TenantScopedMixin, Base):
     """单个任务节点：执行前可编辑，执行后落结论/要点/工具轨迹/用量。"""
 
     __tablename__ = "task_graph_nodes"

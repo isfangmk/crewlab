@@ -24,6 +24,7 @@ from app.models.chat import ChatSession
 from app.models.llm import AppSetting
 from app.services.chat import approval_rule_service, approval_service
 from app.services.chat.approval_rule_service import (
+from tests.conftest import create_test_schema
     apply_rule_actions,
     pick_rule,
     validate_rule_fields,
@@ -206,7 +207,7 @@ async def test_create_pending_approval_marks_escalate_and_sla(tmp_path) -> None:
     engine, sessionmaker = _new_sessionmaker(tmp_path / "rules.db")
     try:
         async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+            await create_test_schema(conn)
         async with sessionmaker() as db:
             db.add(AppSetting(key="knowledge.approval_timeout_hours", value="10"))
             db.add(
@@ -279,7 +280,7 @@ async def test_rule_crud_validation(tmp_path) -> None:
     engine, sessionmaker = _new_sessionmaker(tmp_path / "rules.db")
     try:
         async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+            await create_test_schema(conn)
         async with sessionmaker() as db:
             with pytest.raises(ValueError):
                 await approval_rule_service.create_rule(

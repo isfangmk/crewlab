@@ -7,20 +7,21 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, Integer, String, func
+from sqlalchemy import Boolean, Integer, String, func, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.models.base import AwareDateTime, Base
+from app.models.base import AwareDateTime, Base, TenantScopedMixin
 
 
-class PublishedChannel(Base):
+class PublishedChannel(TenantScopedMixin, Base):
     """已发布的 OpenAI 兼容渠道。"""
 
     __tablename__ = "published_channels"
+    __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_publishedchannel_tenant_name"),)
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     # 渠道名同时用于观测记账（observation_turns.channel），因此要求唯一
-    name: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
     agent_id: Mapped[str] = mapped_column(String(128), nullable=False)
     provider: Mapped[str] = mapped_column(String(64), nullable=False)
     model: Mapped[str] = mapped_column(String(128), nullable=False)

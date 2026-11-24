@@ -135,6 +135,10 @@ const ACTION_LABELS: Record<string, { zh: string; en: string }> = {
   'setting.reveal': { zh: '查看密钥明文', en: 'Reveal secret' },
   'setting.export': { zh: '导出配置快照', en: 'Export settings snapshot' },
   'audit.export': { zh: '导出审计日志', en: 'Export audit log' },
+  'tenant.create': { zh: '新建租户', en: 'Create tenant' },
+  'tenant.update': { zh: '修改租户', en: 'Update tenant' },
+  'tenant.member_add': { zh: '添加租户成员', en: 'Add tenant member' },
+  'tenant.member_remove': { zh: '移除租户成员', en: 'Remove tenant member' },
 };
 
 // 工作流人工决策是动态动作 workflow.run_{decision}：按 decision 词典兜底成中文
@@ -180,6 +184,7 @@ const RESOURCE_LABELS: Record<string, { zh: string; en: string }> = {
   llm_provider: { zh: '模型厂商', en: 'LLM provider' },
   setting: { zh: '系统设置', en: 'Setting' },
   audit: { zh: '审计', en: 'Audit' },
+  tenant: { zh: '租户', en: 'Tenant' },
 };
 
 /** 资源中文标签；未登记的资源回原文。 */

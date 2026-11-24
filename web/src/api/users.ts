@@ -15,6 +15,14 @@ export type OrgMembership = {
   role: 'org_admin' | 'member' | 'viewer';
 };
 
+// TenantRef — /me 里当前生效租户的最小描述。
+export type TenantRef = {
+  id: number;
+  name: string;
+  slug: string;
+  status?: string;
+};
+
 // Me — /v1/me 返回；前端用来分歧 admin-only UI / 默认组织拼接。
 export type Me = {
   id: number;
@@ -24,6 +32,11 @@ export type Me = {
   role: SystemRole;
   status: UserStatus;
   memberships: OrgMembership[];
+  tenant_id: number;
+  home_tenant_id: number;
+  is_platform_admin: boolean;
+  current_tenant: TenantRef | null;
+  tenants: TenantRef[];
 };
 
 export function getMe(): Promise<Me> {

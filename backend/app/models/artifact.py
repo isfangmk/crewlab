@@ -10,10 +10,10 @@ from datetime import datetime
 from sqlalchemy import DateTime, ForeignKey, Integer, LargeBinary, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.models.base import Base
+from app.models.base import Base, TenantScopedMixin
 
 
-class Artifact(Base):
+class Artifact(TenantScopedMixin, Base):
     """一次工具执行的结构化产出物。"""
 
     __tablename__ = "artifacts"

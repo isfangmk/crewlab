@@ -321,13 +321,19 @@ async def require_channel(
         )
     raw_key = authorization[7:].strip()
     try:
-        return await publish_service.resolve_channel(db, raw_key)
+        channel = await publish_service.resolve_channel(db, raw_key)
     except publish_service.ChannelAuthError as exc:
         raise HTTPException(
             status_code=401,
             detail=str(exc),
             headers={"WWW-Authenticate": "Bearer"},
         ) from exc
+    # 渠道 Key 鉴权与 require_auth 等价：确立身份后立即设置租户上下文，
+    # 后续会话创建/消息落库/审计写入都按该渠道所属租户隔离与打标。
+    from app.request_context import set_tenant_id
+
+    set_tenant_id(channel.tenant_id)
+    return channel
 
 
 def _last_user_text(messages: list[dict[str, Any]]) -> str:

@@ -15,6 +15,7 @@ from app.db import create_db_engine
 from app.models.base import Base
 from app.models.llm import AppSetting, LlmProvider
 from app.services.platform.llm_config import get_default_selection
+from tests.conftest import create_test_schema
 
 
 def _provider(provider_id: str, enabled: bool) -> LlmProvider:
@@ -40,7 +41,7 @@ async def test_fallback_when_default_setting_missing(tmp_path) -> None:
     engine, sm = _sessionmaker(tmp_path / "missing.db")
     try:
         async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+            await create_test_schema(conn)
         async with sm() as db:
             db.add(_provider("first", enabled=True))
             await db.commit()
@@ -55,7 +56,7 @@ async def test_fallback_when_default_points_to_disabled(tmp_path) -> None:
     engine, sm = _sessionmaker(tmp_path / "disabled.db")
     try:
         async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+            await create_test_schema(conn)
         async with sm() as db:
             db.add(_provider("deleted", enabled=False))
             db.add(_provider("alive", enabled=True))
@@ -72,7 +73,7 @@ async def test_uses_valid_default_setting(tmp_path) -> None:
     engine, sm = _sessionmaker(tmp_path / "valid.db")
     try:
         async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+            await create_test_schema(conn)
         async with sm() as db:
             db.add(_provider("a", enabled=True))
             db.add(_provider("b", enabled=True))
@@ -89,7 +90,7 @@ async def test_no_enabled_provider_still_fails(tmp_path) -> None:
     engine, sm = _sessionmaker(tmp_path / "empty.db")
     try:
         async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+            await create_test_schema(conn)
         async with sm() as db:
             db.add(_provider("off", enabled=False))
             await db.commit()

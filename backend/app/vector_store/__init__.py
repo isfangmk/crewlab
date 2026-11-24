@@ -26,6 +26,7 @@ import math
 from typing import NoReturn, Protocol, runtime_checkable
 
 from app.config import get_settings
+from app.request_context import get_tenant_id
 
 logger = logging.getLogger(__name__)
 
@@ -112,6 +113,48 @@ def raise_vector_store_unavailable() -> NoReturn:
     )
 
 
+class _TenantScopedVectorStore:
+    """租户隔离代理：按当前租户给 namespace 加前缀，底层实现无需感知租户。
+
+    所有向量读写都经 get_vector_store() 取到本代理，namespace 在唯一收口处
+    变成 `t{tid}:{namespace}`；无租户上下文（启动期/全局索引）用 `g:` 前缀，
+    与请求期数据天然分开，杜绝跨租户串向量。
+    """
+
+    def __init__(self, inner: VectorStore) -> None:
+        self._inner = inner
+
+    @staticmethod
+    def _ns(namespace: str) -> str:
+        tid = get_tenant_id()
+        prefix = f"t{tid}" if tid is not None else "g"
+        return f"{prefix}:{namespace}"
+
+    async def ensure_ready(self, dim: int) -> None:
+        await self._inner.ensure_ready(dim)
+
+    async def upsert_many(
+        self, namespace: str, items: list[tuple[str, list[float]]]
+    ) -> None:
+        await self._inner.upsert_many(self._ns(namespace), items)
+
+    async def delete_refs(self, namespace: str, ref_ids: list[str]) -> None:
+        await self._inner.delete_refs(self._ns(namespace), ref_ids)
+
+    async def search(
+        self, namespace: str, query_vector: list[float], limit: int
+    ) -> list[tuple[str, float]]:
+        return await self._inner.search(self._ns(namespace), query_vector, limit)
+
+    async def fetch_vectors(
+        self, namespace: str, ref_ids: list[str]
+    ) -> dict[str, list[float]]:
+        return await self._inner.fetch_vectors(self._ns(namespace), ref_ids)
+
+    async def list_vectors(self, namespace: str) -> dict[str, list[float]]:
+        return await self._inner.list_vectors(self._ns(namespace))
+
+
 def build_vector_store() -> VectorStore | None:
     """按 VECTOR_BACKEND 配置构建实现；非法取值显式失败。"""
 
@@ -156,6 +199,8 @@ def get_vector_store() -> VectorStore | None:
 
     global _instance, _built
     if not _built:
-        _instance = build_vector_store()
+        inner = build_vector_store()
+        # 单一收口：业务拿到的永远是租户隔离代理，namespace 自动带 t{tid}: 前缀
+        _instance = _TenantScopedVectorStore(inner) if inner is not None else None
         _built = True
     return _instance

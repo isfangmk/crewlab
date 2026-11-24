@@ -69,6 +69,16 @@ async def _loop() -> None:
 
 
 async def _scan_once() -> None:
+    """遍历所有活跃租户各扫一轮，每轮在自己的租户上下文里执行。"""
+
+    from app.services.tenant.tenant_context import list_tenant_ids, tenant_scope
+
+    for tid in await list_tenant_ids():
+        with tenant_scope(tid):
+            await _scan_tenant()
+
+
+async def _scan_tenant() -> None:
     from app.db import SessionLocal
 
     now = datetime.now(timezone.utc)

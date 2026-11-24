@@ -345,7 +345,14 @@ async def create_session(
     page_context: dict | None = None,
     thinking_enabled: bool = False,
     web_search_enabled: bool = False,
+    audit_action: str = "session.create",
+    audit_detail_extra: dict | None = None,
 ) -> ChatSession:
+    """创建会话；所有新增会话在此统一审计（手动/分叉/评测/触发器/发布）。
+
+    audit_action 区分来源：手动与系统自动创建记 session.create，分叉记 session.fork。
+    actor 取 owner_user_id（真人创建者），系统自动任务也带着触发用户的 id。
+    """
     await resolve_model(db, provider, model)
     await agent_service.get_agent(db, agent_id)
     session = ChatSession(
@@ -371,6 +378,18 @@ async def create_session(
         session.model,
         agent_id,
         page_context is not None,
+    )
+    from app.services.observability.audit_service import write_audit
+
+    detail = {"title": title, "provider": provider, "model": model, "agent_id": agent_id}
+    if audit_detail_extra:
+        detail.update(audit_detail_extra)
+    await write_audit(
+        actor_user_id=owner_user_id,
+        action=audit_action,
+        resource_type="chat_session",
+        resource_id=session.id,
+        detail=detail,
     )
     return session
 
@@ -906,6 +925,8 @@ async def fork_session(
     up_to_message_id: str,
     owner_user_id: int | None,
     adk_user_id: str,
+    audit_action: str = "session.fork",
+    audit_detail_extra: dict | None = None,
 ) -> ChatSession:
     """复制前缀消息到新会话（不含 ADK 事件，仅业务投影）。"""
 
@@ -938,6 +959,12 @@ async def fork_session(
         # fork 沿用源会话的「思考 / 联网搜索」开关
         thinking_enabled=src.thinking_enabled,
         web_search_enabled=src.web_search_enabled,
+        audit_action=audit_action,
+        audit_detail_extra={
+            "source_session_id": session_id,
+            "up_to_message_id": up_to_message_id,
+            **(audit_detail_extra or {}),
+        },
     )
     # 附件按会话归属：复制前缀消息时必须把附件行一并复制到新会话，
     # 否则新会话的消息会引用旧会话的附件而被拒绝渲染。
@@ -1461,7 +1488,7 @@ async def _hydrate_mentions(db: AsyncSession, mentions: list[dict]) -> str:
                 raise LookupError(f"提及的 MCP Server 不存在: {mention_id}")
             lines.append(f"- [MCP Server] {server.name}（{server.endpoint}）")
         elif mention_type == "skill":
-            skill = await db.get(UserSkill, mention_id)
+            skill = await db.scalar(select(UserSkill).where(UserSkill.key == mention_id))
             if skill is None:
                 raise LookupError(f"提及的技能不存在: {mention_id}")
             lines.append(f"- [技能] {skill.key}（{skill.description[:100]}）")
@@ -1471,7 +1498,7 @@ async def _hydrate_mentions(db: AsyncSession, mentions: list[dict]) -> str:
                 raise LookupError(f"提及的工作流不存在: {mention_id}")
             lines.append(f"- [工作流] {wf.name}（{wf.description[:100]}）")
         elif mention_type == "agent":
-            agent = await db.get(UserAgent, mention_id)
+            agent = await db.scalar(select(UserAgent).where(UserAgent.name == mention_id))
             if agent is None:
                 raise LookupError(f"提及的助理不存在: {mention_id}")
             lines.append(f"- [助理] {agent.display_name or agent.name}（{agent.description[:100]}）")

@@ -45,6 +45,15 @@ export async function loadMe(force = false): Promise<Me | null> {
   const p = getMe()
     .then((m) => {
       useMeStore.getState().set(m);
+      // 首次拉取 /me：把后端权威的当前租户与平台管理员标志写回 auth，
+      // 后续请求才会带 X-Tenant-Id。平台管理员已在侧栏手动切过时以 auth 的租户值为准。
+      const auth = useAuth.getState();
+      if (auth.token) {
+        if (auth.tenantId === null) auth.setTenant(m.tenant_id);
+        if (auth.isPlatformAdmin !== m.is_platform_admin) {
+          useAuth.setState({ isPlatformAdmin: m.is_platform_admin });
+        }
+      }
       return m;
     })
     .catch((e) => {

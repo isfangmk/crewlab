@@ -14,7 +14,7 @@ from fastapi.exception_handlers import (
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy import text
+from sqlalchemy import select, text
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api import (
@@ -43,6 +43,7 @@ from app.api import (
     skills,
     system_settings,
     task_graph,
+    tenants,
     tools,
     triggers,
     usage,
@@ -153,6 +154,19 @@ async def lifespan(_app: FastAPI):
         if engine.dialect.name == "postgresql":
             await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
         await conn.run_sync(Base.metadata.create_all)
+
+    # 多租户：全空库时建 id=1 默认租户，供启动期 seed 与请求上下文使用。
+    # 不做存量回填（项目不保留前后迁移），默认租户之外由租户管理页创建。
+    from app.request_context import set_tenant_id
+    from app.db import bypass_tenant_filter
+    from app.models.tenant import Tenant
+
+    async with SessionLocal() as db:
+        with bypass_tenant_filter():
+            if await db.scalar(select(Tenant).where(Tenant.id == 1)) is None:
+                db.add(Tenant(id=1, name="默认租户", slug="default", status="active"))
+        await db.commit()
+    set_tenant_id(1)
 
     # 上次进程退出时可能留下 syncing 状态；启动后统一标为可重试的失败
     from app.services.knowledge.knowledge_source_service import recover_interrupted_syncs
@@ -269,6 +283,7 @@ def create_app() -> FastAPI:
     app.include_router(health.router)
     app.include_router(health.router, prefix="/api/v1")
     app.include_router(auth.router, prefix="/api/v1")
+    app.include_router(tenants.router, prefix="/api/v1")
     app.include_router(version.router, prefix="/api/v1")
     app.include_router(artifacts.router, prefix="/api/v1")
     app.include_router(memory.router, prefix="/api/v1")

@@ -11,10 +11,10 @@ from datetime import datetime
 from sqlalchemy import ForeignKey, Integer, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.models.base import AwareDateTime, Base
+from app.models.base import AwareDateTime, Base, TenantScopedMixin
 
 
-class McpOauthToken(Base):
+class McpOauthToken(TenantScopedMixin, Base):
     __tablename__ = "mcp_oauth_tokens"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -31,7 +31,7 @@ class McpOauthToken(Base):
     )
 
 
-class McpOauthState(Base):
+class McpOauthState(TenantScopedMixin, Base):
     __tablename__ = "mcp_oauth_states"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)

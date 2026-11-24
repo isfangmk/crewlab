@@ -13,10 +13,23 @@ import redis.asyncio as aioredis
 from redis.asyncio import Redis
 
 from app.config import get_settings
+from app.request_context import get_tenant_id
 
 logger = logging.getLogger(__name__)
 
 _client: Redis | None = None
+
+
+def tenant_key(kind: str, *parts: object, tenant_id: int | None = None) -> str:
+    """构造带租户前缀的 Redis key / PubSub 频道。
+
+    tenant_id 显式传入优先，否则取自请求上下文；缺失时回退 'g'（全局）。
+    所有跨租户可能撞名的 key 必须经此函数，杜绝裸字符串拼接。
+    """
+    tid = tenant_id if tenant_id is not None else get_tenant_id()
+    prefix = f"t{tid}" if tid is not None else "g"
+    suffix = ":".join(str(p) for p in parts if p is not None and p != "")
+    return f"{prefix}:{kind}" + (f":{suffix}" if suffix else "")
 
 
 async def connect() -> Redis:

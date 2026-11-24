@@ -19,12 +19,9 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from app.redis import get_redis
+from app.redis import get_redis, tenant_key
 
 logger = logging.getLogger(__name__)
-
-_STREAM_KEY = "evt:{kind}:{uid}"
-_FINISHED_KEY = "evt:{kind}:{uid}:finished"
 # 单运行/图保留事件上限与进程内版一致
 _MAXLEN = 2000
 # finished 标记 TTL：与进程内 600s 保留口径一致
@@ -47,10 +44,10 @@ class RedisEventStream:
         self._finished: set[str] = set()
 
     def _stream_key(self, uid: str) -> str:
-        return _STREAM_KEY.format(kind=self._kind, uid=uid)
+        return tenant_key("evt", self._kind, uid)
 
     def _finished_key(self, uid: str) -> str:
-        return _FINISHED_KEY.format(kind=self._kind, uid=uid)
+        return tenant_key("evt", self._kind, uid, "finished")
 
     async def publish(self, uid: str, event: dict[str, Any]) -> None:
         redis = get_redis()

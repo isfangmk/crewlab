@@ -14,6 +14,7 @@ from app.models.base import Base
 from app.models.llm import AppSetting, LlmProvider
 from app.models.observation import ObservationTurn
 from app.services.observability.usage_service import parse_model_prices, usage_summary
+from tests.conftest import create_test_schema
 
 
 def _new_sessionmaker(db_path):
@@ -86,7 +87,7 @@ async def test_usage_summary_costs_and_unpriced(tmp_path) -> None:
     engine, sessionmaker = _new_sessionmaker(tmp_path / "usage.db")
     try:
         async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+            await create_test_schema(conn)
         async with sessionmaker() as db:
             await _seed_settings(db)
             # model-a 有价（输入 3.5 / 输出 7 每 1M）；model-b 无价目
@@ -145,7 +146,7 @@ async def test_usage_summary_day_bucket_uses_configured_timezone(tmp_path) -> No
     engine, sessionmaker = _new_sessionmaker(tmp_path / "usage.db")
     try:
         async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+            await create_test_schema(conn)
         async with sessionmaker() as db:
             await _seed_settings(db)
             # 2026-11-14 17:30Z = 2026-11-15 01:30 (+8)
@@ -173,7 +174,7 @@ async def test_usage_summary_soft_limit_and_filters(tmp_path) -> None:
     engine, sessionmaker = _new_sessionmaker(tmp_path / "usage.db")
     try:
         async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+            await create_test_schema(conn)
         async with sessionmaker() as db:
             await _seed_settings(db)
             db.add(AppSetting(key="usage.daily_token_soft_limit", value="50"))

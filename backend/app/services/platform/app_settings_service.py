@@ -108,7 +108,7 @@ async def ensure_knowledge_settings(db: AsyncSession) -> None:
     added = 0
     for key, value in _KNOWLEDGE_SEEDS.items():
         pk = _setting_pk("knowledge", key)
-        row = await db.get(AppSetting, pk)
+        row = await db.scalar(select(AppSetting).where(AppSetting.key == pk))
         if row is not None:
             continue
         db.add(AppSetting(key=pk, value=value))
@@ -124,7 +124,7 @@ async def ensure_agent_runtime(db: AsyncSession) -> None:
     added = 0
     for key, value in _AGENT_RUNTIME_SEEDS.items():
         pk = _setting_pk("agent", key)
-        row = await db.get(AppSetting, pk)
+        row = await db.scalar(select(AppSetting).where(AppSetting.key == pk))
         if row is not None:
             continue
         db.add(AppSetting(key=pk, value=value))
@@ -208,7 +208,7 @@ async def ensure_system_timezone(db: AsyncSession) -> None:
     """种子写入系统时区；已存在则不动。"""
 
     pk = _setting_pk("observability", "timezone")
-    row = await db.get(AppSetting, pk)
+    row = await db.scalar(select(AppSetting).where(AppSetting.key == pk))
     if row is not None:
         return
     db.add(AppSetting(key=pk, value=DEFAULT_SYSTEM_TIMEZONE))
@@ -216,11 +216,23 @@ async def ensure_system_timezone(db: AsyncSession) -> None:
     logger.info("已写入系统时区种子 value=%s", DEFAULT_SYSTEM_TIMEZONE)
 
 
+async def ensure_default_settings(db: AsyncSession) -> None:
+    """初始化租户的全部默认设置；启动 seed 与新建租户共用单一入口。
+
+    启动时对已有租户是幂等的（各 ensure_* 内部按 key 跳过）；
+    新建租户时在其 tenant 上下文调用，把默认配置写进该租户自己的 app_settings。
+    """
+
+    await ensure_agent_runtime(db)
+    await ensure_knowledge_settings(db)
+    await ensure_system_timezone(db)
+
+
 async def get_system_timezone(db: AsyncSession) -> tuple[str, timezone]:
     """返回 (配置名, tzinfo)。缺配置显式失败。"""
 
     pk = _setting_pk("observability", "timezone")
-    row = await db.get(AppSetting, pk)
+    row = await db.scalar(select(AppSetting).where(AppSetting.key == pk))
     if row is None:
         raise ValueError("缺少 observability.timezone")
     name = row.value
@@ -311,7 +323,7 @@ async def put_setting(
                     raise ValueError("daily_token_soft_limit 必须 >= 1（空值 = 不限）")
 
     pk = _setting_pk(category, key)
-    row = await db.get(AppSetting, pk)
+    row = await db.scalar(select(AppSetting).where(AppSetting.key == pk))
     if row is None:
         row = AppSetting(key=pk, value=value)
         db.add(row)

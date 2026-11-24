@@ -271,7 +271,7 @@ async def usage_summary(
 
     # 今日用量与软限额：超限只提醒不拦截（软）。
     # 今日口径不跟随筛选条件——软限额看的是全站今天，不是筛选后的小集合。
-    soft_limit_raw = await db.get(AppSetting, "usage.daily_token_soft_limit")
+    soft_limit_raw = await db.scalar(select(AppSetting).where(AppSetting.key == "usage.daily_token_soft_limit"))
     soft_limit = (
         int(soft_limit_raw.value)
         if soft_limit_raw is not None and soft_limit_raw.value != ""

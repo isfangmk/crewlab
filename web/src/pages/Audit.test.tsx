@@ -271,6 +271,51 @@ describe('AuditPage', () => {
     expect(screen.getByText('评测运行')).toBeInTheDocument();
   });
 
+  it('租户管理动作与资源全部中文化', async () => {
+    server.use(
+      http.get('/api/v1/audit', () =>
+        HttpResponse.json({
+          items: [
+            {
+              id: 31,
+              actor_user_id: 1,
+              actor_email: 'admin@local',
+              action: 'tenant.create',
+              resource_type: 'tenant',
+              resource_id: '2',
+              detail: {},
+              request_id: 'r-31',
+              created_at: '2026-11-24T05:00:00.000Z',
+            },
+            {
+              id: 32,
+              actor_user_id: 1,
+              actor_email: 'admin@local',
+              action: 'tenant.member_add',
+              resource_type: 'tenant',
+              resource_id: '2',
+              detail: {},
+              request_id: 'r-32',
+              created_at: '2026-11-24T05:01:00.000Z',
+            },
+          ],
+          total: 2,
+          actions: ['tenant.create', 'tenant.member_add'],
+          resource_types: ['tenant'],
+        }),
+      ),
+    );
+    render(
+      <MemoryRouter>
+        <AuditPage />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('新建租户')).toBeInTheDocument();
+    expect(screen.getByText('添加租户成员')).toBeInTheDocument();
+    expect(screen.getAllByText('租户')).toHaveLength(2);
+  });
+
   it('详情弹窗的动作/资源走中文标签并保留原文', async () => {
     const user = userEvent.setup();
     server.use(
