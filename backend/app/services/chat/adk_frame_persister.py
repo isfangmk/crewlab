@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adk_runtime.stream_bridge import SseFrame
 from app.models.artifact import Artifact
-from app.services.chat import approval_service, artifact_service, chat_service
+from app.services.chat import approval_service, artifact_service, chat_service, message_sources
 from app.services.observability import observation_service
 from app.tools.user_input import coerce_ask_display
 
@@ -74,6 +74,10 @@ class AdkFramePersister:
         self._anchor_scan_message_id: str | None = None
         # 已发过内联帧的锚点关键词，避免终包回放时重复发帧（一图一锚点）。
         self._emitted_anchors: set[str] = set()
+        # 本回合检索命中、被回答引用的来源；tool_end 时收口累积，done 时写最后一条正文行。
+        # 用 key 去重保序，前端 [n] 角标即指向此列表下标 +1。
+        self._sources: list[dict] = []
+        self._source_keys: set[str] = set()
         # persist 之外待发的补充帧（artifact_inline），由生成器 drain 后按序下发。
         self._extra_frames: list[SseFrame] = []
 
@@ -325,6 +329,12 @@ class AdkFramePersister:
             # 含 artifact id/payload 的瘦身载荷写回 tool_card，并随本帧下发前端，
             # 使实时会话与历史回放看到同一份可渲染数据。
             result = frame.data["result"]
+            # 检索命中在本回合累积，done 时统一写最后一条正文行；非检索工具抽取为空。
+            for source in message_sources.extract_sources(frame.data["name"], result):
+                if source["key"] in self._source_keys:
+                    continue
+                self._source_keys.add(source["key"])
+                self._sources.append(source)
             artifacts_update: dict | None = None
             artifact_error: str | None = None
             if frame.data["name"] == "run_python" and isinstance(result, dict):
@@ -528,6 +538,14 @@ class AdkFramePersister:
                 raise RuntimeError(
                     "终态帧时仍有未落库正文/思考段"
                     f" assistant={list(self._assistant_segments)} thinking={list(self._thinking_segments)}"
+                )
+            # 本回合检索来源写最后一条正文行：此时所有 tool_end 已到达、正文已落库、
+            # 快照尚未生成；写完快照自然带上，实时收口与刷新回放一致。无引用则不写（保持 NULL）。
+            if self._sources and self._last_persisted_assistant_key is not None:
+                await chat_service.set_message_sources(
+                    self._db,
+                    message_id=self._last_persisted_assistant_key,
+                    sources=self._sources,
                 )
             # 权威终态快照：所有消息此刻均已落库（上面 flush 完且每帧写入都 commit），
             # 取 getMessages 同款 wire 列表随终态帧下发。前端据此一次性重建账本，

@@ -59,6 +59,9 @@ class ChatMessage(TenantScopedMixin, Base):
     attachments_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     # 回答统计（耗时 / token），仅运行结束的最后一条 assistant 气泡写入；缺失为 NULL 不造假 0
     stats_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # 本回合检索命中、被回答引用的知识/网页来源（JSON 数组）；由落库器在终态统一收口写入最后一条正文行。
+    # 前端据此渲染正文 [n] 角标与文末引用列表，不再从工具卡现算。无引用时为 NULL。
+    sources_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     # 该消息是否为「插话打断」写入；本阶段只加字段，写入逻辑后续阶段做
     interrupted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     seq: Mapped[int] = mapped_column(Integer, nullable=False)

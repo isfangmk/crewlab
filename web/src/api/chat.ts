@@ -5,6 +5,18 @@ import { errorText } from '@/lib/errors';
 
 export type ChatRole = 'user' | 'assistant' | 'tool' | 'system';
 
+/** 回答引用来源（后端落库器从本回合检索结果抽取，随消息下发）。 */
+export type SourceItem = {
+  key: string;
+  kind: 'knowledge' | 'web' | 'other';
+  title: string;
+  href?: string;
+  path?: string;
+  excerpt?: string;
+  score?: number;
+  chunkIndex?: number;
+};
+
 export type ImageAttachment = {
   id: string;
   name: string;
@@ -51,6 +63,8 @@ export type ChatMessage = {
   // tool_card / tool_intent / thinking（reasoning，与正文分离）
   kind?: 'tool_card' | 'tool_intent' | 'message' | 'thinking';
   tool_call?: ToolCallSummary;
+  /** 运行结束的最后一条 assistant 气泡携带本回合引用来源；历史回放走同一字段 */
+  sources?: SourceItem[] | null;
   /** 运行结束的最后一条 assistant 气泡携带；历史回放走同一字段 */
   stats?: MessageStats | null;
   /** 插话打断时写入的半句回复；前端据此标注「已打断」，避免误读为模型出错 */

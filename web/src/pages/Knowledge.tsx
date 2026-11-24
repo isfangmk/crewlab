@@ -49,6 +49,7 @@ import {
   Upload,
   Download,
 } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
 import ReactMarkdown from 'react-markdown';
 import rehypeMermaid from 'rehype-mermaid';
 import remarkGfm from 'remark-gfm';
@@ -66,6 +67,7 @@ import { listAgents, type AgentSummary } from '@/api/agents';
 import {
   createDoc,
   deleteDoc,
+  getDoc,
   listDocs,
   listPaths,
   localizedDocTitle,
@@ -222,8 +224,24 @@ export default function KnowledgePage() {
   const [refreshing, setRefreshing] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  // 打开的文档弹窗：'create' 新建；其余为某篇文档，mode 决定是查看还是编辑。
+  const [searchParams, setSearchParams] = useSearchParams();
+  // 文档详情弹窗：'create' 新建；其余为某篇文档，mode 决定是查看还是编辑。
   const [docModal, setDocModal] = useState<{ doc: KnowledgeDoc | 'create'; mode: 'create' | 'edit' | 'view' } | null>(null);
+  // 回答引用等入口以 /knowledge?doc=<id> 跳转：进入页面即取回该文档并打开查看弹窗。
+  // 读完用 replace 清掉参数，避免关闭/刷新后重复弹；setDocModal 与清参都幂等，
+  // 不做 ref 去重——StrictMode 双执行时两取同一文档、两次同值写入，无副作用。
+  useEffect(() => {
+    const docId = searchParams.get('doc');
+    if (!docId) return;
+    void getDoc(docId)
+      .then((doc) => setDocModal({ doc, mode: 'view' }))
+      .catch((e: unknown) => setErr(errorText(e)))
+      .finally(() => {
+        const next = new URLSearchParams(searchParams);
+        next.delete('doc');
+        setSearchParams(next, { replace: true });
+      });
+  }, [searchParams, setSearchParams]);
   const [deleting, setDeleting] = useState<KnowledgeDoc | null>(null);
   // 文档标题筛选（服务端 q 过滤）
   const [titleQuery, setTitleQuery] = useState('');

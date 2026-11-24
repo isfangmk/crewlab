@@ -5,11 +5,21 @@
 //   4. 检索命中块：展示分道得分，点击结果打开文档并选中命中块
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import KnowledgePage from './Knowledge';
 import { server } from '@/test/msw-server';
+
+// 页面用 useSearchParams 处理 ?doc= 深链，测试需包 Router。
+function renderPage(initialEntries: string[] = ['/knowledge']) {
+  return render(
+    <MemoryRouter initialEntries={initialEntries}>
+      <KnowledgePage />
+    </MemoryRouter>,
+  );
+}
 
 // client.ts / api/knowledge.ts 只需要 token 取值与 401 兜底；测试里全部打桩。
 vi.mock('@/store/auth', () => ({
@@ -133,8 +143,17 @@ describe('KnowledgePage', () => {
     await userEvent.click(within(row).getByRole('button', { name: new RegExp(`^${action}`) }));
   }
 
+  it('回答引用深链 /knowledge?doc=：进入即打开该文档并渲染正文', async () => {
+    renderPage(['/knowledge?doc=101']);
+
+    // 无需手动切换来源组/点标题：深链直接打开对应文档的查看器
+    expect(await screen.findByText('第一步：查看告警上下文')).toBeInTheDocument();
+    expect(screen.getByRole('table')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /复制为组织文档/ })).toBeInTheDocument();
+  });
+
   it('点击内置文档标题打开只读查看器并渲染正文', async () => {
-    render(<KnowledgePage />);
+    renderPage();
     await openBuiltinScope();
     await clickDocTitle('Host Metric Alerts Runbook');
 
@@ -158,7 +177,7 @@ describe('KnowledgePage', () => {
         }),
       ),
     );
-    render(<KnowledgePage />);
+    renderPage();
     await openBuiltinScope();
     await clickDocTitle('Host Metric Alerts Runbook');
 
@@ -186,7 +205,7 @@ describe('KnowledgePage', () => {
       }),
     );
 
-    render(<KnowledgePage />);
+    renderPage();
     await openBuiltinScope();
     await clickDocTitle('Host Metric Alerts Runbook');
     await screen.findByText('第一步：查看告警上下文');
@@ -222,7 +241,7 @@ describe('KnowledgePage', () => {
       }),
     );
 
-    render(<KnowledgePage />);
+    renderPage();
     const toggle = await screen.findByRole('switch', { name: /^参与检索/ });
     await userEvent.click(toggle);
 
@@ -234,7 +253,7 @@ describe('KnowledgePage', () => {
   });
 
   it('文档行：状态用语义胶囊兼开关，停用不再整行变灰', async () => {
-    render(<KnowledgePage />);
+    renderPage();
     const toggle = await screen.findByRole('switch', { name: /^参与检索/ });
     expect(toggle).toHaveAttribute('aria-checked', 'true');
     expect(toggle).toHaveTextContent('参与检索');
@@ -248,7 +267,7 @@ describe('KnowledgePage', () => {
   });
 
   it('索引列：展示分块数、文件大小、已索引状态与命中次数', async () => {
-    render(<KnowledgePage />);
+    renderPage();
     expect(await screen.findByText('2 块')).toBeInTheDocument();
     expect(screen.getByText('12.0 B')).toBeInTheDocument();
     expect(screen.getByText('已索引')).toBeInTheDocument();
@@ -272,7 +291,7 @@ describe('KnowledgePage', () => {
         }),
       ),
     );
-    render(<KnowledgePage />);
+    renderPage();
     expect(await screen.findByText('巡检记录.pdf')).toBeInTheDocument();
     expect(screen.getByText('PDF')).toBeInTheDocument();
     // 大小只在索引列出现一次，元信息行不再重复
@@ -295,7 +314,7 @@ describe('KnowledgePage', () => {
         }),
       ),
     );
-    render(<KnowledgePage />);
+    renderPage();
     const toneOf = (label: string) =>
       screen.getByText(label).closest('[data-slot="badge"]')?.getAttribute('data-tone');
     expect(await screen.findByText('MD')).toBeInTheDocument();
@@ -320,7 +339,7 @@ describe('KnowledgePage', () => {
       http.get(listURL, () => HttpResponse.json({ items: [upload], total: 1 })),
       http.get(`${listURL}/707`, () => HttpResponse.json({ ...upload, content: '巡检正文' })),
     );
-    render(<KnowledgePage />);
+    renderPage();
     await clickRowAction('巡检记录', '编辑');
 
     // 上传文档的 url 为空，来源必须是原件名；且后端不接受改 url，输入框只读
@@ -334,7 +353,7 @@ describe('KnowledgePage', () => {
         HttpResponse.json({ items: [{ ...manualDoc, chunk_count: 0, indexed_at: null }], total: 1 }),
       ),
     );
-    render(<KnowledgePage />);
+    renderPage();
     expect(await screen.findByText('0 块')).toBeInTheDocument();
     expect(screen.getByText('未索引')).toBeInTheDocument();
   });
@@ -361,7 +380,7 @@ describe('KnowledgePage', () => {
       ),
     );
 
-    render(<KnowledgePage />);
+    renderPage();
     // 语义检索是独立的页级视图：先切到「语义检索」标签，再输入关键词
     await openSearchView();
     await userEvent.type(
@@ -411,7 +430,7 @@ describe('KnowledgePage', () => {
       }),
     );
 
-    render(<KnowledgePage />);
+    renderPage();
     // 组织分组下默认列出全部来源：手动与上传都在
     expect(await screen.findByText('组织 SOP')).toBeInTheDocument();
     expect(screen.getByText('上传的巡检记录')).toBeInTheDocument();
@@ -438,7 +457,7 @@ describe('KnowledgePage', () => {
       }),
     );
 
-    render(<KnowledgePage />);
+    renderPage();
     // 标题筛选框：按标题筛文档
     const titleFilter = await screen.findByPlaceholderText(/按文档标题筛选/);
     // 语义检索是另一个页级视图：切过去才有检索框，两者互不干扰
@@ -457,7 +476,7 @@ describe('KnowledgePage', () => {
       }),
     );
 
-    render(<KnowledgePage />);
+    renderPage();
     await openSearchView();
 
     await userEvent.click(screen.getByRole('combobox', { name: '返回条数' }));
@@ -498,7 +517,7 @@ describe('KnowledgePage', () => {
       }),
     );
 
-    render(<KnowledgePage />);
+    renderPage();
     await openSearchView();
     await userEvent.click(await screen.findByRole('combobox', { name: '范围模式' }));
     await userEvent.click(await screen.findByRole('option', { name: '按助理范围' }));
@@ -523,7 +542,7 @@ describe('KnowledgePage', () => {
       }),
     );
 
-    render(<KnowledgePage />);
+    renderPage();
     await openSearchView();
     await userEvent.type(screen.getByRole('spinbutton', { name: 'RRF 阈值覆盖' }), '-1');
     await userEvent.type(screen.getByPlaceholderText(/语义检索：组织知识库/), '巡检{Enter}');
@@ -543,7 +562,7 @@ describe('KnowledgePage', () => {
       }),
     );
 
-    render(<KnowledgePage />);
+    renderPage();
     await openSearchView();
     const input = await screen.findByPlaceholderText(/语义检索：组织知识库/);
 
@@ -588,7 +607,7 @@ describe('KnowledgePage', () => {
       }),
     );
 
-    render(<KnowledgePage />);
+    renderPage();
     await screen.findByText('较新的文档');
 
     const bodyRows = () => [...document.querySelectorAll('tbody tr')];
@@ -616,7 +635,7 @@ describe('KnowledgePage', () => {
       http.get(`${listURL}/202`, () => HttpResponse.json({ ...manualDoc, content: '原有正文' })),
     );
 
-    render(<KnowledgePage />);
+    renderPage();
     await clickDocTitle('组织 SOP');
 
     // 查看器：渲染 markdown 正文，且没有「复制为组织文档」（那是内置/repo 才有的）
@@ -637,7 +656,7 @@ describe('KnowledgePage', () => {
       }),
     );
 
-    render(<KnowledgePage />);
+    renderPage();
     await clickRowAction('组织 SOP', '编辑');
 
     const body = await screen.findByDisplayValue('原有正文');

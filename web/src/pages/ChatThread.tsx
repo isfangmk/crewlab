@@ -1736,19 +1736,21 @@ export default function ChatThreadPage() {
 
             setReconnectAttempt(0);
 
-            const stats = statsFromDone(reply);
-
             setMessages((prev) => {
 
               // done 之后没有任何消息还在写：所有气泡收口 pending，
               // 建议卡随流露出但到这一步才放开点击
               const mapped = clearAllPending(prev);
 
-              if (stats === null) return mapped;
-
-              // 统计挂到本运行最后一条 assistant 正文气泡（done 帧带其 id）
-
+              // 引用来源是后端落库器在终态写入的权威数据，只存在于 done 快照里，
+              // 逐帧结果拿不到；按本运行最后一条正文 id 合并进去（与 stats 同一来源）。
               const targetId = reply?.assistant_message?.id ?? '';
+              const snapshotSources = reply?.messages?.find(
+                (m) => m.id === targetId && m.role === 'assistant',
+              )?.sources;
+
+              const stats = statsFromDone(reply);
+              if (stats === null && (snapshotSources === undefined || snapshotSources === null)) return mapped;
 
               const target = targetId !== ''
 
@@ -1758,7 +1760,9 @@ export default function ChatThreadPage() {
 
               if (!target) return mapped;
 
-              return mapped.map((m) => (m.id === target.id ? { ...m, stats } : m));
+              return mapped.map((m) => (m.id === target.id
+                ? { ...m, ...(stats !== null ? { stats } : {}), ...(snapshotSources ? { sources: snapshotSources } : {}) }
+                : m));
 
             });
 

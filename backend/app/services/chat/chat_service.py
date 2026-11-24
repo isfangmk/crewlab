@@ -268,6 +268,8 @@ def message_to_wire(m: ChatMessage, *, attachments: list[dict] | None = None) ->
         "created_at": m.created_at.isoformat(),
         # 回答统计（耗时 / token）；无统计为 None，禁止假 0
         "stats": json.loads(m.stats_json) if m.stats_json else None,
+        # 本回合引用来源（知识/网页），由落库器终态统一写入最后一条正文行；无引用为 None
+        "sources": json.loads(m.sources_json) if m.sources_json else None,
         # 该消息是否为插话打断时写入（被截断的半句），供前端标注
         "interrupted": bool(m.interrupted),
     }
@@ -1019,6 +1021,7 @@ async def fork_session(
                 content=m.content,
                 tool_call_json=m.tool_call_json,
                 attachments_json=attachments_json,
+                sources_json=m.sources_json,
                 seq=i,
             )
         )
@@ -1453,6 +1456,26 @@ async def _update_tool_card(
         raw.get("status"),
     )
 
+
+async def set_message_sources(
+    db: AsyncSession,
+    *,
+    message_id: str,
+    sources: list[dict],
+) -> None:
+    """把本回合引用来源写到最后一条正文行（终态收口，与工具卡更新同款按 id 定位）。"""
+
+    msg = await db.get(ChatMessage, message_id)
+    if msg is None:
+        raise LookupError(f"未找到正文消息: message_id={message_id}")
+    msg.sources_json = json.dumps(sources, ensure_ascii=False)
+    await db.commit()
+    logger.info(
+        "写入回答引用来源 message_id=%s session_id=%s count=%s",
+        message_id,
+        msg.session_id,
+        len(sources),
+    )
 
 
 

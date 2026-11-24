@@ -1,9 +1,9 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { MessageBubble, type ConfigDraftResult } from './MessageBubble';
-import type { ChatMessage, ToolCallSummary } from '@/api/chat';
+import type { ChatMessage, SourceItem, ToolCallSummary } from '@/api/chat';
 import { getApproval, rejectApproval, streamApproveApproval, type Approval } from '@/api/approvals';
 import { setLocale } from '@/i18n/locale';
 import * as chatApi from '@/api/chat';
@@ -448,60 +448,76 @@ describe('MessageBubble config draft card', () => {
 });
 
 describe('MessageBubble 引用来源', () => {
-  const knowledgeCall: ToolCallSummary = {
-    id: 'call-knowledge',
-    name: 'query_knowledge',
-    status: 'success',
-    result: {
-      items: [
-        {
-          doc_id: 'doc-1',
-          title: '雷达校准手册',
-          path: '运维/手册',
-          chunk_index: 0,
-          score: 0.031,
-          excerpt: '校准前先做零点漂移检查。',
-        },
-      ],
-      total: 1,
+  const sources: SourceItem[] = [
+    {
+      key: 'knowledge|/knowledge?doc=doc-1|0',
+      kind: 'knowledge',
+      title: '雷达校准手册',
+      href: '/knowledge?doc=doc-1',
+      path: '运维/手册',
+      chunkIndex: 0,
     },
-  };
+    {
+      key: 'web|https://example.com/doc|',
+      kind: 'web',
+      title: '官方文档',
+      href: 'https://example.com/doc',
+    },
+  ];
 
-  it('检索结果在卡外独立区，卡片只留折叠的输入/输出', () => {
+  it('工具卡不再罗列检索正文，只留折叠的输入/输出', () => {
     render(<MessageBubble message={{
       id: 'tool-card-knowledge',
       role: 'tool',
       kind: 'tool_card',
-      tool_call: knowledgeCall,
+      tool_call: {
+        id: 'call-knowledge',
+        name: 'query_knowledge',
+        status: 'success',
+        result: {
+          items: [{ doc_id: 'doc-1', title: '雷达校准手册', excerpt: '校准前先做零点漂移检查。' }],
+          total: 1,
+        },
+      },
     }} />);
 
-    // 检索结果是卡片外的独立区块，无需展开工具卡
-    expect(screen.getByRole('region', { name: '搜索结果' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: '雷达校准手册' })).toHaveAttribute('href', '/knowledge?doc=doc-1');
-    expect(screen.getByText('校准前先做零点漂移检查。')).toBeInTheDocument();
+    // 检索结果不再画在工具卡下方
+    expect(screen.queryByRole('region', { name: '引用来源' })).not.toBeInTheDocument();
+    expect(screen.queryByText('校准前先做零点漂移检查。')).not.toBeInTheDocument();
     // 折叠区未展开，不渲染原始结果 JSON
     expect(screen.queryByText('结果')).not.toBeInTheDocument();
   });
 
-  it('助手气泡把多次检索的结果收口成一块', () => {
+  it('助手气泡按服务端下发的 sources 渲染末尾引用列表', () => {
     render(<MessageBubble message={{
       id: 'assistant-with-sources',
       role: 'assistant',
       content: '按手册第 1 条执行 [1]。',
-      tool_calls: [
-        knowledgeCall,
-        {
-          id: 'call-web',
-          name: 'web_search',
-          status: 'success',
-          result: { results: [{ title: '官方文档', url: 'https://example.com/doc', snippet: '接口说明' }] },
-        },
-      ],
+      sources,
     }} />);
 
-    expect(screen.getAllByRole('region', { name: '搜索结果' })).toHaveLength(1);
-    expect(screen.getByRole('link', { name: '雷达校准手册' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: '官方文档' })).toBeInTheDocument();
+    const region = screen.getByRole('region', { name: '引用来源' });
+    expect(within(region).getByRole('link', { name: '雷达校准手册' })).toHaveAttribute('href', '/knowledge?doc=doc-1');
+    expect(within(region).getByRole('link', { name: '官方文档' })).toHaveAttribute('href', 'https://example.com/doc');
+  });
+
+  it('正文 [n] 转成可点角标，点击定位到末尾对应来源条目', async () => {
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: scrollIntoView,
+    });
+    render(<MessageBubble message={{
+      id: 'assistant-cite',
+      role: 'assistant',
+      content: '按手册第 1 条执行 [1]。',
+      sources,
+    }} />);
+
+    const cite = screen.getByRole('button', { name: '引用来源 1' });
+    expect(cite).toHaveTextContent('1');
+    await userEvent.click(cite);
+    expect(scrollIntoView).toHaveBeenCalled();
   });
 });
 

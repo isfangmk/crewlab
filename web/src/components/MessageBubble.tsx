@@ -39,7 +39,7 @@ import { RejectApprovalDialog } from '@/components/RejectApprovalDialog';
 import { ThinkingPanel } from '@/components/ThinkingPanel';
 import { TaskGraphCard } from '@/components/taskgraph/TaskGraphCard';
 import type { TaskGraphLocateTarget } from '@/components/taskgraph/TaskGraphWorkbench';
-import { SearchResults, collectToolSources, extractSources } from '@/components/SourcesBlock';
+import { SourceList, sourceAnchor } from '@/components/SourcesBlock';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { InterpreterArtifacts, type InterpreterArtifact } from '@/components/InterpreterArtifacts';
@@ -173,15 +173,23 @@ function fromSummary(tc: ToolCallSummary) {
   };
 }
 
-/** 把正文里的独立 [n] 引用标记换成 #cite-n 链接（渲染层转角标）；超出发现数的不动。 */
-function decorateCitations(text: string, maxN: number): string {
+/**
+ * 正文里独立的 [n] 换成可点角标链接：
+ * #cite-n  → 任务图排查发现（右栏工作台定位）
+ * #source-n → 知识/网页引用来源（跳本回答末尾引用列表第 n 条）
+ * 两套编号各自按上限判定，超出范围的保持原文（模型编造的编号不渲染成角标）。
+ */
+function decorateCitations(text: string, findingCount: number, sourceCount: number): string {
   // 先转义数值/时间范围里的单 ~，否则 GFM 会把两段范围配对成删除线划掉中间文字
   const safe = escapeRangeTildes(text);
-  if (maxN <= 0) return safe;
+  if (findingCount <= 0 && sourceCount <= 0) return safe;
   return safe.replace(/\[(\d{1,2})\](?!\()/g, (m, nStr: string) => {
     const n = Number(nStr);
-    if (n < 1 || n > maxN) return m;
-    return `[${n}](#cite-${n})`;
+    if (n < 1) return m;
+    // 知识引用优先：来源列表就在本回答末尾，角标就地跳转
+    if (n <= sourceCount) return `[${n}](#source-${n})`;
+    if (n <= findingCount) return `[${n}](#cite-${n})`;
+    return m;
   });
 }
 
@@ -430,8 +438,10 @@ function AssistantBubble({ message, onConfirmConfigDraft, followupsActive, onUse
   const { tr } = useI18n();
   // 建议问题块是界面元数据：剥离出正文，单独渲染成可点 chip 组
   const { body: rawBody, questions } = useMemo(() => parseFollowups(message.content ?? ''), [message.content]);
-  // 汇总引用角标：会话有排查发现时把正文里的独立 [n] 变成可点角标（定位右栏发现）
-  const body = useMemo(() => decorateCitations(rawBody, findingCount), [rawBody, findingCount]);
+  // 本回合引用来源是后端落库器写在最后一条正文行上的权威数据；前端只读，不从工具卡现算。
+  const sources = message.sources ?? [];
+  // 汇总引用角标：知识引用优先跳本回答末尾来源列表，任务图发现跳右栏工作台
+  const body = useMemo(() => decorateCitations(rawBody, findingCount, sources.length), [rawBody, findingCount, sources.length]);
   // 自动汇总是后端补写的 assistant 消息：按普通正文渲染，只用一条细顶线标识收口
   const isSummary = message.id.startsWith('auto-summary-');
   // 内联图表只按正文里的 [[图:关键词]] 锚点归位，位置由模型决定：
@@ -451,7 +461,23 @@ function AssistantBubble({ message, onConfirmConfigDraft, followupsActive, onUse
   );
   const mdComponents = useMemo(() => ({
     a({ href, children }: { href?: string; children?: React.ReactNode }) {
-      // 引用角标：点开定位右栏工作台对应发现
+      // 知识/网页引用角标：滚动到本回答末尾引用列表对应条目
+      if (href?.startsWith('#source-')) {
+        const n = Number(href.slice(8));
+        return (
+          <button
+            type="button"
+            onClick={() => {
+              document.getElementById(sourceAnchor(n))?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }}
+            className="mx-0.5 inline-flex h-[15px] min-w-[15px] items-center justify-center rounded bg-info/15 px-[3px] align-[2px] text-[9px] font-semibold text-info hover:bg-info/25"
+            aria-label={tr(`引用来源 ${n}`, `Cite source ${n}`)}
+          >
+            {children}
+          </button>
+        );
+      }
+      // 排查发现角标：定位右栏工作台对应发现
       if (href?.startsWith('#cite-')) {
         const n = Number(href.slice(6));
         return (
@@ -474,8 +500,6 @@ function AssistantBubble({ message, onConfirmConfigDraft, followupsActive, onUse
   }), [onLocate, tr]);
   // 记住被点的那条并高亮「已提问」；点一次即发问，整组随即失效
   const [usedQuestion, setUsedQuestion] = useState<string | null>(null);
-  // 本回答用到的检索结果统一收口到气泡底部一块，工具卡内与卡下都不重复列
-  const sources = collectToolSources(message.tool_calls);
   const stats = message.stats ?? null;
   // 回合未收口（pending）时建议先随流渐进露出但禁点，写完才放开交互
   const followupsDisabled =
@@ -509,17 +533,17 @@ function AssistantBubble({ message, onConfirmConfigDraft, followupsActive, onUse
           )}
         </div>
       )}
+      {/* 引用来源紧贴正文末尾：正文 [n] 角标跳这里；工具卡不再罗列检索正文。 */}
+      <SourceList sources={sources} />
 
       {message.tool_calls?.map((tc, i) => (
         <ToolCallBlock
           key={`${tc.name}-${i}`}
           call={tc}
-          showSearchResults={false}
           onConfirmConfigDraft={onConfirmConfigDraft}
           onLocatePlan={onLocatePlan}
         />
       ))}
-      {sources.length > 0 && <SearchResults sources={sources} />}
       {questions.length > 0 && (
         // 建议组是可点入口而非消息气泡：独立面板与用户后续提问明显区分
         <div className="flex flex-col gap-2 rounded-lg border border-zinc-800/60 bg-zinc-900/40 px-3.5 py-2.5">
@@ -624,15 +648,13 @@ function ToolBubble({ message, onConfirmConfigDraft, onLocatePlan }: Props) {
   );
 }
 
-/** 从 run_python 的返回结果里取产出物；非该工具或缺字段时返回空数组。 */
 /**
  * 工具调用行：通用卡片保持折叠输入/输出的一致交互；
- * 解释器产出物与检索结果都渲染在卡片外的对话流里（与 run_python 口径一致）。
+ * 引用来源不在卡下罗列，统一由回答末尾的 SourceList 呈现。
  */
 function ToolCallBlock({
   call,
   onConfirmConfigDraft,
-  showSearchResults = true,
   pending,
   onLocatePlan,
 }: {
@@ -646,8 +668,6 @@ function ToolCallBlock({
     error?: string;
   };
   onConfirmConfigDraft?: ConfirmConfigDraft;
-  /** 气泡已聚合检索结果时置 false，避免同一批结果渲染两次。 */
-  showSearchResults?: boolean;
   /** 回合未收口：排查折叠块只展示进行态 */
   pending?: boolean;
   onLocatePlan?: (target: TaskGraphLocateTarget) => void;
@@ -656,16 +676,12 @@ function ToolCallBlock({
   if (call.name === 'submit_task_graph') {
     return <TaskGraphCard call={call} pending={pending} interactive={onLocatePlan !== undefined} />;
   }
-  // 工具卡只展示输入/输出；产出物图表由 artifact_inline 事件在正文锚点位置渲染。
-  const searchResults = showSearchResults ? extractSources(call.name, call.result) : [];
+  // 工具卡只展示输入/输出；检索正文不在卡下罗列，引用统一在回答末尾由 SourceList 呈现。
   return (
-    <div className="flex w-full flex-col gap-2">
-      <ToolCallCard
-        call={call}
-        onConfirmConfigDraft={onConfirmConfigDraft}
-      />
-      <SearchResults sources={searchResults} />
-    </div>
+    <ToolCallCard
+      call={call}
+      onConfirmConfigDraft={onConfirmConfigDraft}
+    />
   );
 }
 
