@@ -65,14 +65,6 @@ async def test_llm(
         # 不能让 httpx 异常冒泡成 500 的 ASGI traceback。
         logger.warning("LLM 探测失败 provider=%s: %s", body.provider, exc)
         raise HTTPException(status_code=502, detail=f"厂商连接失败: {exc}") from exc
-    # 审计只记探测外形，永不落 api_key。
-    await write_audit(
-        actor_user_id=user.id,
-        action="llm.test",
-        resource_type="llm_provider",
-        resource_id=body.provider,
-        detail={"base_url": body.base_url, "default_model": body.default_model},
-    )
     return result
 
 

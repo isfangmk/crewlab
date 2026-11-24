@@ -1,3 +1,5 @@
+import { turnStatus } from '@/lib/turnStatus';
+import { useDebouncedEffect } from '@/lib/useDebouncedEffect';
 import { useAssistantPage } from '@/lib/assistantPage';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -5,6 +7,7 @@ import {
   Activity,
   ArrowUpRight,
   CircleAlert,
+  Clock,
   Coins,
   LoaderCircle,
   PlugZap,
@@ -38,6 +41,7 @@ import {
   FilterBar,
   FilterChip,
   FilterPill,
+  CustomTimeRange,
   Input,
   MetaRow,
   MetricCard,
@@ -57,24 +61,13 @@ import type { StatusTone } from '@/components/ui/StatusPill';
 import { Modal } from '@/components/Modal';
 import { useRequestSeq } from '@/lib/requestSeq';
 import { useI18n } from '@/i18n/locale';
-import { formatDateTimeLocal, formatNumber, fullDateTime } from '@/lib/format';
+import { formatDateTimeLocal, formatDurationMs, formatNumber, fullDateTime } from '@/lib/format';
+import { hasCustomTime, isCustomIncomplete, resolveTimeRange } from '@/lib/timeRange';
 import { cn } from '@/lib/cn';
 import { errorText } from '@/lib/errors';
 
 const PAGE_SIZES = [20, 50, 100] as const;
 type RangePreset = 'all' | 'today' | '7d' | '30d' | 'custom';
-
-/** datetime-local 是无时区的本地时间，转成 ISO 再交给后端。 */
-function parseLocalDateTime(value: string): string {
-  if (value === '') {
-    throw new Error('时间不能为空');
-  }
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) {
-    throw new Error(`非法时间: ${value}`);
-  }
-  return d.toISOString();
-}
 
 function rangeFromPreset(preset: RangePreset): { from?: string; to?: string } {
   const now = new Date();
@@ -86,12 +79,6 @@ function rangeFromPreset(preset: RangePreset): { from?: string; to?: string } {
   if (preset === '7d') return { from: new Date(now.getTime() - 7 * 86_400_000).toISOString() };
   if (preset === '30d') return { from: new Date(now.getTime() - 30 * 86_400_000).toISOString() };
   throw new Error('自定义时间范围必须使用起止时间输入框');
-}
-
-function formatDurationMs(ms: number | null): string {
-  if (ms == null) return '—';
-  if (ms < 1000) return `${ms} ms`;
-  return `${(ms / 1000).toFixed(2)} s`;
 }
 
 function formatTokens(n: number | null): string {
@@ -108,15 +95,8 @@ function toEpochMs(value: string, field: string): number {
 
 type StatusStyle = { tone: StatusTone; zh: string; en: string };
 
-const STATUS_STYLES: Record<string, StatusStyle> = {
-  ok: { tone: 'ok', zh: '成功', en: 'OK' },
-  error: { tone: 'danger', zh: '失败', en: 'Error' },
-  stopped: { tone: 'warn', zh: '已停止', en: 'Stopped' },
-  running: { tone: 'info', zh: '进行中', en: 'Running' },
-};
-
 function statusStyle(status: string): StatusStyle {
-  const style = STATUS_STYLES[status];
+  const style = turnStatus(status, { error: { en: 'Error' } });
   if (style === undefined) {
     throw new Error(`未知状态: ${status}`);
   }
@@ -198,7 +178,14 @@ export default function ObservabilityPage() {
     setPage(0);
   }, [searchParams, setSearchParams]);
 
-  const buildFilters = useCallback((): ObservationFilters => {
+  const customIncomplete = isCustomIncomplete(range, customFrom, customTo);
+
+  const buildFilters = useCallback((): ObservationFilters | null => {
+    const rangeResult = resolveTimeRange(range, customFrom, customTo, tr, (p) => {
+      const { from, to } = rangeFromPreset(p as RangePreset);
+      return { from, to };
+    });
+    if (rangeResult === null) return null;
     const out: ObservationFilters = {};
     const keyword = q.trim();
     if (keyword !== '') out.q = keyword;
@@ -207,20 +194,8 @@ export default function ObservabilityPage() {
     if (agentId !== '') out.agent_id = agentId;
     if (model !== '') out.model = model;
     if (channel !== '') out.channel = channel;
-    if (range === 'custom') {
-      if (customFrom === '' || customTo === '') {
-        throw new Error(tr('自定义时间范围必须同时填写起止时间', 'Custom range needs both start and end'));
-      }
-      out.started_from = parseLocalDateTime(customFrom);
-      out.started_to = parseLocalDateTime(customTo);
-      if (out.started_from > out.started_to) {
-        throw new Error(tr('开始时间不能晚于结束时间', 'Start time cannot be later than end time'));
-      }
-    } else {
-      const { from, to } = rangeFromPreset(range);
-      if (from) out.started_from = from;
-      if (to) out.started_to = to;
-    }
+    if (rangeResult.from) out.started_from = rangeResult.from;
+    if (rangeResult.to) out.started_to = rangeResult.to;
     if (minDuration !== '') {
       out.min_duration_ms = Number.parseInt(minDuration, 10);
     }
@@ -232,6 +207,12 @@ export default function ObservabilityPage() {
     setLoading(true);
     try {
       const filters = buildFilters();
+      if (filters === null) {
+        setItems([]);
+        setTotal(0);
+        setErr(null);
+        return;
+      }
       const [res, ov] = await Promise.all([
         listObservationTurns({
           ...filters,
@@ -264,12 +245,7 @@ export default function ObservabilityPage() {
     }
   }, [buildFilters, page, pageSize, reqSeq, sortBy, sortOrder]);
 
-  useEffect(() => {
-    const t = window.setTimeout(() => {
-      void load();
-    }, 250);
-    return () => window.clearTimeout(t);
-  }, [load]);
+  useDebouncedEffect(() => void load(), [load]);
 
   const openDetail = async (traceId: string) => {
     try {
@@ -414,7 +390,7 @@ export default function ObservabilityPage() {
       const preset = presets[range];
       // 自定义范围把实际起止时间写进条件胶囊，避免只剩「自定义」三个字看不出筛了什么
       const rangeLabel =
-        range === 'custom' && (customFrom !== '' || customTo !== '')
+        hasCustomTime(range, customFrom, customTo)
           ? tr(
               `时间：${formatDateTimeLocal(customFrom)} → ${formatDateTimeLocal(customTo)}`,
               `Time: ${formatDateTimeLocal(customFrom)} → ${formatDateTimeLocal(customTo)}`,
@@ -432,7 +408,7 @@ export default function ObservabilityPage() {
       });
     }
     if (minDuration !== '') {
-      const minLabel = formatDurationMs(Number.parseInt(minDuration, 10));
+      const minLabel = formatDurationMs(Number.parseInt(minDuration, 10), { unitSpace: true });
       chips.push({
         key: 'duration',
         label: tr(`延迟：≥ ${minLabel}`, `Latency: ≥ ${minLabel}`),
@@ -470,31 +446,13 @@ export default function ObservabilityPage() {
         footer={
           range === 'custom' || activeChips.length > 0 || q.trim() !== '' ? (
             <>
-              {range === 'custom' ? (
-                <>
-                  <Input
-                    type="datetime-local"
-                    aria-label={tr('开始时间', 'Start')}
-                    value={customFrom}
-                    onChange={(e) => {
-                      resetToFirstPage();
-                      setCustomFrom(e.target.value);
-                    }}
-                    className="h-8 w-[12.5rem] text-[12px]"
-                  />
-                  <span aria-hidden className="text-[11px] text-zinc-600">→</span>
-                  <Input
-                    type="datetime-local"
-                    aria-label={tr('结束时间', 'End')}
-                    value={customTo}
-                    onChange={(e) => {
-                      resetToFirstPage();
-                      setCustomTo(e.target.value);
-                    }}
-                    className="h-8 w-[12.5rem] text-[12px]"
-                  />
-                </>
-              ) : null}
+              {range === 'custom' && (
+                <CustomTimeRange
+                  from={customFrom} to={customTo}
+                  onFromChange={(v) => { resetToFirstPage(); setCustomFrom(v); }}
+                  onToChange={(v) => { resetToFirstPage(); setCustomTo(v); }}
+                />
+              )}
               {activeChips.map((chip) => (
                 <FilterChip key={chip.key} label={chip.label} onClear={chip.clear} />
               ))}
@@ -696,15 +654,15 @@ export default function ObservabilityPage() {
         <MetricCard
           icon={Timer}
           label="P95"
-          value={stats ? formatDurationMs(stats.p95_duration_ms) : '—'}
-          hint={stats ? tr(`平均 ${formatDurationMs(stats.avg_duration_ms)}`, `avg ${formatDurationMs(stats.avg_duration_ms)}`) : undefined}
+          value={stats ? formatDurationMs(stats.p95_duration_ms, { unitSpace: true }) : '—'}
+          hint={stats ? tr(`平均 ${formatDurationMs(stats.avg_duration_ms, { unitSpace: true })}`, `avg ${formatDurationMs(stats.avg_duration_ms, { unitSpace: true })}`) : undefined}
         />
         <MetricCard
           icon={Zap}
           tone="info"
           label={tr('首字 P95', 'TTFT P95')}
-          value={stats ? formatDurationMs(stats.p95_first_token_ms) : '—'}
-          hint={stats ? tr(`平均 ${formatDurationMs(stats.avg_first_token_ms)}`, `avg ${formatDurationMs(stats.avg_first_token_ms)}`) : undefined}
+          value={stats ? formatDurationMs(stats.p95_first_token_ms, { unitSpace: true }) : '—'}
+          hint={stats ? tr(`平均 ${formatDurationMs(stats.avg_first_token_ms, { unitSpace: true })}`, `avg ${formatDurationMs(stats.avg_first_token_ms, { unitSpace: true })}`) : undefined}
         />
         <MetricCard
           icon={Coins}
@@ -734,7 +692,12 @@ export default function ObservabilityPage() {
             {err}
           </ErrorBanner>
         ) : null}
-        {loading && items.length === 0 ? (
+        {customIncomplete ? (
+          <EmptyStateCard
+            icon={Clock}
+            title={tr('填写完整的提交时间范围后加载', 'Fill in the full created time range to load')}
+          />
+        ) : loading && items.length === 0 ? (
           <div className="flex h-40 items-center justify-center gap-2 text-[11px] text-zinc-500">
             <LoaderCircle size={12} className="animate-spin" aria-hidden />
             {tr('加载中…', 'Loading…')}
@@ -892,14 +855,14 @@ export default function ObservabilityPage() {
                                   isError ? 'text-danger' : 'text-zinc-200',
                                 )}
                               >
-                                {formatDurationMs(row.duration_ms)}
+                                {formatDurationMs(row.duration_ms, { unitSpace: true })}
                               </span>
                               {row.first_token_ms == null ? null : (
                                 <span
                                   className="block text-[10px] tabular-nums text-zinc-600"
                                   title={tr('首字延迟', 'Time to first token')}
                                 >
-                                  {tr('首字', 'TTFT')} {formatDurationMs(row.first_token_ms)}
+                                  {tr('首字', 'TTFT')} {formatDurationMs(row.first_token_ms, { unitSpace: true })}
                                 </span>
                               )}
                             </span>
@@ -1017,14 +980,14 @@ function TraceDetail({ turn }: { turn: ObservationTurnDetail }) {
               className="h-5 px-2 text-[11px] font-medium"
             />
             <span className="text-[22px] font-semibold leading-none tabular-nums text-zinc-100">
-              {formatDurationMs(turn.duration_ms)}
+              {formatDurationMs(turn.duration_ms, { unitSpace: true })}
             </span>
             <span className="text-[11px] text-zinc-500">{tr('总耗时', 'total')}</span>
             {turn.first_token_ms == null ? null : (
               <>
                 <span aria-hidden className="text-zinc-700">·</span>
                 <span className="text-[13px] font-medium tabular-nums text-zinc-300">
-                  {formatDurationMs(turn.first_token_ms)}
+                  {formatDurationMs(turn.first_token_ms, { unitSpace: true })}
                 </span>
                 <span className="text-[11px] text-zinc-500">{tr('首字延迟', 'TTFT')}</span>
               </>
@@ -1120,7 +1083,7 @@ function TraceTimeline({ turn }: { turn: ObservationTurnDetail }) {
       title={tr(`时间线 · ${calls.length} 次调用`, `Timeline · ${calls.length} calls`)}
       actions={
         <span className="shrink-0 text-[10px] tabular-nums text-zinc-600">
-          0 → {formatDurationMs(spanMs)}
+          0 → {formatDurationMs(spanMs, { unitSpace: true })}
         </span>
       }
     >
@@ -1148,7 +1111,7 @@ function TraceTimeline({ turn }: { turn: ObservationTurnDetail }) {
               <div className="flex min-w-0 flex-1 items-center gap-2">
                 <div
                   className="relative h-4 min-w-0 flex-1 overflow-hidden rounded bg-zinc-800/50"
-                  title={`${formatDurationMs(call.duration_ms)} @ +${formatDurationMs(offsetMs)}`}
+                  title={`${formatDurationMs(call.duration_ms, { unitSpace: true })} @ +${formatDurationMs(offsetMs, { unitSpace: true })}`}
                 >
                   <span
                     className={cn('absolute inset-y-0 rounded', isError ? 'bg-danger/70' : kind.bar)}
@@ -1161,7 +1124,7 @@ function TraceTimeline({ turn }: { turn: ObservationTurnDetail }) {
                     isError ? 'text-danger' : 'text-zinc-400',
                   )}
                 >
-                  {formatDurationMs(call.duration_ms)}
+                  {formatDurationMs(call.duration_ms, { unitSpace: true })}
                 </span>
               </div>
               {isError && call.error ? (

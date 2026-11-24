@@ -24,6 +24,7 @@ from google.genai import types
 
 from app.adk_runtime.agent_factory import build_chat_agent
 from app.adk_runtime.context_compaction import build_events_compaction_config
+from app.adk_runtime.usage import usage_from_event
 from app.services.knowledge.knowledge_scope import KnowledgeScope
 from app.tools.builtin_names import (
     PROPOSE_TASK_GRAPH_CHANGE_TOOL_NAME,
@@ -299,24 +300,6 @@ def _preview_text(text: str, limit: int = 80) -> str:
     return text[:limit] + "…"
 
 
-def _usage_from_event(event: Any) -> tuple[int | None, int | None, int | None] | None:
-    """读本事件 usage；无有效 token 字段则返回 None（禁止假 0）。"""
-
-    meta = getattr(event, "usage_metadata", None)
-    if meta is None:
-        return None
-    prompt = getattr(meta, "prompt_token_count", None)
-    completion = getattr(meta, "candidates_token_count", None)
-    total = getattr(meta, "total_token_count", None)
-    if not isinstance(prompt, int) and not isinstance(completion, int) and not isinstance(total, int):
-        return None
-    return (
-        prompt if isinstance(prompt, int) else None,
-        completion if isinstance(completion, int) else None,
-        total if isinstance(total, int) else None,
-    )
-
-
 async def _iter_runner_events(
     *,
     runner: Runner,
@@ -356,7 +339,7 @@ async def _iter_runner_events(
 
     def _absorb_usage(event: Any) -> None:
         nonlocal usage_prompt, usage_completion, usage_total
-        piece = _usage_from_event(event)
+        piece = usage_from_event(event)
         if piece is None:
             return
         prompt, completion, total = piece

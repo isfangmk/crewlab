@@ -3,9 +3,9 @@
 // 状态、耗时、节点进度、触发方式各占一张卡，明细点开再看，
 // 避免同一条信息在页面别处重复出现。
 
+import { formatDurationMs } from '@/lib/format';
 import type { WaitingGate, WorkflowRunDetail } from '@/api/workflows';
 import { StatusPill } from '@/components/ui';
-import { formatDuration } from '@/components/workflow/RunStatusPill';
 import { RUN_STATUS_META, triggerText } from '@/lib/runStatus';
 import { cn } from '@/lib/cn';
 import { useI18n } from '@/i18n/locale';
@@ -87,7 +87,7 @@ export function RunOverviewCards({ run, runningCount, gate, gateLabel }: Props) 
       <div className="flex min-w-0 flex-col gap-1 rounded-xl border border-zinc-800/60 bg-zinc-900/40 px-3 py-2.5">
         <div className="text-[10px] text-text-faint">{tr('耗时', 'Duration')}</div>
         <div className="font-sans text-[17px] font-semibold leading-5 tabular-nums text-text">
-          {formatDuration(run.duration_ms)}
+          {formatDurationMs(run.duration_ms, { unitSpace: true })}
         </div>
         <div className="truncate text-[10px] leading-4 text-text-faint">
           {clockText(run.created_at)} {tr('起算', 'start')}

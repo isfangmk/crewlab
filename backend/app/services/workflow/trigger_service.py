@@ -17,6 +17,7 @@ from croniter import croniter
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.common.lookup import get_or_raise
 from app.models.trigger import TriggerRule, TriggerRun
 from app.services.platform.auth_service import hash_token
 
@@ -202,10 +203,7 @@ async def update_rule(db: AsyncSession, rule: TriggerRule, patch: dict[str, Any]
 
 
 async def get_rule(db: AsyncSession, trigger_id: int) -> TriggerRule:
-    row = await db.get(TriggerRule, trigger_id)
-    if row is None:
-        raise LookupError(f"触发器不存在: {trigger_id}")
-    return row
+    return await get_or_raise(db, TriggerRule, trigger_id, label="触发器")
 
 
 async def delete_rule(db: AsyncSession, trigger_id: int) -> None:

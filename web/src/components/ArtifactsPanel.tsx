@@ -435,7 +435,7 @@ function ArtifactTableLite({ payload }: { payload: unknown }) {
         <thead>
           <tr className="whitespace-nowrap">
             {columns.map((c) => (
-              <th key={c} scope="col" className="px-2 py-1.5 text-left font-medium text-zinc-400">
+              <th key={c} scope="col" className="px-2 py-1.5 text-left font-medium text-zinc-200">
                 {c}
               </th>
             ))}

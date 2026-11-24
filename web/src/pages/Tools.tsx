@@ -466,7 +466,7 @@ function ToolDetailModal({
           ) : (
             <div className="overflow-hidden rounded-lg border border-zinc-800/60">
               <table className="og-action-table w-full text-[12px]">
-                <thead className="border-b border-zinc-800/60 text-[11px] text-zinc-500">
+                <thead className="border-b border-zinc-800/60 text-[11px] text-zinc-200">
                   <tr className="whitespace-nowrap">
                     <th scope="col" className="px-3 py-2 text-left font-medium">{tr('名称', 'Name')}</th>
                     <th scope="col" className="px-3 py-2 text-left font-medium">{tr('类型', 'Type')}</th>

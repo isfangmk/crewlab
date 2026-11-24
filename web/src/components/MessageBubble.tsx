@@ -21,10 +21,11 @@ import {
   XCircle,
 } from 'lucide-react';
 import { loadChatAttachment, type ChatMessage, type ImageAttachment, type ToolCallSummary } from '@/api/chat';
-import { streamApproveApproval, rejectApproval, getApproval, type UserInputAnswer } from '@/api/approvals';
+import { rejectApproval, type UserInputAnswer } from '@/api/approvals';
 import { emitChatLive } from '@/lib/chatLiveBus';
 import { cn } from '@/lib/cn';
 import { requestChatRefetch } from '@/lib/chatLiveBus';
+import { approvalPill, streamApproval, useApprovalSync } from '@/lib/useApprovalSync';
 import { isConfigDraftConfirmationMessage } from '@/lib/configDraftConfirmation';
 import { parseFollowups } from '@/lib/followups';
 import { segmentBodyWithCharts } from '@/lib/chartAnchors';
@@ -1049,9 +1050,7 @@ function argCommandText(args: unknown): string {
 // synchronously) and shows the result inline; reject discards it.
 function PendingApprovalCard({ approvalID, kind, toolName, command }: { approvalID: string; kind: string; toolName: string; command: string }) {
   const { tr } = useI18n();
-  const [state, setState] = useState<'loading' | 'idle' | 'busy' | 'done' | 'rejected' | 'error' | 'stale'>('loading');
   const [resultText, setResultText] = useState('');
-  const [errText, setErrText] = useState('');
   const [cmd, setCmd] = useState(command);
   const [approvalKind, setApprovalKind] = useState(kind);
   const [approvedToolName, setApprovedToolName] = useState(toolName);
@@ -1062,11 +1061,9 @@ function PendingApprovalCard({ approvalID, kind, toolName, command }: { approval
   const isGraphChange = approvalKind === 'graph_change';
 
   // 与审批页权威状态对齐：mount 拉一次；idle 时短轮询，跨页批准后能切到已执行。
-  useEffect(() => {
-    let alive = true;
-    let pollTimer: number | undefined;
-
-    const applyPayload = (a: Awaited<ReturnType<typeof getApproval>>) => {
+  const { state, setState, errText, setErrText } = useApprovalSync({
+    approvalID,
+    applyPayload: (a) => {
       setApprovalKind(a.kind || approvalKind);
       const p = JSON.parse(a.payload) as {
         command?: string;
@@ -1088,115 +1085,17 @@ function PendingApprovalCard({ approvalID, kind, toolName, command }: { approval
           ? parseGraphChangeLines(p.arguments)
           : null,
       );
-    };
-
-    const applyStatus = (a: Awaited<ReturnType<typeof getApproval>>, notify: boolean) => {
-      if (a.status === 'executed') {
-        setState('done');
-        setResultText(a.result ?? '');
-        if (notify) requestChatRefetch();
-        return 'terminal';
-      }
-      if (a.status === 'rejected') {
-        setState('rejected');
-        if (notify) requestChatRefetch();
-        return 'terminal';
-      }
-      if (a.status === 'failed') {
-        setState('error');
-        setErrText(a.result ?? 'failed');
-        if (notify) requestChatRefetch();
-        return 'terminal';
-      }
-      if (a.status === 'approved') {
-        setState('busy');
-        return 'busy';
-      }
-      setState('idle');
-      return 'idle';
-    };
-
-    const sync = (notifyOnTerminal: boolean) => {
-      getApproval(approvalID)
-        .then((a) => {
-          if (!alive) return;
-          applyPayload(a);
-          const phase = applyStatus(a, notifyOnTerminal);
-          if (phase === 'idle' || phase === 'busy') {
-            schedulePoll();
-          }
-        })
-        .catch(() => {
-          // 404 或不可达：不再展示死按钮
-          if (alive) setState('stale');
-        });
-    };
-
-    const schedulePoll = () => {
-      if (pollTimer !== undefined) window.clearTimeout(pollTimer);
-      pollTimer = window.setTimeout(() => {
-        if (!alive) return;
-        if (document.visibilityState !== 'visible') {
-          schedulePoll();
-          return;
-        }
-        sync(true);
-      }, 2000);
-    };
-
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') sync(true);
-    };
-
-    sync(false);
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => {
-      alive = false;
-      if (pollTimer !== undefined) window.clearTimeout(pollTimer);
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [approvalID]);
+    },
+    onExecuted: (a) => setResultText(a.result ?? ''),
+  });
 
   // 批准直接执行，不再二次确认弹窗；trustScope 决定本会话免审范围（缺省仅本次）。
   const approve = async (trustScope?: 'tool' | 'all') => {
-    setState('busy');
-    emitChatLive({ type: 'approval_decided', approvalId: approvalID });
-    emitChatLive({ type: 'busy', busy: true });
-    try {
-      // 走 SSE 续跑：正文/思考增量交给 ChatThread 打字机渲染
-      const a = await streamApproveApproval(
-        approvalID,
-        '',
-        {
-          onThinkingDelta: (event) => emitChatLive({ type: 'thinking_delta', event }),
-          onAssistantDelta: (event) => emitChatLive({ type: 'assistant_delta', event }),
-          onToolStart: (event) => emitChatLive({ type: 'tool_start', event }),
-          onToolEnd: (event) => emitChatLive({ type: 'tool_end', event }),
-          onArtifactInline: (event) => emitChatLive({ type: 'artifact_inline', event }),
-          onApprovalPending: (event) => emitChatLive({ type: 'approval_pending', event }),
-        },
-        { trustScope },
-      );
-      if (a === null) {
-        throw new Error('审批流未返回 approval_done');
-      }
-      if (a.status === 'failed') {
-        setState('error');
-        setErrText(a.result ?? 'failed');
-      } else {
-        setState('done');
-        setResultText(a.result ?? '');
-      }
-      // 续跑收口：清掉流式残留 pending，放开建议卡（与 send() 的 onDone 对齐）
-      emitChatLive({ type: 'turn_done' });
-      requestChatRefetch();
-    } catch (e) {
-      setState('error');
-      setErrText((e as Error).message);
-    } finally {
-      emitChatLive({ type: 'busy', busy: false });
-    }
+    // 走 SSE 续跑：正文/思考增量交给 ChatThread 打字机渲染
+    await streamApproval({
+      approvalID, requestOpts: { trustScope }, setState, setErrText,
+      onSuccess: (a) => setResultText(a.result ?? ''),
+    });
   };
 
   const rejectWithReason = async (reason: string) => {
@@ -1212,20 +1111,12 @@ function PendingApprovalCard({ approvalID, kind, toolName, command }: { approval
     }
   };
 
-  const pill: { tone: 'warn' | 'info' | 'ok' | 'danger' | 'neutral'; label: string; pulse?: boolean } =
-    state === 'done'
-      ? { tone: 'ok', label: tr('已执行', 'Executed') }
-      : state === 'rejected'
-        ? { tone: 'neutral', label: tr('已拒绝', 'Rejected') }
-        : state === 'error'
-          ? { tone: 'danger', label: tr('执行失败', 'Failed') }
-          : state === 'busy'
-            ? { tone: 'info', label: tr('执行中', 'Running'), pulse: true }
-            : state === 'stale'
-              ? { tone: 'neutral', label: tr('已失效', 'Expired') }
-              : state === 'loading'
-                ? { tone: 'neutral', label: tr('加载中', 'Loading') }
-                : { tone: 'warn', label: tr('待确认', 'Pending') };
+  const pill = approvalPill(state, {
+    done: { zh: '已执行', en: 'Executed' }, rejected: { zh: '已拒绝', en: 'Rejected' },
+    error: { zh: '执行失败', en: 'Failed' }, busy: { zh: '执行中', en: 'Running' },
+    stale: { zh: '已失效', en: 'Expired' }, loading: { zh: '加载中', en: 'Loading' },
+    idle: { zh: '待确认', en: 'Pending' },
+  }, tr);
 
   return (
     <div className="w-full overflow-hidden rounded-lg border border-zinc-800/60 bg-zinc-900/40 text-xs">
@@ -1360,20 +1251,16 @@ function UserInputCard({
   fields: AskField[];
 }) {
   const { tr } = useI18n();
-  const [state, setState] = useState<'loading' | 'idle' | 'busy' | 'done' | 'rejected' | 'error' | 'stale'>('loading');
   const [ask, setAsk] = useState<AskDisplay>({ question, options, fields });
   const [answered, setAnswered] = useState<UserInputAnswer | null>(null);
-  const [errText, setErrText] = useState('');
   const [selected, setSelected] = useState<string | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
   const [text, setText] = useState('');
 
   // 与审批页权威状态对齐：mount 拉一次；idle 时短轮询，跨页提交后能切到已答态。
-  useEffect(() => {
-    let alive = true;
-    let pollTimer: number | undefined;
-
-    const applyPayload = (a: Awaited<ReturnType<typeof getApproval>>) => {
+  const { state, setState, errText, setErrText } = useApprovalSync({
+    approvalID,
+    applyPayload: (a) => {
       const p = JSON.parse(a.payload) as { arguments?: unknown; answer?: unknown };
       if (p.arguments !== undefined && typeof p.arguments === 'object') {
         setAsk(askDisplayFromArgs(p.arguments));
@@ -1389,73 +1276,8 @@ function UserInputCard({
           text: typeof ans.text === 'string' ? ans.text : '',
         });
       }
-    };
-
-    const applyStatus = (a: Awaited<ReturnType<typeof getApproval>>, notify: boolean) => {
-      if (a.status === 'executed') {
-        setState('done');
-        if (notify) requestChatRefetch();
-        return 'terminal';
-      }
-      if (a.status === 'rejected') {
-        setState('rejected');
-        if (notify) requestChatRefetch();
-        return 'terminal';
-      }
-      if (a.status === 'failed') {
-        setState('error');
-        setErrText(a.result ?? 'failed');
-        if (notify) requestChatRefetch();
-        return 'terminal';
-      }
-      if (a.status === 'approved') {
-        setState('busy');
-        return 'busy';
-      }
-      setState('idle');
-      return 'idle';
-    };
-
-    const sync = (notifyOnTerminal: boolean) => {
-      getApproval(approvalID)
-        .then((a) => {
-          if (!alive) return;
-          applyPayload(a);
-          const phase = applyStatus(a, notifyOnTerminal);
-          if (phase === 'idle' || phase === 'busy') {
-            schedulePoll();
-          }
-        })
-        .catch(() => {
-          // 404 或不可达：不再展示死按钮
-          if (alive) setState('stale');
-        });
-    };
-
-    const schedulePoll = () => {
-      if (pollTimer !== undefined) window.clearTimeout(pollTimer);
-      pollTimer = window.setTimeout(() => {
-        if (!alive) return;
-        if (document.visibilityState !== 'visible') {
-          schedulePoll();
-          return;
-        }
-        sync(true);
-      }, 2000);
-    };
-
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') sync(true);
-    };
-
-    sync(false);
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => {
-      alive = false;
-      if (pollTimer !== undefined) window.clearTimeout(pollTimer);
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
-  }, [approvalID]);
+    },
+  });
 
   // 提交回答直接续跑，不再二次确认弹窗。
   const submit = async () => {
@@ -1474,49 +1296,17 @@ function UserInputCard({
       setErrText(tr('请填写回答', 'Type your answer'));
       return;
     }
-    setState('busy');
-    setErrText('');
-    emitChatLive({ type: 'approval_decided', approvalId: approvalID });
-    emitChatLive({ type: 'busy', busy: true });
     const answer: UserInputAnswer = {
       selected: ask.options.length > 0 ? selected : null,
       values,
       text: text.trim(),
     };
-    try {
-      // 走 SSE 续跑：正文/思考增量交给 ChatThread 打字机渲染
-      const a = await streamApproveApproval(
-        approvalID,
-        '',
-        {
-          onThinkingDelta: (event) => emitChatLive({ type: 'thinking_delta', event }),
-          onAssistantDelta: (event) => emitChatLive({ type: 'assistant_delta', event }),
-          onToolStart: (event) => emitChatLive({ type: 'tool_start', event }),
-          onToolEnd: (event) => emitChatLive({ type: 'tool_end', event }),
-          onArtifactInline: (event) => emitChatLive({ type: 'artifact_inline', event }),
-          onApprovalPending: (event) => emitChatLive({ type: 'approval_pending', event }),
-        },
-        { answer },
-      );
-      if (a === null) {
-        throw new Error('审批流未返回 approval_done');
-      }
-      setAnswered(answer);
-      if (a.status === 'failed') {
-        setState('error');
-        setErrText(a.result ?? 'failed');
-      } else {
-        setState('done');
-      }
-      // 续跑收口：清掉流式残留 pending，放开建议卡（与 send() 的 onDone 对齐）
-      emitChatLive({ type: 'turn_done' });
-      requestChatRefetch();
-    } catch (e) {
-      setState('error');
-      setErrText((e as Error).message);
-    } finally {
-      emitChatLive({ type: 'busy', busy: false });
-    }
+    setErrText('');
+    // 走 SSE 续跑：正文/思考增量交给 ChatThread 打字机渲染
+    await streamApproval({
+      approvalID, requestOpts: { answer }, setState, setErrText,
+      onResult: () => setAnswered(answer),
+    });
   };
 
   const skip = async () => {
@@ -1532,20 +1322,12 @@ function UserInputCard({
     }
   };
 
-  const pill: { tone: 'warn' | 'info' | 'ok' | 'danger' | 'neutral'; label: string; pulse?: boolean } =
-    state === 'done'
-      ? { tone: 'ok', label: tr('已提交', 'Submitted') }
-      : state === 'rejected'
-        ? { tone: 'neutral', label: tr('已跳过', 'Skipped') }
-        : state === 'error'
-          ? { tone: 'danger', label: tr('提交失败', 'Failed') }
-          : state === 'busy'
-            ? { tone: 'info', label: tr('提交中', 'Submitting'), pulse: true }
-            : state === 'stale'
-              ? { tone: 'neutral', label: tr('已失效', 'Expired') }
-              : state === 'loading'
-                ? { tone: 'neutral', label: tr('加载中', 'Loading') }
-                : { tone: 'warn', label: tr('待回答', 'Awaiting answer') };
+  const pill = approvalPill(state, {
+    done: { zh: '已提交', en: 'Submitted' }, rejected: { zh: '已跳过', en: 'Skipped' },
+    error: { zh: '提交失败', en: 'Failed' }, busy: { zh: '提交中', en: 'Submitting' },
+    stale: { zh: '已失效', en: 'Expired' }, loading: { zh: '加载中', en: 'Loading' },
+    idle: { zh: '待回答', en: 'Awaiting answer' },
+  }, tr);
 
   return (
     <div className="w-full overflow-hidden rounded-lg border border-zinc-800/60 bg-zinc-900/40 text-xs">

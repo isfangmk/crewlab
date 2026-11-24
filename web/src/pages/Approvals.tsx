@@ -1,3 +1,4 @@
+import { useDebouncedEffect } from '@/lib/useDebouncedEffect';
 import { useAssistantPage } from '@/lib/assistantPage';
 import {
   Button,
@@ -12,6 +13,7 @@ import {
   FilterBar,
   FilterChip,
   FilterPill,
+  CustomTimeRange,
   Input,
   MetricCard,
   PageHeader,
@@ -57,7 +59,7 @@ import {
 import { useI18n } from '@/i18n/locale';
 import { cn } from '@/lib/cn';
 import { formatDateTimeLocal, fullDateTime } from '@/lib/format';
-import { parseLocalDateTime, rangeForPreset, type TimePreset } from '@/lib/timeRange';
+import { hasCustomTime, isCustomIncomplete, resolveTimeRange, type TimePreset } from '@/lib/timeRange';
 import { errorText } from '@/lib/errors';
 
 // 审批列表：Agent 提出的危险工具调用，管理员在此批准或拒绝。
@@ -101,8 +103,7 @@ export default function ApprovalsPage() {
   }, []);
 
   // 自定义时间只填了一边时不发请求：先提示补齐，避免拿「全部时间」冒充自定义结果。
-  const customIncomplete =
-    timePreset === 'custom' && (customFrom === '' || customTo === '');
+  const customIncomplete = isCustomIncomplete(timePreset, customFrom, customTo);
 
   const load = useCallback(async () => {
     const current = reqSeq.next();
@@ -117,32 +118,20 @@ export default function ApprovalsPage() {
         return;
       }
 
-      let createdFrom: string | undefined;
-      let createdTo: string | undefined;
-      if (customIncomplete) {
+      const range = resolveTimeRange(timePreset, customFrom, customTo, tr);
+      if (range === null) {
         setItems([]);
         setTotal(0);
         setCounts(null);
         setErr(null);
         return;
       }
-      if (timePreset === 'custom') {
-        createdFrom = parseLocalDateTime(customFrom);
-        createdTo = parseLocalDateTime(customTo);
-        if (createdFrom > createdTo) {
-          throw new Error(tr('开始时间不能晚于结束时间', 'Start time cannot be later than end time'));
-        }
-      } else {
-        const range = rangeForPreset(timePreset);
-        createdFrom = range.from;
-        createdTo = range.to;
-      }
 
       const res = await listApprovals({
         status: status === '' ? undefined : status,
         q: query.trim() === '' ? undefined : query.trim(),
-        created_from: createdFrom,
-        created_to: createdTo,
+        created_from: range.from,
+        created_to: range.to,
         sort_dir: sortDir,
         limit: pageSize,
         offset: page * pageSize,
@@ -172,15 +161,10 @@ export default function ApprovalsPage() {
         setLoading(false);
       }
     }
-  }, [selectedId, status, query, timePreset, customFrom, customTo, customIncomplete, page, pageSize, sortDir, tr, reqSeq]);
+  }, [selectedId, status, query, timePreset, customFrom, customTo, page, pageSize, sortDir, tr, reqSeq]);
 
-  useEffect(() => {
-    // 与搜索共享同一 250ms 防抖：输入过程中不打满后端。
-    const timer = window.setTimeout(() => {
-      void load();
-    }, 250);
-    return () => window.clearTimeout(timer);
-  }, [load]);
+  // 与搜索共享同一 250ms 防抖：输入过程中不打满后端。
+  useDebouncedEffect(() => void load(), [load]);
 
   // 别处（聊天页 / 其它标签页）新建或决定了审批：本页重拉权威列表。
   useEffect(() => {
@@ -354,36 +338,19 @@ export default function ApprovalsPage() {
           }}
         />
       ))}
-      {timePreset === 'custom' ? (
-        <span className="ml-2 inline-flex items-center gap-1.5">
-          <span className="text-[11px] text-zinc-500">{tr('提交时间', 'Created')}</span>
-          <Input
-            type="datetime-local"
-            aria-label={tr('开始时间', 'Start')}
-            value={customFrom}
-            onChange={(e) => {
-              resetFiltersToFirstPage();
-              setCustomFrom(e.target.value);
-            }}
-            className="h-8 w-[12.5rem] text-[12px]"
-          />
-          <span aria-hidden className="text-[11px] text-zinc-600">→</span>
-          <Input
-            type="datetime-local"
-            aria-label={tr('结束时间', 'End')}
-            value={customTo}
-            onChange={(e) => {
-              resetFiltersToFirstPage();
-              setCustomTo(e.target.value);
-            }}
-            className="h-8 w-[12.5rem] text-[12px]"
-          />
-        </span>
-      ) : null}
+      {timePreset === 'custom' && (
+        <CustomTimeRange
+          label={tr('提交时间', 'Created')}
+          from={customFrom}
+          to={customTo}
+          onFromChange={(v) => { resetFiltersToFirstPage(); setCustomFrom(v); }}
+          onToChange={(v) => { resetFiltersToFirstPage(); setCustomTo(v); }}
+        />
+      )}
       {timePreset !== 'all' ? (
         <FilterChip
           label={
-            timePreset === 'custom' && (customFrom !== '' || customTo !== '')
+            hasCustomTime(timePreset, customFrom, customTo)
               ? tr(
                   `时间：${formatDateTimeLocal(customFrom)} → ${formatDateTimeLocal(customTo)}`,
                   `Time: ${formatDateTimeLocal(customFrom)} → ${formatDateTimeLocal(customTo)}`,

@@ -21,8 +21,3 @@ export function DraftTag({ className }: { className?: string }) {
   return <StatusPill tone="neutral" label={tr('草稿', 'Draft')} className={className} />;
 }
 
-/** 耗时展示：小于 1 秒给毫秒，否则保留一位小数的秒。 */
-export function formatDuration(ms: number): string {
-  if (ms < 1000) return `${ms} ms`;
-  return `${(ms / 1000).toFixed(1)} s`;
-}

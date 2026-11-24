@@ -17,7 +17,7 @@ import { Modal } from '@/components/Modal';
 import { Hint } from '@/components/ui/Tooltip';
 import { errorText } from '@/lib/errors';
 import { fullDateTime } from '@/lib/format';
-import { compareNullableTime } from '@/lib/sort';
+import { useClientList } from '@/lib/useClientList';
 import { useI18n } from '@/i18n/locale';
 import { usePermissions } from '@/store/me';
 import { listAgents, type AgentSummary } from '@/api/agents';
@@ -77,26 +77,11 @@ export default function PublishPage() {
     else setLoading(false);
   }, [isAdmin, load]);
 
-  const filtered = useMemo(() => {
-    const rows = items ?? [];
-    const needle = query.trim().toLowerCase();
-    if (needle === '') return rows;
-    return rows.filter((row) =>
-      [row.name, row.agent_id, row.model].some((field) =>
-        field.toLowerCase().includes(needle),
-      ),
-    );
-  }, [items, query]);
-  const sorted = useMemo(
-    () =>
-      [...filtered].sort((a, b) =>
-        compareNullableTime(a.usage.last_used_at, b.usage.last_used_at, sortDir),
-      ),
-    [filtered, sortDir],
-  );
-  const pageCount = Math.max(1, Math.ceil(sorted.length / pageSize));
-  const safePage = Math.min(page, pageCount - 1);
-  const paged = sorted.slice(safePage * pageSize, (safePage + 1) * pageSize);
+  const { filtered, paged, pageCount, safePage } = useClientList({
+    items, query, sortDir, page, pageSize,
+    searchFields: (row) => [row.name, row.agent_id, row.model],
+    sortTime: (row) => row.usage.last_used_at,
+  });
 
   const onToggle = async (channel: PublishedChannel) => {
     setBusyId(channel.id);

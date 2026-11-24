@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import json
-
 from fastapi import APIRouter, Body, Depends, HTTPException, Path
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,20 +14,10 @@ from app.schemas.tools import (
     BuiltinToolRunIn,
     BuiltinToolRunOut,
 )
-from app.services.observability.audit_service import write_audit
 from app.services.platform import builtin_tool_service
 from app.services.platform.auth_service import AuthUser
 
 router = APIRouter(tags=["tools"])
-
-_DETAIL_LIMIT = 500
-
-
-def _detail_summary(value: object) -> str:
-    """审计只存参数/结果摘要，避免把整份工具输出写进日志表。"""
-
-    text = json.dumps(value, ensure_ascii=False, default=str)
-    return text if len(text) <= _DETAIL_LIMIT else text[:_DETAIL_LIMIT] + "…"
 
 
 @router.get("/tools/builtin", response_model=BuiltinToolListOut)
@@ -61,11 +49,4 @@ async def run_builtin_tool(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
-    await write_audit(
-        actor_user_id=user.id,
-        action="tool.run",
-        resource_type="builtin_tool",
-        resource_id=name,
-        detail={"params": _detail_summary(body.params), "result": _detail_summary(payload)},
-    )
     return BuiltinToolRunOut(**payload)

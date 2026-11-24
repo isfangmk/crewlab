@@ -318,13 +318,6 @@ async def export_skill(
         raw = await skills_service.export_skill_zip(db, key)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    await write_audit(
-        actor_user_id=user.id,
-        action="skill.export",
-        resource_type="skill",
-        resource_id=key,
-        detail={"bytes": len(raw)},
-    )
     return Response(
         content=raw,
         media_type="application/zip",
@@ -347,14 +340,4 @@ async def reload_skills(
         items = await skills_service.list_skill_summaries(db)
     except (ValueError, TypeError, FileNotFoundError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    await write_audit(
-        actor_user_id=user.id,
-        action="skills.reload",
-        resource_type="skill",
-        detail={
-            "total": len(items),
-            "disk": len(disk_items),
-            "groups": sorted({str(i.get("group")) for i in items}),
-        },
-    )
     return {"items": items, "total": len(items)}

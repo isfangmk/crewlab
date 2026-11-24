@@ -22,14 +22,14 @@ def test_like_wildcards_are_escaped() -> None:
 
     from app.models.knowledge import KnowledgeChunk
     from app.services.knowledge.knowledge_scope import path_condition
-    from app.services.knowledge.knowledge_service import _escape_like
+    from app.services.platform.sql_util import escape_like
 
     dialect = postgresql.dialect()
     compile_kwargs = {"literal_binds": True}
 
-    assert _escape_like("50%_off\\") == "50\\%\\_off\\\\"
+    assert escape_like("50%_off\\") == "50\\%\\_off\\\\"
     keyword = KnowledgeChunk.content.ilike(
-        f"%{_escape_like('50%_off')}%", escape="\\"
+        f"%{escape_like('50%_off')}%", escape="\\"
     )
     kw_sql = str(keyword.compile(dialect=dialect, compile_kwargs=compile_kwargs))
     assert "ESCAPE" in kw_sql

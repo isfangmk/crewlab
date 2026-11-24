@@ -28,7 +28,6 @@ from app.request_context import set_request_id
 from app.services.chat import chat_service
 from app.services.eval import eval_judge_service, eval_service
 from app.services.observability import observation_service
-from app.services.observability.audit_service import write_audit
 from app.services.platform import notification_bus
 
 logger = logging.getLogger(__name__)
@@ -88,21 +87,6 @@ async def _run_detached(run_uid: str) -> None:
                 kind="eval_run_done",
                 payload={"run_uid": run.run_uid, "status": eval_service.RUN_COMPLETED},
             )
-            await write_audit(
-                actor_user_id=run.created_by,
-                action="eval.run_finish",
-                resource_type="eval_run",
-                resource_id=run.run_uid,
-                detail={
-                    "dataset_id": run.dataset_id,
-                    "dataset_name": run.dataset_name,
-                    "agent_id": run.agent_id,
-                    "model": run.model,
-                    "total_cases": run.total_cases,
-                    "passed_cases": run.passed_cases,
-                    "failed_cases": run.failed_cases,
-                },
-            )
             logger.info(
                 "评测运行完成 run_uid=%s dataset=%s passed=%s/%s",
                 run.run_uid,
@@ -126,17 +110,6 @@ async def _fail_run(run_uid: str, error: str) -> None:
             run.created_by,
             kind="eval_run_done",
             payload={"run_uid": run.run_uid, "status": eval_service.RUN_FAILED},
-        )
-        await write_audit(
-            actor_user_id=run.created_by,
-            action="eval.run_finish",
-            resource_type="eval_run",
-            resource_id=run.run_uid,
-            detail={
-                "dataset_id": run.dataset_id,
-                "status": eval_service.RUN_FAILED,
-                "error": error[:500],
-            },
         )
 
 

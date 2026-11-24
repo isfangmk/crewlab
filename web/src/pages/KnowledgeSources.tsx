@@ -19,8 +19,8 @@ import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Modal } from '@/components/Modal';
 import { errorText } from '@/lib/errors';
 import { KNOWLEDGE_SYNC_EVENT } from '@/lib/useNotifications';
-import { fullDateTime } from '@/lib/format';
-import { compareNullableTime } from '@/lib/sort';
+import { formatDurationMs, fullDateTime } from '@/lib/format';
+import { useClientList } from '@/lib/useClientList';
 import { useI18n } from '@/i18n/locale';
 import { usePermissions } from '@/store/me';
 import { listDocs, localizedDocTitle, localizedPath, type KnowledgeDoc } from '@/api/knowledge';
@@ -47,12 +47,6 @@ const SYNC_META: Record<KnowledgeSourceSyncStatus, SyncMeta> = {
   ok: { tone: 'ok', zh: '已同步', en: 'Synced' },
   error: { tone: 'danger', zh: '同步失败', en: 'Failed' },
 };
-
-function formatDuration(ms: number | null): string {
-  if (ms === null) return '';
-  if (ms < 1000) return `${ms} ms`;
-  return `${(ms / 1000).toFixed(1)} s`;
-}
 
 export default function KnowledgeSourcesPage() {
   const { tr } = useI18n();
@@ -104,27 +98,12 @@ export default function KnowledgeSourcesPage() {
     return () => window.clearInterval(timer);
   }, [anySyncing, load]);
 
-  const filtered = useMemo(() => {
-    const rows = items ?? [];
-    const needle = query.trim().toLowerCase();
-    return rows.filter((row) => {
-      if (kindFilter !== '' && row.kind !== kindFilter) return false;
-      if (needle === '') return true;
-      return [row.name, row.location, row.knowledge_path].some((value) =>
-        value.toLowerCase().includes(needle),
-      );
-    });
-  }, [items, query, kindFilter]);
-  const sorted = useMemo(
-    () =>
-      [...filtered].sort((a, b) =>
-        compareNullableTime(a.last_synced_at, b.last_synced_at, sortDir),
-      ),
-    [filtered, sortDir],
-  );
-  const pageCount = Math.max(1, Math.ceil(sorted.length / pageSize));
-  const safePage = Math.min(page, pageCount - 1);
-  const paged = sorted.slice(safePage * pageSize, (safePage + 1) * pageSize);
+  const { filtered, paged, pageCount, safePage } = useClientList({
+    items, query, sortDir, page, pageSize,
+    searchFields: (row) => [row.name, row.location, row.knowledge_path],
+    sortTime: (row) => row.last_synced_at,
+    extraFilter: kindFilter === '' ? undefined : (row) => row.kind === kindFilter,
+  });
 
   const triggerSync = useCallback(
     async (source: KnowledgeSource) => {
@@ -407,7 +386,7 @@ export default function KnowledgeSourcesPage() {
                       <td className="whitespace-nowrap px-3 py-2 text-[11px] tabular-nums text-zinc-500">
                         {source.last_synced_at ? fullDateTime(source.last_synced_at) : '—'}
                         {source.last_duration_ms !== null && (
-                          <> · {formatDuration(source.last_duration_ms)}</>
+                          <> · {formatDurationMs(source.last_duration_ms, { unitSpace: true })}</>
                         )}
                       </td>
                       <td className="px-3 py-2">
@@ -748,7 +727,7 @@ function SourceDocsModal({
         ) : (
           <div className="max-h-[24rem] overflow-y-auto rounded-lg border border-zinc-800/60">
             <table className="w-full text-left">
-              <thead className="sticky top-0 bg-zinc-950/95 text-[10.5px] text-zinc-500">
+              <thead className="sticky top-0 bg-zinc-950/95 text-[10.5px] text-zinc-200">
                 <tr className="border-b border-zinc-800/60">
                   <th scope="col" className="px-3 py-2 font-medium">{tr('文档', 'Document')}</th>
                   <th scope="col" className="px-3 py-2 font-medium">{tr('目录', 'Folder')}</th>

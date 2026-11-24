@@ -17,7 +17,7 @@ import { Hint } from '@/components/ui/Tooltip';
 import { errorText } from '@/lib/errors';
 import { fullDateTime } from '@/lib/format';
 import { RUN_STATUS_META } from '@/lib/evalStatus';
-import { compareNullableTime } from '@/lib/sort';
+import { useClientList } from '@/lib/useClientList';
 import { useI18n } from '@/i18n/locale';
 import { usePermissions } from '@/store/me';
 import {
@@ -65,26 +65,11 @@ export default function EvalsPage() {
     void load();
   }, [load]);
 
-  const filtered = useMemo(() => {
-    const rows = items ?? [];
-    const needle = query.trim().toLowerCase();
-    if (needle === '') return rows;
-    return rows.filter((row) =>
-      [row.name, row.description].some((value) =>
-        value.toLowerCase().includes(needle),
-      ),
-    );
-  }, [items, query]);
-  const sorted = useMemo(
-    () =>
-      [...filtered].sort((a, b) =>
-        compareNullableTime(a.updated_at, b.updated_at, sortDir),
-      ),
-    [filtered, sortDir],
-  );
-  const pageCount = Math.max(1, Math.ceil(sorted.length / pageSize));
-  const safePage = Math.min(page, pageCount - 1);
-  const paged = sorted.slice(safePage * pageSize, (safePage + 1) * pageSize);
+  const { filtered, paged, pageCount, safePage } = useClientList({
+    items, query, sortDir, page, pageSize,
+    searchFields: (row) => [row.name, row.description],
+    sortTime: (row) => row.updated_at,
+  });
 
   return (
     <main className="anim-fade flex flex-1 flex-col overflow-hidden">

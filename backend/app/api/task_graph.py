@@ -157,12 +157,6 @@ async def confirm_graph(
     ok = await task_graph_service.confirm_and_run(db, graph_uid)
     if not ok:
         raise HTTPException(status_code=409, detail="任务图不存在或已开始执行")
-    await write_audit(
-        actor_user_id=user.id,
-        action="task_graph.start",
-        resource_type="task_graph_run",
-        resource_id=graph_uid,
-    )
     return {"started": True}
 
 
@@ -177,13 +171,6 @@ async def stop_graph(
     row = await _get_graph_row(db, graph_uid)
     _require_owner_or_admin(user, row.created_by)
     stopped = await task_graph_service.stop_graph(db, graph_uid)
-    if stopped:
-        await write_audit(
-            actor_user_id=user.id,
-            action="task_graph.stop",
-            resource_type="task_graph_run",
-            resource_id=graph_uid,
-        )
     return {"stopped": stopped}
 
 
@@ -201,13 +188,6 @@ async def retry_graph_node(
     node = await task_graph_service.retry_node(db, graph_uid, node_uid)
     if node is None:
         raise HTTPException(status_code=409, detail="节点不存在或不可重试")
-    await write_audit(
-        actor_user_id=user.id,
-        action="task_graph.retry",
-        resource_type="task_graph_run",
-        resource_id=graph_uid,
-        detail={"node_uid": node_uid},
-    )
     return {"node_uid": node.node_uid, "status": node.status, "attempt": node.attempt}
 
 
@@ -225,11 +205,4 @@ async def skip_graph_node(
     node = await task_graph_service.skip_node(db, graph_uid, node_uid)
     if node is None:
         raise HTTPException(status_code=409, detail="节点不存在或不可跳过")
-    await write_audit(
-        actor_user_id=user.id,
-        action="task_graph.skip",
-        resource_type="task_graph_run",
-        resource_id=graph_uid,
-        detail={"node_uid": node_uid},
-    )
     return {"node_uid": node.node_uid, "status": node.status}

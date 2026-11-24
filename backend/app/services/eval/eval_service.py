@@ -14,6 +14,7 @@ from uuid import uuid4
 from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.common.lookup import get_or_raise
 from app.models.eval import EvalCase, EvalCaseResult, EvalDataset, EvalRun
 from app.services.agent import agent_service
 from app.services.platform.llm_config import (
@@ -294,10 +295,7 @@ async def list_datasets(db: AsyncSession) -> list[dict[str, Any]]:
 
 
 async def get_dataset(db: AsyncSession, dataset_id: int) -> EvalDataset:
-    row = await db.get(EvalDataset, dataset_id)
-    if row is None:
-        raise LookupError(f"评测集不存在: {dataset_id}")
-    return row
+    return await get_or_raise(db, EvalDataset, dataset_id, label="评测集")
 
 
 async def create_dataset(
@@ -409,10 +407,7 @@ async def list_cases(db: AsyncSession, dataset_id: int) -> list[EvalCase]:
 
 
 async def get_case(db: AsyncSession, case_id: int) -> EvalCase:
-    row = await db.get(EvalCase, case_id)
-    if row is None:
-        raise LookupError(f"评测用例不存在: {case_id}")
-    return row
+    return await get_or_raise(db, EvalCase, case_id, label="评测用例")
 
 
 def _apply_case_fields(row: EvalCase, fields: dict[str, Any]) -> None:
@@ -585,10 +580,7 @@ async def list_runs(
 
 
 async def get_run(db: AsyncSession, run_uid: str) -> EvalRun:
-    row = await db.get(EvalRun, run_uid)
-    if row is None:
-        raise LookupError(f"评测运行不存在: {run_uid}")
-    return row
+    return await get_or_raise(db, EvalRun, run_uid, label="评测运行")
 
 
 async def get_run_detail(db: AsyncSession, run_uid: str) -> dict[str, Any]:

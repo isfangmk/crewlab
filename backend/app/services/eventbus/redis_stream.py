@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from app.redis import get_redis
@@ -156,3 +157,39 @@ class RedisEventStream:
             return json.loads(raw)
         except json.JSONDecodeError:
             return {}
+
+
+class EventBus:
+    """运行事件总线的通用门面：按 uid 索引，发布/订阅/补发/回收。
+
+    workflow 与 task_graph 的包装类此前逐字重复，差别只有 kind、终态事件名与
+    单例名；这里收成一个类，各域只需一行构造。公开接口与旧包装类完全一致，
+    uid 按位置传入，调用方不感知参数名。
+    """
+
+    def __init__(self, kind: str, terminal_events: tuple[str, ...]) -> None:
+        self._stream = RedisEventStream(kind, terminal_events)
+
+    def open(self, uid: str) -> Callable[[dict[str, Any]], Awaitable[None]]:
+        """为一次运行返回事件发布函数。"""
+
+        async def publish(event: dict[str, Any]) -> None:
+            await self._stream.publish(uid, event)
+
+        return publish
+
+    async def subscribe(
+        self, uid: str
+    ) -> tuple[list[dict[str, Any]], asyncio.Queue[dict[str, Any] | None]]:
+        """先挂队列再取缓冲，保证补发与后续之间不漏事件。"""
+
+        return await self._stream.subscribe(uid)
+
+    def unsubscribe(self, uid: str, queue: asyncio.Queue[dict[str, Any] | None]) -> None:
+        self._stream.unsubscribe(uid, queue)
+
+    def is_finished(self, uid: str) -> bool:
+        return self._stream.is_finished(uid)
+
+    async def drop(self, uid: str) -> None:
+        await self._stream.drop(uid)

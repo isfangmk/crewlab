@@ -8,6 +8,7 @@
 //
 // 目录树由 /knowledge/paths 按来源组聚合；建/改/上传文档时后端已同步重切块并重嵌入，
 // 因此页面不再提供「重建索引」手动入口。
+import { useDebouncedEffect } from '@/lib/useDebouncedEffect';
 import { useAssistantPage } from '@/lib/assistantPage';
 import { usePermissions } from '@/store/me';
 import {
@@ -311,13 +312,8 @@ export default function KnowledgePage() {
     }
   }, []);
 
-  useEffect(() => {
-    // 与搜索共享同一 250ms 防抖：输入过程中不打满后端。
-    const timer = window.setTimeout(() => {
-      void fetchList();
-    }, 250);
-    return () => window.clearTimeout(timer);
-  }, [fetchList]);
+  // 与搜索共享同一 250ms 防抖：输入过程中不打满后端。
+  useDebouncedEffect(() => void fetchList(), [fetchList]);
 
   useEffect(() => {
     void fetchTrees();

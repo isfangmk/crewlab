@@ -293,7 +293,7 @@ export function SecretRotateDialog({ secret, types, health, onClose, onRotated }
               ) : (
                 <div className="overflow-hidden rounded-lg border border-zinc-800/60">
                   <table className="og-action-table w-full text-left text-[12px]">
-                    <thead className="border-b border-zinc-800/60 bg-zinc-900/60 text-[11px] text-zinc-500">
+                    <thead className="border-b border-zinc-800/60 bg-zinc-900/60 text-[11px] text-zinc-200">
                       <tr>
                         <th className="px-3 py-1.5 font-medium">{tr('MCP Server', 'MCP server')}</th>
                         <th className="px-3 py-1.5 font-medium">{tr('状态', 'Status')}</th>
@@ -442,7 +442,7 @@ export function SecretRotateDialog({ secret, types, health, onClose, onRotated }
             {verifyItems !== null ? (
               <div className="overflow-hidden rounded-lg border border-zinc-800/60">
                 <table className="og-action-table w-full text-left text-[12px]">
-                  <thead className="border-b border-zinc-800/60 bg-zinc-900/60 text-[11px] text-zinc-500">
+                  <thead className="border-b border-zinc-800/60 bg-zinc-900/60 text-[11px] text-zinc-200">
                     <tr>
                       <th className="px-3 py-1.5 font-medium">{tr('MCP Server', 'MCP server')}</th>
                       <th className="px-3 py-1.5 font-medium">{tr('探测结果', 'Probe result')}</th>

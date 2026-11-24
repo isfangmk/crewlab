@@ -22,6 +22,8 @@ from google.adk.agents.run_config import RunConfig
 from google.adk.runners import InMemoryRunner
 from google.genai import types
 
+from app.adk_runtime.usage import usage_from_event
+
 logger = logging.getLogger(__name__)
 
 # findings 输出协议：回合回答末尾的围栏 JSON
@@ -123,24 +125,6 @@ def parse_findings(text: str, call_ids: set[str]) -> tuple[str, list[dict[str, A
                 findings.append({"title": title, "detail": detail, "evidence": evidence})
             return conclusion or text.strip(), findings
     return text.strip(), []
-
-
-def _usage_from_event(event: Any) -> tuple[int | None, int | None, int | None] | None:
-    """读本事件 usage；无有效 token 字段则返回 None（禁止假 0）。"""
-
-    meta = getattr(event, "usage_metadata", None)
-    if meta is None:
-        return None
-    prompt = getattr(meta, "prompt_token_count", None)
-    completion = getattr(meta, "candidates_token_count", None)
-    total = getattr(meta, "total_token_count", None)
-    if not isinstance(prompt, int) and not isinstance(completion, int) and not isinstance(total, int):
-        return None
-    return (
-        prompt if isinstance(prompt, int) else None,
-        completion if isinstance(completion, int) else None,
-        total if isinstance(total, int) else None,
-    )
 
 
 async def run_headless_turn(
@@ -320,7 +304,7 @@ async def _run_turn(
         if stop_check():
             stopped = True
             break
-        piece = _usage_from_event(event)
+        piece = usage_from_event(event)
         if piece is not None:
             prompt_n, completion_n, total_n = piece
             if prompt_n is not None:

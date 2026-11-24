@@ -212,11 +212,11 @@ def _build_sandbox_script(*, code: str, state: dict[str, Any]) -> str:
     )
 
 
-def _parse_sandbox_payload(stdout: str) -> dict[str, Any]:
-    """从沙盒 stdout 里取出结果信封。
+def parse_envelope(stdout: str, *, label: str, missing_hint: str = "") -> dict[str, Any]:
+    """从 stdout 里取出结果信封（沙盒节点 / 聊天解释器共用）。
 
     用户代码的 print 会混在 stdout 里，所以按标记行从后往前找；
-    找不到说明脚本没跑到发结果那步，视为失败。
+    找不到说明脚本没跑到发结果那步，视为失败。错误文案的领域词由 label 传入。
     """
 
     for line in reversed(stdout.splitlines()):
@@ -227,18 +227,19 @@ def _parse_sandbox_payload(stdout: str) -> dict[str, Any]:
         try:
             payload = json.loads(raw)
         except json.JSONDecodeError as exc:
-            raise RuntimeError(f"沙盒结果解析失败: {exc}") from exc
+            raise RuntimeError(f"{label}结果解析失败: {exc}") from exc
         if not isinstance(payload, dict):
-            raise RuntimeError("沙盒结果格式非法：不是对象")
+            raise RuntimeError(f"{label}结果格式非法：不是对象")
         return payload
-    raise RuntimeError("沙盒没有返回结果信封")
+    hint = f"（{missing_hint}）" if missing_hint else ""
+    raise RuntimeError(f"{label}没有返回结果信封{hint}")
 
 
 def _parse_sandbox_reads(stdout: str) -> dict[str, Any]:
     """取出代码读到的状态键；结果信封缺失时返回空。"""
 
     try:
-        payload = _parse_sandbox_payload(stdout)
+        payload = parse_envelope(stdout, label="沙盒")
     except RuntimeError:
         return {}
     reads = payload.get("reads")
@@ -664,7 +665,7 @@ class CodeNode(CanvasNode):
             raise RuntimeError(
                 f"沙盒执行失败: {result.error or result.stderr or '未知原因'}"
             )
-        payload = _parse_sandbox_payload(result.stdout)
+        payload = parse_envelope(result.stdout, label="沙盒")
         # 脚本自己把异常收进了信封，所以退出码是 0 也不代表代码跑成功了
         error = payload.get("error")
         if isinstance(error, str) and error != "":

@@ -19,20 +19,13 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import SessionLocal
+from app.common.async_util import spawn_tracked
 from app.request_context import set_session_id
 from app.services.chat import chat_queue, chat_service, chat_stream_bus
 from app.services.platform import notification_bus, redis_distributed
 
 logger = logging.getLogger(__name__)
 
-# 后台任务强引用，防事件循环 GC 回收；done 回调里移除
-_tasks: set[asyncio.Task[None]] = set()
-
-
-def _spawn(coro: Any) -> None:
-    task = asyncio.create_task(coro)
-    _tasks.add(task)
-    task.add_done_callback(_tasks.discard)
 
 
 # 插话真打断：会话 → 该会话当前所有活跃回合的 abort_event（正常同一时刻一个）。
@@ -103,7 +96,7 @@ async def _drain_one_queued_turn(session_id: str) -> None:
     """回合结束后原子取下一条队列消息并起新回合；队列空则停。
 
     - 出队是原子的（Lua）：多 worker 不会重复消费，取不到直接返回；
-    - 新回合用 _spawn 起后台任务，其 finally 会再次调用本函数，形成链式直到空；
+    - 新回合用 spawn_tracked 起后台任务，其 finally 会再次调用本函数，形成链式直到空；
       每次只起一个新回合，不会在同一回合内无限循环；
     - 空正文的脏项跳过继续取（出队已移除本条，循环次数受队列长度约束，不会死循环）。
     """
@@ -147,7 +140,7 @@ async def _drain_one_queued_turn(session_id: str) -> None:
             item.item_id,
             item.owner_uid,
         )
-        _spawn(
+        spawn_tracked(
             begin_streamed_turn(
                 session_id=session_id,
                 content=item.content,
@@ -200,7 +193,7 @@ async def begin_streamed_turn(
             kind="turn_started",
             payload={"session_id": session_id, "turn_id": turn_id},
         )
-    _spawn(
+    spawn_tracked(
         _produce(
             session_id=session_id,
             turn_id=turn_id,

@@ -17,6 +17,7 @@ export * from './DropdownMenu';
 export * from './Tooltip';
 export * from './Tabs';
 export { Input } from './Input';
+export { CustomTimeRange } from './CustomTimeRange';
 export { Textarea } from './Textarea';
 export { Label } from './Label';
 export { Radio } from './Radio';

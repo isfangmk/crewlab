@@ -294,13 +294,6 @@ async def verify_secret_usage(
             }
         )
 
-    await write_audit(
-        actor_user_id=user.id,
-        action="secret.verify",
-        resource_type="secret",
-        resource_id=str(row.id),
-        detail={"name": row.name, "checked": len(items), "failed": failed},
-    )
     return {"items": items, "total": len(items), "failed": failed}
 
 

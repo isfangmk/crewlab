@@ -18,15 +18,6 @@ from app.services.platform.auth_service import AuthUser
 
 router = APIRouter(tags=["mcp"])
 
-_DETAIL_LIMIT = 500
-
-
-def _detail_summary(value: object) -> str:
-    """审计只存参数/结果摘要，避免把整份 MCP 输出写进日志表。"""
-
-    text = json.dumps(value, ensure_ascii=False, default=str)
-    return text if len(text) <= _DETAIL_LIMIT else text[:_DETAIL_LIMIT] + "…"
-
 
 class McpServerInput(BaseModel):
     """新增或更新 MCP Server 的请求体。"""
@@ -196,13 +187,6 @@ async def test_server(
     row = await mcp_service.get_server(db, server_id)
     risks = mcp_service.tool_risk_map(row)
     tools = [{**t, "risk": risks.get(t["name"], "mutating")} for t in tools]
-    await write_audit(
-        actor_user_id=user.id,
-        action="mcp.server_test",
-        resource_type="mcp_server",
-        resource_id=str(server_id),
-        detail={"tool_count": len(tools)},
-    )
     return {"tools": tools, "count": len(tools)}
 
 
@@ -235,17 +219,6 @@ async def run_tool(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
-    await write_audit(
-        actor_user_id=user.id,
-        action="mcp.tool_run",
-        resource_type="mcp_server",
-        resource_id=str(server_id),
-        detail={
-            "tool": tool_name,
-            "arguments": _detail_summary(body.arguments),
-            "result": _detail_summary(result),
-        },
-    )
     return result
 
 
@@ -413,13 +386,6 @@ async def oauth_start(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except (httpx.HTTPError, OSError) as exc:
         raise HTTPException(status_code=502, detail=f"授权服务器不可达: {exc}") from exc
-    await write_audit(
-        actor_user_id=user.id,
-        action="mcp.oauth_start",
-        resource_type="mcp_server",
-        resource_id=str(server_id),
-        detail={"name": server.name},
-    )
     return result
 
 

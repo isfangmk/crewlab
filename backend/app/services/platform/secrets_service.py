@@ -13,6 +13,7 @@ from cryptography.fernet import Fernet
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.common.lookup import get_or_raise
 from app.config import get_settings
 from app.models.secret import SecretCredential
 
@@ -194,10 +195,7 @@ async def delete_secret(db: AsyncSession, secret_id: int) -> tuple[str, str]:
 
 
 async def get_secret(db: AsyncSession, secret_id: int) -> SecretCredential:
-    row = await db.get(SecretCredential, secret_id)
-    if row is None:
-        raise LookupError(f"凭证不存在: {secret_id}")
-    return row
+    return await get_or_raise(db, SecretCredential, secret_id, label="凭证")
 
 
 def _decrypt_fields(row: SecretCredential) -> dict[str, str]:

@@ -20,6 +20,7 @@ from google.genai import types
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.common.lookup import get_or_raise
 from app.adk_runtime import workflow_graph
 from app.adk_runtime.workflow_nodes import (
     WorkflowStopped,
@@ -867,10 +868,8 @@ async def list_runs(
 
 
 async def get_run(db: AsyncSession, run_uid: str) -> WorkflowRun:
-    row = await db.scalar(select(WorkflowRun).where(WorkflowRun.run_uid == run_uid))
-    if row is None:
-        raise LookupError(f"运行记录不存在: {run_uid}")
-    return row
+    return await get_or_raise(db, WorkflowRun, run_uid, label="运行记录",
+                              stmt=select(WorkflowRun).where(WorkflowRun.run_uid == run_uid))
 
 
 async def list_node_runs(db: AsyncSession, run_id: int) -> list[WorkflowNodeRun]:

@@ -81,12 +81,6 @@ async def export_settings(
             ]
         )
     body = "\ufeff" + buf.getvalue()
-    await write_audit(
-        actor_user_id=user.id,
-        action="setting.export",
-        resource_type="setting",
-        detail={"rows": len(rows), "categories": list(_SNAPSHOT_CATEGORIES) + ["llm"]},
-    )
     return Response(
         content=body.encode("utf-8"),
         media_type="text/csv; charset=utf-8",

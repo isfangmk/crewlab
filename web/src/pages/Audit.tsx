@@ -1,6 +1,6 @@
 import { useAssistantPage } from '@/lib/assistantPage';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Download, RefreshCw, ScrollText, Settings2, Shield } from 'lucide-react';
+import { Clock, Download, RefreshCw, ScrollText, Settings2, Shield } from 'lucide-react';
 import {
   Button,
   CodeBlock,
@@ -10,6 +10,7 @@ import {
   FilterBar,
   FilterChip,
   FilterPill,
+  CustomTimeRange,
   Input,
   PageHeader,
   RowAction,
@@ -28,7 +29,7 @@ import { listUserOptions, type UserOption } from '@/api/users';
 import { saveBlob } from '@/lib/download';
 import { useI18n } from '@/i18n/locale';
 import { formatDateTimeLocal, fullDateTime } from '@/lib/format';
-import { parseLocalDateTime, rangeForPreset, type TimePreset } from '@/lib/timeRange';
+import { hasCustomTime, isCustomIncomplete, resolveTimeRange, type TimePreset } from '@/lib/timeRange';
 import { usePermissions } from '@/store/me';
 import { errorText } from '@/lib/errors';
 
@@ -223,6 +224,9 @@ export default function AuditPage() {
   // 筛选条件会连续变化：路数守卫保证只有最新一次请求的结果落进状态
   const reqSeq = useRequestSeq();
 
+  // 自定义时间未填全：不请求、提示补齐，避免「时间不能为空」误报。
+  const customIncomplete = isCustomIncomplete(timePreset, customFrom, customTo);
+
   const resetFiltersToFirstPage = () => setPage(0);
 
   const load = useCallback(
@@ -231,15 +235,19 @@ export default function AuditPage() {
       if (silent) setRefreshing(true);
       else setLoading(true);
       try {
-        const presetRange = rangeForPreset(timePreset);
-        const createdFrom = timePreset === 'custom' ? parseLocalDateTime(customFrom) : presetRange.from;
-        const createdTo = timePreset === 'custom' ? parseLocalDateTime(customTo) : presetRange.to;
-        const res = await listAudit({
-          action: action || undefined,
-          resource_type: resourceType || undefined,
-          actor_user_id: actorId === '' ? undefined : actorId,
-          created_from: createdFrom,
-          created_to: createdTo,
+      const range = resolveTimeRange(timePreset, customFrom, customTo, tr);
+      if (range === null) {
+        setItems([]);
+        setTotal(0);
+        setErr(null);
+        return;
+      }
+      const res = await listAudit({
+        action: action || undefined,
+        resource_type: resourceType || undefined,
+        actor_user_id: actorId === '' ? undefined : actorId,
+        created_from: range.from,
+        created_to: range.to,
           sort_dir: sortDir,
           limit: pageSize,
           offset: page * pageSize,
@@ -260,7 +268,7 @@ export default function AuditPage() {
         }
       }
     },
-    [action, resourceType, actorId, timePreset, customFrom, customTo, sortDir, page, pageSize, reqSeq],
+    [action, resourceType, actorId, timePreset, customFrom, customTo, sortDir, page, pageSize, reqSeq, tr],
   );
 
   useEffect(() => {
@@ -277,15 +285,16 @@ export default function AuditPage() {
   const runExport = async () => {
     setExporting(true);
     try {
-      const presetRange = rangeForPreset(timePreset);
-      const createdFrom = timePreset === 'custom' ? parseLocalDateTime(customFrom) : presetRange.from;
-      const createdTo = timePreset === 'custom' ? parseLocalDateTime(customTo) : presetRange.to;
+      const range = resolveTimeRange(timePreset, customFrom, customTo, tr);
+      if (range === null) {
+        throw new Error(tr('请先填写完整的时间范围', 'Fill in the full time range first'));
+      }
       const { blob, filename } = await exportAudit({
         action: action || undefined,
         resource_type: resourceType || undefined,
         actor_user_id: actorId === '' ? undefined : actorId,
-        created_from: createdFrom,
-        created_to: createdTo,
+        created_from: range.from,
+        created_to: range.to,
         sort_dir: sortDir,
       });
       saveBlob(blob, filename);
@@ -391,7 +400,7 @@ export default function AuditPage() {
       const meta = TIME_PRESET_LABELS[timePreset];
       // 自定义范围回显实际起止时间，避免只看到「自定义时间」无法核对
       const timeLabel =
-        timePreset === 'custom' && (customFrom !== '' || customTo !== '')
+        hasCustomTime(timePreset, customFrom, customTo)
           ? tr(
               `时间：${formatDateTimeLocal(customFrom)} → ${formatDateTimeLocal(customTo)}`,
               `Time: ${formatDateTimeLocal(customFrom)} → ${formatDateTimeLocal(customTo)}`,
@@ -477,31 +486,13 @@ export default function AuditPage() {
         footer={
           timePreset === 'custom' || activeChips.length > 0 ? (
             <>
-              {timePreset === 'custom' ? (
-                <>
-                  <Input
-                    type="datetime-local"
-                    aria-label={tr('开始时间', 'Start')}
-                    value={customFrom}
-                    onChange={(e) => {
-                      resetFiltersToFirstPage();
-                      setCustomFrom(e.target.value);
-                    }}
-                    className="h-8 w-[12.5rem] text-[12px]"
-                  />
-                  <span aria-hidden className="text-[11px] text-zinc-600">→</span>
-                  <Input
-                    type="datetime-local"
-                    aria-label={tr('结束时间', 'End')}
-                    value={customTo}
-                    onChange={(e) => {
-                      resetFiltersToFirstPage();
-                      setCustomTo(e.target.value);
-                    }}
-                    className="h-8 w-[12.5rem] text-[12px]"
-                  />
-                </>
-              ) : null}
+              {timePreset === 'custom' && (
+                <CustomTimeRange
+                  from={customFrom} to={customTo}
+                  onFromChange={(v) => { resetFiltersToFirstPage(); setCustomFrom(v); }}
+                  onToChange={(v) => { resetFiltersToFirstPage(); setCustomTo(v); }}
+                />
+              )}
               {activeChips.map((chip) => (
                 <FilterChip key={chip.key} label={chip.label} onClear={chip.clear} />
               ))}
@@ -618,7 +609,12 @@ export default function AuditPage() {
           </ErrorBanner>
         )}
         <div className="flex min-h-0 flex-1 flex-col">
-          {loading ? (
+          {customIncomplete ? (
+            <EmptyStateCard
+              icon={Clock}
+              title={tr('填写完整的提交时间范围后加载', 'Fill in the full created time range to load')}
+            />
+          ) : loading ? (
             <div className="flex h-40 items-center justify-center text-[11px] text-zinc-500">
               {tr('加载中…', 'Loading…')}
             </div>
@@ -700,7 +696,7 @@ export default function AuditPage() {
                           </button>
                         </td>
                         <td className="min-w-0 px-3 py-2">
-                          <span className="block truncate text-[12.5px] text-zinc-400">
+                          <span className="block truncate text-[12.5px] text-zinc-200">
                             {tr(resourceMeta.zh, resourceMeta.en)}
                           </span>
                           {row.resource_id ? (
@@ -710,7 +706,7 @@ export default function AuditPage() {
                           ) : null}
                         </td>
                         <td className="min-w-0 px-3 py-2">
-                          <span className="block truncate font-sans text-[11px] text-zinc-500" title={JSON.stringify(row.detail)}>
+                          <span className="block truncate font-sans text-[11px] text-zinc-200" title={JSON.stringify(row.detail)}>
                             {summary(JSON.stringify(row.detail))}
                           </span>
                         </td>

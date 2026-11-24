@@ -549,16 +549,16 @@ export default function ExportSharePage() {
             </colgroup>
             <TableHead>
               <tr>
-                <th className="px-3 py-2 text-left text-[11px] font-medium text-zinc-500">
+                <th className="px-3 py-2 text-left text-[11px] font-medium text-zinc-200">
                   {tr('类型', 'Type')}
                 </th>
-                <th className="px-3 py-2 text-left text-[11px] font-medium text-zinc-500">
+                <th className="px-3 py-2 text-left text-[11px] font-medium text-zinc-200">
                   {tr('对象', 'Object')}
                 </th>
-                <th className="px-3 py-2 text-left text-[11px] font-medium text-zinc-500">
+                <th className="px-3 py-2 text-left text-[11px] font-medium text-zinc-200">
                   {tr('创建人', 'Creator')}
                 </th>
-                <th className="px-3 py-2 text-left text-[11px] font-medium text-zinc-500">
+                <th className="px-3 py-2 text-left text-[11px] font-medium text-zinc-200">
                   <SortButton
                     label={tr('创建于', 'Created')}
                     active={sortBy === 'created_at'}
@@ -566,7 +566,7 @@ export default function ExportSharePage() {
                     onClick={() => toggleSort('created_at')}
                   />
                 </th>
-                <th className="px-3 py-2 text-left text-[11px] font-medium text-zinc-500">
+                <th className="px-3 py-2 text-left text-[11px] font-medium text-zinc-200">
                   <SortButton
                     label={tr('有效期至', 'Expires')}
                     active={sortBy === 'expires_at'}
@@ -574,7 +574,7 @@ export default function ExportSharePage() {
                     onClick={() => toggleSort('expires_at')}
                   />
                 </th>
-                <th className="px-3 py-2 text-right text-[11px] font-medium text-zinc-500">
+                <th className="px-3 py-2 text-right text-[11px] font-medium text-zinc-200">
                   {tr('操作', 'Actions')}
                 </th>
               </tr>

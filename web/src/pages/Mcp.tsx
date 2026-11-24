@@ -29,7 +29,7 @@ import {
   Wrench,
   XCircle,
 } from 'lucide-react';
-import { useAuth } from '@/store/auth';
+import { usePermissions } from '@/store/me';
 import { ApiError } from '@/api/client';
 import {
   createMcpServer,
@@ -90,8 +90,7 @@ function emptyInput(): McpServerInput {
 
 export default function McpPage() {
   const { tr } = useI18n();
-  const role = useAuth((s) => s.role);
-  const isAdmin = role === 'admin';
+  const { isAdmin } = usePermissions();
 
   const [servers, setServers] = useState<McpServer[]>([]);
   const [secrets, setSecrets] = useState<SecretView[]>([]);

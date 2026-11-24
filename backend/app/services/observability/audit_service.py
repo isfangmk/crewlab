@@ -16,6 +16,15 @@ from app.request_context import get_request_id
 
 logger = logging.getLogger(__name__)
 
+_DETAIL_LIMIT = 500
+
+
+def detail_summary(value: object) -> str:
+    """审计用的值摘要：截断到固定长度，避免整份工具输出写进日志表。"""
+
+    text = json.dumps(value, ensure_ascii=False, default=str)
+    return text if len(text) <= _DETAIL_LIMIT else text[:_DETAIL_LIMIT] + "…"
+
 
 async def write_audit(
     *,

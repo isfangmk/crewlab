@@ -1340,7 +1340,7 @@ function RunResultDialog({
           ) : (
             <div className="max-h-[55vh] overflow-y-auto rounded-lg border border-zinc-800/60">
               <table className="w-full text-left text-[11px]">
-                <thead className="sticky top-0 z-10 bg-zinc-900/95 text-zinc-500">
+                <thead className="sticky top-0 z-10 bg-zinc-900/95 text-zinc-200">
                   <tr>
                     <th className="px-3 py-2 font-medium">{tr('用例', 'Case')}</th>
                     <th className="px-3 py-2 font-medium">{tr('结果', 'Result')}</th>
@@ -1465,7 +1465,7 @@ function RunResultDialog({
                                 </span>
                               ) : (
                                 <table className="w-full text-left text-[10px]">
-                                  <thead className="text-zinc-500">
+                                  <thead className="text-zinc-200">
                                     <tr>
                                       <th className="py-1 pr-3 font-medium">{tr('维度', 'Dimension')}</th>
                                       <th className="py-1 pr-3 font-medium">{tr('分数', 'Score')}</th>
@@ -1608,7 +1608,7 @@ function CompareDialog({
             </div>
             <div className="max-h-[50vh] overflow-y-auto rounded-lg border border-zinc-800/60">
               <table className="w-full text-left text-[11px]">
-                <thead className="sticky top-0 z-10 bg-zinc-900/95 text-zinc-500">
+                <thead className="sticky top-0 z-10 bg-zinc-900/95 text-zinc-200">
                   <tr>
                     <th className="px-3 py-2 font-medium">{tr('用例', 'Case')}</th>
                     <th className="px-3 py-2 font-medium">{tr('基线 → 当前', 'Baseline → current')}</th>
@@ -2246,7 +2246,7 @@ function GateTab({
           {gate.regressed_cases.length > 0 && (
             <div className="max-h-[30vh] overflow-y-auto rounded-lg border border-zinc-800/60">
               <table className="w-full text-left text-[11px]">
-                <thead className="sticky top-0 z-10 bg-zinc-900/95 text-zinc-500">
+                <thead className="sticky top-0 z-10 bg-zinc-900/95 text-zinc-200">
                   <tr>
                     <th className="px-3 py-2 font-medium">{tr('回归用例', 'Regressed case')}</th>
                     <th className="px-3 py-2 font-medium">{tr('当前失败原因', 'Current reasons')}</th>

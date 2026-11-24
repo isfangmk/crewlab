@@ -392,13 +392,6 @@ async def fork_session(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     # fork 会把消息复制到新会话，统计必须按新会话 id 重新算，不能沿用源会话。
     stats = await chat_service.list_session_stats(db, [session.id])
-    await write_audit(
-        actor_user_id=user.id,
-        action="session.fork",
-        resource_type="chat_session",
-        resource_id=session.id,
-        detail={"from_session_id": session_id, "up_to_message_id": body.up_to_message_id},
-    )
     return _session_out(session, stats.get(session.id))
 
 
@@ -639,12 +632,6 @@ async def stop_session(
     """请求停止会话当前正在进行的回合。"""
     await _get_owned_session(session_id, user, db)
     result = await chat_service.stop_session(session_id)
-    await write_audit(
-        actor_user_id=user.id,
-        action="session.stop",
-        resource_type="chat_session",
-        resource_id=session_id,
-    )
     return result
 
 
@@ -947,14 +934,6 @@ async def edit_and_resend(
     async def prepare(db: AsyncSession) -> None:
         await chat_service.prepare_resend_from_user_message(
             db, session_id, body.message_id
-        )
-        # 截断已落库：审计记编辑重发，正文不进详情（消息本体在 chat_messages）
-        await write_audit(
-            actor_user_id=user.id,
-            action="session.edit_resend",
-            resource_type="chat_session",
-            resource_id=session_id,
-            detail={"message_id": body.message_id},
         )
 
     try:

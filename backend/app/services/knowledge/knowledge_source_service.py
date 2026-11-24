@@ -15,6 +15,7 @@ from uuid import uuid4
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.common.lookup import get_or_raise
 from app.models.knowledge import KnowledgeDoc
 from app.models.knowledge_source import KnowledgeSource
 from app.services.knowledge import knowledge_service
@@ -141,10 +142,7 @@ async def _ensure_name_free(
 
 
 async def get_source(db: AsyncSession, source_id: str) -> KnowledgeSource:
-    row = await db.get(KnowledgeSource, source_id)
-    if row is None:
-        raise LookupError(f"外部源不存在: {source_id}")
-    return row
+    return await get_or_raise(db, KnowledgeSource, source_id, label="外部源")
 
 
 async def _doc_counts(db: AsyncSession, source_ids: list[str]) -> dict[str, int]:

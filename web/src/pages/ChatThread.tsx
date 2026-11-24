@@ -102,7 +102,12 @@ import type { InterpreterArtifact } from '@/components/InterpreterArtifacts';
 import { listAgents, type AgentSummary } from '@/api/agents';
 
 import { listApprovals, type Approval } from '@/api/approvals';
-import { CHAT_LIVE_EVENT, emitChatLive, type ChatLiveDetail } from '@/lib/chatLiveBus';
+import {
+  CHAT_LIVE_EVENT,
+  CHAT_REFETCH_EVENT,
+  emitChatLive,
+  type ChatLiveDetail,
+} from '@/lib/chatLiveBus';
 
 import { ApiError } from '@/api/client';
 
@@ -145,6 +150,32 @@ type LocationState = {
   focusMessageId?: string;
 } | null;
 
+
+
+/** 思考中指示：重连时显示恢复提示，否则显示分析中与停止提示。 */
+function ThinkingIndicator({
+  reconnectAttempt,
+  tr,
+}: {
+  reconnectAttempt: number;
+  tr: (zh: string, en: string) => string;
+}) {
+  return (
+    <div className="flex items-center gap-2 text-[11px] text-zinc-600">
+      <span className="inline-flex gap-0.5">
+        <span className="inline-block h-1 w-1 animate-pulse-dot rounded-full bg-zinc-500" style={{ animationDelay: '0s' }} />
+        <span className="inline-block h-1 w-1 animate-pulse-dot rounded-full bg-zinc-500" style={{ animationDelay: '0.2s' }} />
+        <span className="inline-block h-1 w-1 animate-pulse-dot rounded-full bg-zinc-500" style={{ animationDelay: '0.4s' }} />
+      </span>
+      <span>{reconnectAttempt > 0
+        ? tr('连接中断，正在恢复…', 'Connection lost, reconnecting…')
+        : tr('正在分析…', 'Analyzing…')}</span>
+      <span className="text-zinc-700">·</span>
+      <kbd className="rounded border border-zinc-700 px-1 text-[10px] text-zinc-500">Esc</kbd>
+      <span className="text-zinc-600">{tr('停止', 'stop')}</span>
+    </div>
+  );
+}
 
 
 /** done 帧 → 回答统计；只收已知键，缺失不补 0（禁止假 0）。 */
@@ -975,7 +1006,7 @@ export default function ChatThreadPage() {
 
     };
 
-    window.addEventListener('ongrid:chat-refetch', onChatRefetch);
+    window.addEventListener(CHAT_REFETCH_EVENT, onChatRefetch);
 
     // 切回本标签立即拉齐（含开关 prefs）：tick 的可见性门会跳过后台标签，
     // 开关同步按「切到/打开该页面即同步」的语义在这里做，后台不空转请求。
@@ -1005,7 +1036,7 @@ export default function ChatThreadPage() {
 
       window.clearInterval(intervalID);
 
-      window.removeEventListener('ongrid:chat-refetch', onChatRefetch);
+      window.removeEventListener(CHAT_REFETCH_EVENT, onChatRefetch);
 
       document.removeEventListener('visibilitychange', onVisible);
 
@@ -1983,39 +2014,6 @@ export default function ChatThreadPage() {
       });
   }
 
-  function ThinkingIndicator() {
-
-    return (
-
-      <div className="flex items-center gap-2 text-[11px] text-zinc-600">
-
-        <span className="inline-flex gap-0.5">
-
-          <span className="inline-block h-1 w-1 animate-pulse-dot rounded-full bg-zinc-500" style={{ animationDelay: '0s' }} />
-
-          <span className="inline-block h-1 w-1 animate-pulse-dot rounded-full bg-zinc-500" style={{ animationDelay: '0.2s' }} />
-
-          <span className="inline-block h-1 w-1 animate-pulse-dot rounded-full bg-zinc-500" style={{ animationDelay: '0.4s' }} />
-
-        </span>
-
-        <span>{reconnectAttempt > 0
-          ? tr('连接中断，正在恢复…', 'Connection lost, reconnecting…')
-          : tr('正在分析…', 'Analyzing…')}</span>
-
-        <span className="text-zinc-700">·</span>
-
-        <kbd className="rounded border border-zinc-700 px-1 text-[10px] text-zinc-500">Esc</kbd>
-
-        <span className="text-zinc-600">{tr('停止', 'stop')}</span>
-
-      </div>
-
-    );
-
-  }
-
-
 
   // toolCardId picks a synthetic message id for a streaming tool card.
 
@@ -2377,7 +2375,7 @@ export default function ChatThreadPage() {
 
               ) : (
 
-                <ThinkingIndicator />
+                <ThinkingIndicator reconnectAttempt={reconnectAttempt} tr={tr} />
 
               ))}
 

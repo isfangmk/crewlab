@@ -58,10 +58,25 @@ export function secondsOneDecimal(ms: number): string {
   return (ms / 1000).toFixed(1);
 }
 
-export function formatDurationMs(ms: number | null | undefined): string {
-  if (ms == null || Number.isNaN(ms)) return '';
-  if (ms < 1000) return `${ms}ms`;
-  return `${secondsOneDecimal(ms)}s`;
+/** 耗时格式化口径：空值占位、单位前空格、超过多少秒改用分秒。 */
+export type DurationOptions = {
+  empty?: string;
+  unitSpace?: boolean;
+  minutesAfter?: number;
+};
+
+/** 耗时统一口径：小于 1 秒给毫秒，否则秒保留一位小数（与对话耗时一致）。 */
+export function formatDurationMs(
+  ms: number | null | undefined,
+  opt: DurationOptions = {},
+): string {
+  if (ms == null || Number.isNaN(ms)) return opt.empty ?? '';
+  const sp = opt.unitSpace ? ' ' : '';
+  if (ms < 1000) return `${ms}${sp}ms`;
+  const seconds = ms / 1000;
+  if (seconds < (opt.minutesAfter ?? Infinity)) return `${secondsOneDecimal(ms)}${sp}s`;
+  const m = Math.floor(seconds / 60);
+  return `${m}m${sp}${Math.round(seconds % 60)}s`;
 }
 
 export function formatNumber(n: number): string {

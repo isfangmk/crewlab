@@ -31,11 +31,11 @@ import {
 } from '@/api/workflows';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Modal } from '@/components/Modal';
-import { DraftTag, RunStatusPill, formatDuration } from '@/components/workflow/RunStatusPill';
+import { DraftTag, RunStatusPill } from '@/components/workflow/RunStatusPill';
 import { RunWorkflowDialog } from '@/components/workflow/RunWorkflowDialog';
 import { flash, Button, Chip, ChoiceChip, COL, EmptyStateCard, ErrorBanner, FilterBar, FilterChip, FilterPill, Input, Label, PageHeader, RowAction, RowActionIcon, SearchInput, Select, SortableHead, StatusPill, TableCard, TableHead, TablePager, Textarea, tableLayout } from '@/components/ui';
 import { cn } from '@/lib/cn';
-import { fullDateTime } from '@/lib/format';
+import { formatDurationMs, fullDateTime } from '@/lib/format';
 import { usePermissions } from '@/store/me';
 import { useI18n } from '@/i18n/locale';
 import { emptyNode, layeredLayout } from '@/lib/workflowMeta';
@@ -790,7 +790,7 @@ function RunsTab({
                       </td>
                       <td className="whitespace-nowrap px-3 py-2 text-[11px] text-zinc-400">{run.triggered_by || '—'}</td>
                       <td className="whitespace-nowrap px-3 py-2 text-[11px] tabular-nums text-zinc-500">{fullDateTime(run.created_at)}</td>
-                      <td className="whitespace-nowrap px-3 py-2 font-sans text-[11px] text-zinc-500">{formatDuration(run.duration_ms)}</td>
+                      <td className="whitespace-nowrap px-3 py-2 font-sans text-[11px] text-zinc-500">{formatDurationMs(run.duration_ms, { unitSpace: true })}</td>
                       <td className="whitespace-nowrap px-3 py-2 text-right">
                         <div className="flex items-center justify-end gap-1.5">
                           {/* 未发布就没有可运行的正式版本，不给「再次运行」 */}

@@ -22,6 +22,8 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adk_runtime.headless import WorkerBudget
+from app.common.async_util import spawn_tracked
+from app.common.status import TERMINAL_NODE
 from app.db import SessionLocal
 from app.models.task_graph import TaskGraphNode, TaskGraphRun
 from app.schemas.task_graph import TaskGraphSpec
@@ -33,13 +35,10 @@ from app.services.taskgraph.task_graph_events import task_graph_events
 
 logger = logging.getLogger(__name__)
 
-_tasks: set[asyncio.Task] = set()
-
 # 系统编排标识（新架构独立一套，不复用旧 plan/investigation 常量）
 SYSTEM_WORKFLOW_TASK_GRAPH = "系统 · 任务图执行"
 RUN_TRIGGER_TASK_GRAPH = "task_graph"
 
-_TERMINAL_NODE = ("succeeded", "failed", "skipped", "stopped")
 _TERMINAL_GRAPH = ("succeeded", "failed", "stopped")
 
 
@@ -257,14 +256,8 @@ async def confirm_and_run(db: AsyncSession, graph_uid: str) -> bool:
     await db.commit()
     session_id = graph.session_id
     logger.info("确认执行任务图 graph_uid=%s session_id=%s", graph_uid, session_id)
-    _spawn(_run_graph(graph_uid, session_id))
+    spawn_tracked(_run_graph(graph_uid, session_id))
     return True
-
-
-def _spawn(coro: Any) -> None:
-    task = asyncio.create_task(coro)
-    _tasks.add(task)
-    task.add_done_callback(_tasks.discard)
 
 
 # ---------------------------------------------------------------------------
@@ -281,7 +274,7 @@ async def _fail_graph(graph_uid: str, error: str, publish: Any) -> None:
             return
         nodes = await _nodes_of(db, graph.id)
         for node in nodes:
-            if node.status not in _TERMINAL_NODE:
+            if node.status not in TERMINAL_NODE:
                 node.status = "failed"
                 node.error = error
                 node.finished_at = datetime.now(timezone.utc)
@@ -403,13 +396,13 @@ async def _refresh_graph_state(
         # 停止请求：把所有未终态节点收口为 stopped，避免图悬在 running。
         if stop_requested:
             for node in nodes:
-                if node.status not in _TERMINAL_NODE:
+                if node.status not in TERMINAL_NODE:
                     node.status = "stopped"
                     node.finished_at = datetime.now(timezone.utc)
             await db.commit()
 
         statuses = [n.status for n in nodes]
-        running = any(s not in _TERMINAL_NODE for s in statuses)
+        running = any(s not in TERMINAL_NODE for s in statuses)
 
         if running:
             graph.status = "running"
@@ -487,7 +480,7 @@ async def _finish_graph(
 
     async with _refresh_lock(graph.graph_uid):
         for node in nodes:
-            if node.status not in _TERMINAL_NODE:
+            if node.status not in TERMINAL_NODE:
                 node.status = "stopped" if status == "stopped" else node.status
         graph.status = status
         finished_at = datetime.now(timezone.utc)
@@ -658,7 +651,7 @@ async def retry_node(db: AsyncSession, graph_uid: str, node_uid: str) -> TaskGra
     await runtime.stop.begin(node_uid)
     session_id = graph.session_id
     logger.info("重试任务图节点 graph_uid=%s node_uid=%s attempt=%s", graph_uid, node_uid, node.attempt)
-    _spawn(_run_graph(graph_uid, session_id))
+    spawn_tracked(_run_graph(graph_uid, session_id))
     return node
 
 

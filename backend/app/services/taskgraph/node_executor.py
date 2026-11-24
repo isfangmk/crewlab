@@ -24,8 +24,6 @@ from app.services.execution.node_runner import build_node_prompt, run_node_turn
 
 logger = logging.getLogger(__name__)
 
-_TERMINAL_NODE = ("succeeded", "failed", "skipped", "stopped")
-
 
 async def _get_graph(db: Any, graph_uid: str) -> TaskGraphRun | None:
     from sqlalchemy import select

@@ -18,7 +18,6 @@ from typing import Any
 
 import httpx
 
-from app.services.observability.audit_service import write_audit
 from app.services.platform.api_catalog import PlatformApiEntry, entry_by_id
 from app.services.platform.internal_call import internal_call_headers
 from app.services.platform.platform_api_index import search_platform_apis as _semantic_search
@@ -153,18 +152,6 @@ async def _call_api(
     if isinstance(summary, dict):
         summary = {k: summary[k] for k in list(summary)[:30]}
 
-    await write_audit(
-        actor_user_id=actor_user_id,
-        action="platform_api.call",
-        resource_type="platform_api",
-        resource_id=entry.api_id,
-        detail={
-            "method": entry.method,
-            "path": path,
-            "status_code": response.status_code,
-            "params": {k: str(v)[:100] for k, v in (arguments or {}).items()},
-        },
-    )
     logger.info(
         "平台助手调用接口 actor=%s api=%s status=%s",
         actor_user_id,

@@ -16,7 +16,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adk_runtime.headless import HEADLESS_SESSION_ID_KEY, WorkerBudget, run_headless_turn
 from app.models.artifact import Artifact
-from app.services.chat import chat_service
 from app.services.execution import artifacts as graph_artifacts
 from app.services.execution.context import render_prior_context
 
@@ -87,6 +86,9 @@ async def run_graph_summary(
 
     message_id = f"auto-summary-taskgraph-{graph_uid}"
     started = time.monotonic()
+    # 延迟导入切断模块级环：chat_service → task_graph_service → graph_summary → chat_service。
+    # 汇总在任务图收尾时跑，此刻 chat_service 早已完成初始化。
+    from app.services.chat import chat_service
     logger.info(
         "任务图收尾汇总开始 graph_uid=%s session_id=%s nodes=%s stream=%s question=%s",
         graph_uid,

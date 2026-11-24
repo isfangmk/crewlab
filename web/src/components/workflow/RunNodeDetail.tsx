@@ -3,6 +3,7 @@
 // 从上到下：人工确认（有就最优先，用户一眼看到要做什么）→ 输入 → 输出 → 错误。
 // 后续节点不在这里列：左栏已经把整条流程按顺序摆好了。
 
+import { formatDurationMs } from '@/lib/format';
 import { type ReactNode } from 'react';
 import { Check, ShieldCheck, X } from 'lucide-react';
 import type {
@@ -12,7 +13,6 @@ import type {
   WorkflowNodeRun,
 } from '@/api/workflows';
 import { Button, Input, StatusPill } from '@/components/ui';
-import { formatDuration } from '@/components/workflow/RunStatusPill';
 import { RunInputRows } from '@/components/workflow/RunInputRows';
 import { RunValueBlock, jsonText, useEmptyText } from '@/components/workflow/RunValueBlock';
 import { iconOf, kindTitle, toneOf } from '@/lib/workflowMeta';
@@ -83,7 +83,7 @@ export function RunNodeDetail({
           <StatusPill tone={status.tone} pulse={status.pulse} label={status.label} />
           {record !== null && record.status !== 'running' && (
             <span className="font-sans text-[10.5px] tabular-nums text-text-faint">
-              {formatDuration(record.duration_ms)}
+              {formatDurationMs(record.duration_ms, { unitSpace: true })}
             </span>
           )}
         </span>

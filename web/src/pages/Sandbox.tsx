@@ -1,3 +1,4 @@
+import { useDebouncedEffect } from '@/lib/useDebouncedEffect';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Loader2, Play, RefreshCw, Terminal, Timer } from 'lucide-react';
 import {
@@ -17,7 +18,12 @@ import { useI18n } from '@/i18n/locale';
 import { useAssistantPage } from '@/lib/assistantPage';
 import { cn } from '@/lib/cn';
 import { errorText } from '@/lib/errors';
-import { fullDateTime } from '@/lib/format';
+import { formatDurationMs, fullDateTime } from '@/lib/format';
+
+/** 执行耗时按量级换单位：超 60 秒改用分秒，单位前留空格（两种语言都成立）。 */
+function formatDurationSandbox(ms: number): string {
+  return formatDurationMs(ms, { unitSpace: true, minutesAfter: 60 });
+}
 import { useRequestSeq } from '@/lib/requestSeq';
 
 /** 来源是「分类」而不是「状态」，用 Chip；状态用 StatusPill。 */
@@ -36,14 +42,6 @@ const STATUS_META: Record<SandboxStatus, { zh: string; en: string; tone: 'ok' | 
 
 const SOURCE_FILTERS: (SandboxSource | '')[] = ['', 'skill', 'workflow', 'manual', 'chat'];
 const STATUS_FILTERS: (SandboxStatus | '')[] = ['', 'succeeded', 'failed', 'timeout'];
-
-/** 耗时按量级换单位；执行多在秒级，毫秒级只在极快脚本上出现。单位用中性写法，两种语言都成立。 */
-function formatDuration(ms: number): string {
-  if (ms < 1000) return `${ms} ms`;
-  const seconds = ms / 1000;
-  if (seconds < 60) return `${seconds.toFixed(1)} s`;
-  return `${Math.floor(seconds / 60)}m ${Math.round(seconds % 60)}s`;
-}
 
 /** 一行代码预览：单元格里只放第一行，完整内容进详情。 */
 function codePreview(code: string): string {
@@ -117,12 +115,7 @@ export default function SandboxPage() {
   );
 
   // 筛选与翻页都重建 load：统一走 250ms 防抖，避免连点筛选打出一串请求。
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void load();
-    }, 250);
-    return () => window.clearTimeout(timer);
-  }, [load]);
+  useDebouncedEffect(() => void load(), [load]);
 
   const clearAll = useCallback(() => {
     setQuery('');
@@ -354,7 +347,7 @@ export default function SandboxPage() {
         <MetricCard
           icon={Timer}
           label={tr('平均耗时', 'Avg duration')}
-          value={formatDuration(counts.avg)}
+          value={formatDurationSandbox(counts.avg)}
           hint={tr('全部执行记录', 'All executions')}
         />
       </div>
@@ -529,7 +522,7 @@ function SandboxRow({
         {row.exit_code === null ? <span className="text-zinc-600">{tr('无', 'n/a')}</span> : row.exit_code}
       </td>
       <td className="whitespace-nowrap px-3 py-2 font-sans text-[11px] tabular-nums text-zinc-400">
-        {formatDuration(row.duration_ms)}
+        {formatDurationSandbox(row.duration_ms)}
       </td>
       <td className="whitespace-nowrap px-3 py-2 text-[11px] tabular-nums text-zinc-500">
         {row.started_at === null ? '—' : fullDateTime(row.started_at)}
@@ -572,7 +565,7 @@ function ExecutionModal({
       <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center gap-2">
           <StatusPill tone={status.tone} label={tr(status.zh, status.en)} />
-          <span className="text-[11px] tabular-nums text-zinc-400">{formatDuration(execution.duration_ms)}</span>
+          <span className="text-[11px] tabular-nums text-zinc-400">{formatDurationSandbox(execution.duration_ms)}</span>
           <span className="text-[11px] text-zinc-600">·</span>
           {/* 执行 ID 是这条记录的身份，复制入口放在它旁边，列表里不再单列一列操作 */}
           <button
@@ -592,7 +585,7 @@ function ExecutionModal({
             label={tr('退出码', 'Exit code')}
             value={execution.exit_code === null ? '—' : String(execution.exit_code)}
           />
-          <DetailStat label={tr('耗时', 'Duration')} value={formatDuration(execution.duration_ms)} />
+          <DetailStat label={tr('耗时', 'Duration')} value={formatDurationSandbox(execution.duration_ms)} />
           <DetailStat
             label={tr('开始时间', 'Started')}
             value={execution.started_at === null ? '—' : fullDateTime(execution.started_at)}

@@ -315,13 +315,6 @@ async def playground_stream(
 
     async def gen():
         try:
-            # 试跑不落会话/观测，审计是唯一记录：只记谁试跑了哪个草稿
-            await write_audit(
-                actor_user_id=user.id,
-                action="agent.playground",
-                resource_type="agent",
-                resource_id=draft.name or "",
-            )
             async for frame in playground_service.stream_preview(
                 db,
                 agent=agent,

@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.models.user import ApiToken, User
+from app.services.platform.sql_util import escape_like
 
 logger = logging.getLogger(__name__)
 
@@ -229,7 +230,7 @@ async def list_users(
         filters.append(User.status == status)
     if q is not None:
         # 关键字同时命中邮箱与显示名；转义 LIKE 通配符避免 % 变成全表匹配
-        pattern = f"%{_escape_like(q)}%"
+        pattern = f"%{escape_like(q)}%"
         filters.append(or_(User.email.ilike(pattern, escape="\\"), User.display_name.ilike(pattern, escape="\\")))
 
     total = await db.scalar(select(func.count()).select_from(User).where(*filters))
@@ -247,12 +248,6 @@ async def list_users(
     ).all()
     logger.info("已列出用户 total=%s 返回=%s offset=%s sort=%s", total, len(rows), offset, sort_dir)
     return list(rows), int(total or 0)
-
-
-def _escape_like(value: str) -> str:
-    """转义 LIKE 通配符；不转义会让用户输入的 % 变成全表匹配。"""
-
-    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 async def set_user_status(db: AsyncSession, user_id: int, status: str) -> User:

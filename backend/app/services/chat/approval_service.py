@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.common.lookup import get_or_raise
 from app.adk_runtime.session_store import get_adk_session_service
 from app.adk_runtime.stream_bridge import SseFrame, stream_adk_confirmation
 from app.models.approval import Approval
@@ -340,10 +341,7 @@ async def approval_status_counts(
 
 
 async def get_approval(db: AsyncSession, approval_id: str) -> Approval:
-    row = await db.get(Approval, approval_id)
-    if row is None:
-        raise LookupError(f"审批不存在: {approval_id}")
-    return row
+    return await get_or_raise(db, Approval, approval_id, label="审批")
 
 
 async def approval_is_owned(

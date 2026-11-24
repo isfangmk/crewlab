@@ -2,8 +2,8 @@
 //
 // 圆点颜色就是节点结果；已执行与未执行分成两段，中间有分隔说明。
 
+import { formatDurationMs } from '@/lib/format';
 import type { WorkflowNode, WorkflowNodeRun } from '@/api/workflows';
-import { formatDuration } from '@/components/workflow/RunStatusPill';
 import { NOT_RUN_META, RUN_STATUS_META } from '@/lib/runStatus';
 import { cn } from '@/lib/cn';
 import { useI18n } from '@/i18n/locale';
@@ -85,7 +85,7 @@ export function RunNodeRail({ items, labelOf, selectedId, gateId, runningIds, on
                     ? tr('待审批', 'Waiting')
                     : item.run.status === 'running'
                       ? null
-                      : formatDuration(item.run.duration_ms)
+                      : formatDurationMs(item.run.duration_ms, { unitSpace: true })
                 }
               />
             </li>

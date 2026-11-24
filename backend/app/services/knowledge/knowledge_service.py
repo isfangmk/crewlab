@@ -26,10 +26,12 @@ from sqlalchemy import (
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
+from app.common.lookup import get_or_raise
 from app.config import get_settings
 from app.models.knowledge import KnowledgeChunk, KnowledgeDoc
 from app.services.knowledge.knowledge_scope import KnowledgeScope, path_condition, scope_condition
 from app.services.platform.embedding_client import embed_text, embed_texts
+from app.services.platform.sql_util import escape_like
 from app.vector_store import (
     KNOWLEDGE_NAMESPACE,
     get_vector_store,
@@ -249,7 +251,7 @@ async def list_docs(
     if builtin is not None:
         filters.append(_source_condition(builtin))
     if q is not None:
-        pattern = f"%{_escape_like(q)}%"
+        pattern = f"%{escape_like(q)}%"
         filters.append(
             or_(
                 KnowledgeDoc.title.ilike(pattern, escape="\\"),
@@ -330,11 +332,6 @@ async def doc_list_stats(db: AsyncSession, doc_ids: list[str]) -> dict[str, dict
     return stats
 
 
-def _escape_like(value: str) -> str:
-    """转义 LIKE 通配符；不转义会让用户输入的 % 变成全表匹配。"""
-
-    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-
 
 def _tag_condition(tag: str):
     """标签包含过滤：PG 走 JSONB containment；SQLite 走 json_each 展开匹配。"""
@@ -358,10 +355,7 @@ def _content_byte_length():
 
 
 async def get_doc(db: AsyncSession, doc_id: str) -> KnowledgeDoc:
-    doc = await db.get(KnowledgeDoc, doc_id)
-    if doc is None:
-        raise LookupError(f"文档不存在: {doc_id}")
-    return doc
+    return await get_or_raise(db, KnowledgeDoc, doc_id, label="文档")
 
 
 async def create_doc(
@@ -843,7 +837,7 @@ async def search_docs(
         .join(KnowledgeDoc, KnowledgeDoc.id == KnowledgeChunk.doc_id)
         .where(KnowledgeDoc.enabled.is_(True))
         # 与列表标题筛选同口径：% / _ / \ 是用户输入的字面量，不能变成 LIKE 通配
-        .where(KnowledgeChunk.content.ilike(f"%{_escape_like(query)}%", escape="\\"))
+        .where(KnowledgeChunk.content.ilike(f"%{escape_like(query)}%", escape="\\"))
         # 关键词分道没有相关性打分，固定按切块 id 排序保证排名可复现
         .order_by(KnowledgeChunk.id)
         .limit(pool)

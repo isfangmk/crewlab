@@ -11,7 +11,6 @@ from datetime import datetime, timezone
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.trigger import TriggerRule, TriggerRun
-from app.services.observability.audit_service import write_audit
 from app.services.workflow import workflow_runner
 
 logger = logging.getLogger(__name__)
@@ -93,20 +92,6 @@ async def fire_rule(
 
     rule.last_fired_at = datetime.now(timezone.utc)
     await db.commit()
-    await write_audit(
-        actor_user_id=actor_user_id,
-        action="trigger.fire",
-        resource_type="trigger",
-        resource_id=str(rule.id),
-        detail={
-            "name": rule.name,
-            "target_kind": rule.target_kind,
-            "attempt": attempt,
-            "status": run.status,
-            "ref_id": run.ref_id,
-            "error": run.error[:500],
-        },
-    )
     logger.info(
         "触发器完成 trigger_id=%s status=%s ref=%s error=%s",
         rule.id,

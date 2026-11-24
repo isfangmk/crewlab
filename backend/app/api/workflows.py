@@ -482,13 +482,6 @@ async def stop_run(
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     stopped = await run_control.request_stop(run_uid)
-    await write_audit(
-        actor_user_id=user.id,
-        action="workflow.run_stop",
-        resource_type="workflow_run",
-        resource_id=run_uid,
-        detail={"stopped": stopped},
-    )
     return {"stopped": stopped}
 
 
@@ -520,13 +513,6 @@ async def run_single_node(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     logger.info(
         "节点试跑 workflow=%s node=%s status=%s", workflow_id, node_id, result["status"]
-    )
-    await write_audit(
-        actor_user_id=user.id,
-        action="workflow.node_run",
-        resource_type="workflow",
-        resource_id=str(workflow_id),
-        detail={"node_id": node_id, "status": result["status"]},
     )
     return result
 
@@ -726,13 +712,6 @@ async def start_workflow_run(
         )
     except (ValueError, LookupError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    await write_audit(
-        actor_user_id=user.id,
-        action="workflow.run",
-        resource_type="workflow_run",
-        resource_id=run_uid,
-        detail={"workflow_id": workflow_id, "source": body.source},
-    )
     return {"run_uid": run_uid, "workflow_id": workflow_id}
 
 

@@ -18,6 +18,7 @@ from mcp import StdioServerParameters
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.common.lookup import get_or_raise
 from app.models.mcp import McpServer
 from app.services.mcp.mcp_catalog_toolset import parse_cached_tools
 
@@ -555,10 +556,7 @@ async def available_server_names(db: AsyncSession) -> set[str]:
 
 
 async def get_server(db: AsyncSession, server_id: int) -> McpServer:
-    row = await db.get(McpServer, server_id)
-    if row is None:
-        raise LookupError(f"MCP Server 不存在: {server_id}")
-    return row
+    return await get_or_raise(db, McpServer, server_id, label="MCP Server")
 
 
 @dataclass(frozen=True)

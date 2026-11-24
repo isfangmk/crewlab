@@ -1,9 +1,13 @@
+import { turnStatus } from '@/lib/turnStatus';
+import { useDebouncedEffect } from '@/lib/useDebouncedEffect';
 import { useAssistantPage } from '@/lib/assistantPage';
+import { hasCustomTime, isCustomIncomplete, resolveTimeRange, type TimePreset } from '@/lib/timeRange';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Archive,
   Box,
+  Clock,
   Download,
   MessageSquare,
   Paperclip,
@@ -47,6 +51,7 @@ import {
   FilterBar,
   FilterChip,
   FilterPill,
+  CustomTimeRange,
   Input,
   PageHeader,
   RowAction,
@@ -78,8 +83,6 @@ const PAGE_SIZE_OPTIONS = [20, 50, 100];
 // 阈值定在 40：低于它时摘要一行就是全部，折叠按钮只会增加噪声。
 const LONG_SESSION_MESSAGES = 40;
 
-type TimePreset = 'all' | 'today' | '7d' | '30d' | 'custom';
-
 const TIME_PRESET_LABELS: Record<Exclude<TimePreset, 'all'>, { zh: string; en: string }> = {
   today: { zh: '今天', en: 'Today' },
   '7d': { zh: '近 7 天', en: 'Last 7 days' },
@@ -90,58 +93,12 @@ const TIME_PRESET_LABELS: Record<Exclude<TimePreset, 'all'>, { zh: string; en: s
 /** 分页列表只开放时间列排序；其他列保持服务端默认顺序。 */
 const SORTABLE_IDS = new Set<SessionSortBy>(['updated_at', 'last_message_at']);
 
-/** 最近一回合状态 → 胶囊文案；未知状态不猜，直接不显示。 */
-const TURN_STATUS: Record<string, { tone: StatusTone; zh: string; en: string }> = {
-  ok: { tone: 'ok', zh: '正常', en: 'OK' },
-  running: { tone: 'info', zh: '进行中', en: 'Running' },
-  error: { tone: 'danger', zh: '失败', en: 'Failed' },
-  stopped: { tone: 'warn', zh: '已停止', en: 'Stopped' },
-};
 
 /** 列表里的 token 量级只用于扫读，精确值挂在 title 上。 */
 function formatTokens(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
   if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
   return String(n);
-}
-
-/** 把本地日界/datetime-local 转成 ISO，供 updated_from/to 查询。 */
-function toIso(date: Date): string {
-  return date.toISOString();
-}
-
-function startOfLocalDay(d = new Date()): Date {
-  const x = new Date(d);
-  x.setHours(0, 0, 0, 0);
-  return x;
-}
-
-function rangeForPreset(preset: TimePreset): { from?: string; to?: string } {
-  if (preset === 'all') return {};
-  const now = new Date();
-  if (preset === 'today') {
-    return { from: toIso(startOfLocalDay(now)), to: toIso(now) };
-  }
-  if (preset === '7d') {
-    const from = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-    return { from: toIso(from), to: toIso(now) };
-  }
-  if (preset === '30d') {
-    const from = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
-    return { from: toIso(from), to: toIso(now) };
-  }
-  return {};
-}
-
-function parseLocalDateTime(value: string): string {
-  if (value === '') {
-    throw new Error('自定义时间不能为空');
-  }
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) {
-    throw new Error(`非法时间: ${value}`);
-  }
-  return d.toISOString();
 }
 
 function sortingToApi(sorting: SortingState): {
@@ -291,26 +248,20 @@ export default function SessionsPage() {
     };
   }, []);
 
+  // 自定义时间未填全：不请求、提示补齐，避免「时间不能为空」误报。
+  const customIncomplete = isCustomIncomplete(timePreset, customFrom, customTo);
+
   const load = useCallback(async (silent = false) => {
     const current = reqSeq.next();
     if (silent) setRefreshing(true);
     else setLoading(true);
     try {
-      let updatedFrom: string | undefined;
-      let updatedTo: string | undefined;
-      if (timePreset === 'custom') {
-        if (customFrom === '' || customTo === '') {
-          throw new Error('自定义时间范围必须同时填写起止时间');
-        }
-        updatedFrom = parseLocalDateTime(customFrom);
-        updatedTo = parseLocalDateTime(customTo);
-        if (updatedFrom > updatedTo) {
-          throw new Error('开始时间不能晚于结束时间');
-        }
-      } else {
-        const range = rangeForPreset(timePreset);
-        updatedFrom = range.from;
-        updatedTo = range.to;
+      const range = resolveTimeRange(timePreset, customFrom, customTo, tr);
+      if (range === null) {
+        setItems([]);
+        setTotal(0);
+        setErr(null);
+        return;
       }
       const sort = sortingToApi(sorting);
       const res = await listSessions({
@@ -318,8 +269,8 @@ export default function SessionsPage() {
         include_archived: includeArchived,
         agent_id: agentId === '' ? undefined : agentId,
         model: modelFilter === '' ? undefined : modelFilter,
-        updated_from: updatedFrom,
-        updated_to: updatedTo,
+        updated_from: range.from,
+        updated_to: range.to,
         ...sort,
         limit: pageSize,
         offset: page * pageSize,
@@ -351,14 +302,9 @@ export default function SessionsPage() {
         setRefreshing(false);
       }
     }
-  }, [query, includeArchived, agentId, modelFilter, timePreset, customFrom, customTo, page, pageSize, sorting, reqSeq]);
+  }, [query, includeArchived, agentId, modelFilter, timePreset, customFrom, customTo, customIncomplete, page, pageSize, sorting, reqSeq, tr]);
 
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void load();
-    }, 250);
-    return () => window.clearTimeout(timer);
-  }, [load]);
+  useDebouncedEffect(() => void load(), [load]);
 
   // 消息正文搜索：与列表共享 250ms 防抖；关键词为空时清空，避免空 q 打到后端。
   useEffect(() => {
@@ -627,7 +573,9 @@ export default function SessionsPage() {
         enableSorting: false,
         cell: ({ row }) => {
           const session = row.original;
-          const status = session.last_turn_status ? TURN_STATUS[session.last_turn_status] : undefined;
+          const status = session.last_turn_status
+            ? turnStatus(session.last_turn_status, { ok: { zh: '正常' } })
+            : undefined;
           // 审批与澄清提问是两种待办，分开呈现，不混用「待审」
           const pending = session.pending_approvals ?? 0;
           const pendingInputs = session.pending_inputs ?? 0;
@@ -837,7 +785,7 @@ export default function SessionsPage() {
       const meta = TIME_PRESET_LABELS[timePreset];
       // 自定义范围回显实际起止时间，避免只看到「自定义」无法核对
       const timeLabel =
-        timePreset === 'custom' && (customFrom !== '' || customTo !== '')
+        hasCustomTime(timePreset, customFrom, customTo)
           ? tr(
               `时间：${formatDateTimeLocal(customFrom)} → ${formatDateTimeLocal(customTo)}`,
               `Time: ${formatDateTimeLocal(customFrom)} → ${formatDateTimeLocal(customTo)}`,
@@ -923,31 +871,13 @@ export default function SessionsPage() {
         footer={
           hasActiveFilters ? (
             <>
-              {timePreset === 'custom' ? (
-                <>
-                  <Input
-                    type="datetime-local"
-                    aria-label={tr('开始时间', 'Start')}
-                    value={customFrom}
-                    onChange={(e) => {
-                      resetFiltersToFirstPage();
-                      setCustomFrom(e.target.value);
-                    }}
-                    className="h-8 w-[12.5rem] text-[12px]"
-                  />
-                  <span aria-hidden className="text-[11px] text-zinc-600">→</span>
-                  <Input
-                    type="datetime-local"
-                    aria-label={tr('结束时间', 'End')}
-                    value={customTo}
-                    onChange={(e) => {
-                      resetFiltersToFirstPage();
-                      setCustomTo(e.target.value);
-                    }}
-                    className="h-8 w-[12.5rem] text-[12px]"
-                  />
-                </>
-              ) : null}
+              {timePreset === 'custom' && (
+                <CustomTimeRange
+                  from={customFrom} to={customTo}
+                  onFromChange={(v) => { resetFiltersToFirstPage(); setCustomFrom(v); }}
+                  onToChange={(v) => { resetFiltersToFirstPage(); setCustomTo(v); }}
+                />
+              )}
               {activeChips.map((chip) => (
                 <FilterChip key={chip.key} label={chip.label} onClear={chip.clear} />
               ))}
@@ -1096,7 +1026,12 @@ export default function SessionsPage() {
           </div>
         )}
         <div className="flex min-h-0 flex-1 flex-col">
-          {loading ? (
+          {customIncomplete ? (
+            <EmptyStateCard
+              icon={Clock}
+              title={tr('填写完整的提交时间范围后加载', 'Fill in the full created time range to load')}
+            />
+          ) : loading ? (
             <div className="flex h-40 items-center justify-center text-[11px] text-zinc-500">
               {tr('加载中…', 'Loading…')}
             </div>

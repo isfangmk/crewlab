@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from app.adk_runtime.headless import HEADLESS_SESSION_ID_KEY
-from app.adk_runtime.workflow_node_impl import SANDBOX_RESULT_MARKER
+from app.adk_runtime.workflow_node_impl import SANDBOX_RESULT_MARKER, parse_envelope
 from app.services.sandbox import sandbox_service
 
 # 产出物上限：模型生成的代码不可信，base64 文件与图表 JSON 都可能在宿主内存里膨胀
@@ -116,23 +116,6 @@ def _build_chat_script(code: str) -> str:
     return _SCRIPT_HEAD + repr(code) + _SCRIPT_MID + repr(SANDBOX_RESULT_MARKER) + _SCRIPT_TAIL
 
 
-def _parse_chat_payload(stdout: str) -> dict[str, Any]:
-    """从 stdout 取信封；缺失视为脚本未跑完，显式失败。"""
-
-    for line in reversed(stdout.splitlines()):
-        stripped = line.strip()
-        if not stripped.startswith(SANDBOX_RESULT_MARKER):
-            continue
-        raw = stripped[len(SANDBOX_RESULT_MARKER) :]
-        try:
-            payload = json.loads(raw)
-        except json.JSONDecodeError as exc:
-            raise RuntimeError(f"解释器结果解析失败: {exc}") from exc
-        if not isinstance(payload, dict):
-            raise RuntimeError("解释器结果格式非法：不是对象")
-        return payload
-    raise RuntimeError("解释器没有返回结果信封（脚本可能被强制终止）")
-
 
 def validate_artifacts(artifacts: list[dict[str, Any]]) -> None:
     """校验产出物数量、类型与体积；超限显式失败，不静默丢弃。
@@ -222,7 +205,7 @@ async def run_python(
         ),
     )
 
-    payload = _parse_chat_payload(result.stdout)
+    payload = parse_envelope(result.stdout, label="解释器", missing_hint="脚本可能被强制终止")
     error = payload.get("error", "")
     artifacts = payload.get("artifacts", [])
     if not isinstance(artifacts, list):

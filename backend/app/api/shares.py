@@ -23,15 +23,10 @@ from app.models.share import ShareToken
 from app.models.user import User
 from app.services.observability.audit_service import write_audit
 from app.services.platform.auth_service import AuthUser
+from app.services.platform.sql_util import escape_like
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["shares"])
-
-
-def _escape_like(value: str) -> str:
-    """转义 LIKE 通配符；不转义会让用户输入的 % 变成全表匹配。"""
-
-    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def _iso(dt: datetime) -> str:
@@ -66,7 +61,7 @@ async def list_shares(
         )
         if keyword != "":
             stmt = stmt.where(
-                ChatSession.title.ilike(f"%{_escape_like(keyword)}%", escape="\\")
+                ChatSession.title.ilike(f"%{escape_like(keyword)}%", escape="\\")
             )
         if status == "active":
             stmt = stmt.where(ShareToken.expires_at > now)
@@ -93,7 +88,7 @@ async def list_shares(
         )
         if keyword != "":
             stmt = stmt.where(
-                EvalRun.dataset_name.ilike(f"%{_escape_like(keyword)}%", escape="\\")
+                EvalRun.dataset_name.ilike(f"%{escape_like(keyword)}%", escape="\\")
             )
         if status == "active":
             stmt = stmt.where(EvalShareToken.expires_at > now)

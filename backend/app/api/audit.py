@@ -17,7 +17,6 @@ from app.api.deps import require_admin
 from app.db import get_db
 from app.models.audit import AuditLog
 from app.models.user import User
-from app.services.observability.audit_service import write_audit
 from app.services.observability.redaction import redact_value
 from app.services.platform.auth_service import AuthUser
 
@@ -218,23 +217,6 @@ async def export_audit(
         )
     # 带 BOM：Windows 版 Excel 直接双击不会把中文显示成乱码。
     body = "\ufeff" + buf.getvalue()
-    # 导出本身就是把审计数据带出系统，必须自己也被审计。
-    await write_audit(
-        actor_user_id=user.id,
-        action="audit.export",
-        resource_type="audit",
-        detail={
-            "rows": len(rows),
-            "filters": {
-                "action": action,
-                "resource_type": resource_type,
-                "resource_id": resource_id,
-                "actor_user_id": actor_user_id,
-                "created_from": None if created_from is None else created_from.isoformat(),
-                "created_to": None if created_to is None else created_to.isoformat(),
-            },
-        },
-    )
     return Response(
         content=body.encode("utf-8"),
         media_type="text/csv; charset=utf-8",

@@ -15,6 +15,7 @@ from typing import Any
 from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.common.lookup import get_or_raise
 from app.models.artifact import Artifact
 from app.tools.code_interpreter import take_pending, validate_artifacts
 
@@ -142,10 +143,7 @@ async def list_by_session(db: AsyncSession, session_id: str) -> list[Artifact]:
 async def get_artifact(db: AsyncSession, artifact_id: str) -> Artifact:
     """取单个产出物；不存在显式失败。"""
 
-    row = await db.get(Artifact, artifact_id)
-    if row is None:
-        raise LookupError(f"Artifact 不存在: {artifact_id}")
-    return row
+    return await get_or_raise(db, Artifact, artifact_id, label="Artifact")
 
 
 def get_bytes(row: Artifact) -> tuple[bytes, str, str]:

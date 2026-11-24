@@ -13,6 +13,7 @@ from typing import Any
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.common.lookup import get_or_raise
 from app.models.sandbox import SandboxExecution
 
 logger = logging.getLogger(__name__)
@@ -141,10 +142,7 @@ async def list_executions(
 
 
 async def get_execution(db: AsyncSession, execution_id: str) -> SandboxExecution:
-    row = await db.get(SandboxExecution, execution_id)
-    if row is None:
-        raise LookupError(f"沙盒执行记录不存在: {execution_id}")
-    return row
+    return await get_or_raise(db, SandboxExecution, execution_id, label="沙盒执行记录")
 
 
 async def summarize(db: AsyncSession) -> dict[str, Any]:

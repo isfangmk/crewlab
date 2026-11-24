@@ -7,7 +7,7 @@ import { Modal } from '@/components/Modal';
 import { Hint } from '@/components/ui/Tooltip';
 import { errorText } from '@/lib/errors';
 import { fullDateTime } from '@/lib/format';
-import { compareNullableTime } from '@/lib/sort';
+import { useClientList } from '@/lib/useClientList';
 import { useI18n } from '@/i18n/locale';
 import { usePermissions } from '@/store/me';
 import { getWorkflow, listWorkflows, type WorkflowVariable } from '@/api/workflows';
@@ -87,21 +87,11 @@ export default function TriggersPage() {
       });
   }, []);
 
-  const filtered = (items ?? []).filter((t) => {
-    const q = query.trim().toLowerCase();
-    if (!q) return true;
-    return t.name.toLowerCase().includes(q);
+  const { filtered, paged, pageCount, safePage } = useClientList({
+    items, query, sortDir, page, pageSize,
+    searchFields: (row) => [row.name],
+    sortTime: (row) => row.last_fired_at,
   });
-  const sorted = useMemo(
-    () =>
-      [...filtered].sort((a, b) =>
-        compareNullableTime(a.last_fired_at, b.last_fired_at, sortDir),
-      ),
-    [filtered, sortDir],
-  );
-  const pageCount = Math.max(1, Math.ceil(sorted.length / pageSize));
-  const safePage = Math.min(page, pageCount - 1);
-  const paged = sorted.slice(safePage * pageSize, (safePage + 1) * pageSize);
 
   const refreshRuns = useCallback(async (rule: TriggerRuleItem) => {
     const r = await listTriggerRuns(rule.id);

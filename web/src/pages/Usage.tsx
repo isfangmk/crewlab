@@ -24,6 +24,7 @@ import {
   Button,
   COL,
   Chip,
+  CustomTimeRange,
   EmptyStateCard,
   ErrorBanner,
   FilterBar,
@@ -40,18 +41,14 @@ import {
 import { ChartCanvas, CHART_HEIGHT_CLASS } from '@/components/ChartCanvas';
 import { getUsageSummary, type UsageRow, type UsageSummary } from '@/api/usage';
 import { setSetting } from '@/api/settings';
-import { rangeForPreset, type TimePreset } from '@/lib/timeRange';
-import { formatNumber } from '@/lib/format';
+import { isCustomIncomplete, resolveTimeRange, type TimePreset } from '@/lib/timeRange';
+import { formatDurationMs, formatNumber } from '@/lib/format';
 import { useI18n } from '@/i18n/locale';
 import { errorText } from '@/lib/errors';
 
 // 成本列口径：null = 有未计价回合，给「—」而不是半真合计
 function formatCost(row: { cost: number | null }): string {
   return row.cost === null ? '—' : row.cost.toFixed(2);
-}
-
-function formatDuration(ms: number | null): string {
-  return ms === null ? '—' : `${(ms / 1000).toFixed(1)}s`;
 }
 
 // 软限额超限提示条：警告语义（不是错误），提醒但不拦截
@@ -136,6 +133,8 @@ export default function UsagePage() {
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   const [preset, setPreset] = useState<TimePreset>('30d');
+  const [customFrom, setCustomFrom] = useState('');
+  const [customTo, setCustomTo] = useState('');
   const [model, setModel] = useState('');
   const [agent, setAgent] = useState('');
   const [channel, setChannel] = useState('');
@@ -144,11 +143,20 @@ export default function UsagePage() {
   const [limitSaved, setLimitSaved] = useState(true);
   const [savingLimit, setSavingLimit] = useState(false);
 
+  // 自定义时间只填了一边时不发请求：先提示补齐，避免拿「全部时间」冒充自定义结果。
+  const customIncomplete = isCustomIncomplete(preset, customFrom, customTo);
+
   const fetchSummary = useCallback(async () => {
+    const range = resolveTimeRange(preset, customFrom, customTo, tr);
+    if (range === null) {
+      setSummary(null);
+      setErr(null);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setErr(null);
     try {
-      const range = rangeForPreset(preset);
       const res = await getUsageSummary({
         started_from: range.from,
         started_to: range.to,
@@ -164,7 +172,7 @@ export default function UsagePage() {
     } finally {
       setLoading(false);
     }
-  }, [preset, model, agent, channel]);
+  }, [preset, customFrom, customTo, model, agent, channel, tr]);
 
   useEffect(() => {
     void fetchSummary();
@@ -274,7 +282,11 @@ export default function UsagePage() {
         <FilterPill
           label={tr('时间范围', 'Range')}
           active={preset !== 'all'}
-          onClear={() => setPreset('all')}
+          onClear={() => {
+            setPreset('all');
+            setCustomFrom('');
+            setCustomTo('');
+          }}
           width="w-[7.5rem]"
         >
           <Select
@@ -286,11 +298,21 @@ export default function UsagePage() {
               { value: '7d', label: tr('近 7 天', 'Last 7 days') },
               { value: '30d', label: tr('近 30 天', 'Last 30 days') },
               { value: 'all', label: tr('全部', 'All') },
+              { value: 'custom', label: tr('自定义范围', 'Custom range') },
             ]}
             variant="ghost"
             className="h-7 min-w-0 border-0 bg-transparent px-0 text-[12px] shadow-none"
           />
         </FilterPill>
+        {preset === 'custom' && (
+          <CustomTimeRange
+            label={tr('提交时间', 'Created')}
+            from={customFrom}
+            to={customTo}
+            onFromChange={setCustomFrom}
+            onToChange={setCustomTo}
+          />
+        )}
         <FilterPill
           label={tr('模型', 'Model')}
           active={model !== ''}
@@ -399,7 +421,7 @@ export default function UsagePage() {
                 <MetricCard
                   icon={Timer}
                   label={tr('平均耗时', 'Avg duration')}
-                  value={formatDuration(stats.duration_avg_ms)}
+                  value={formatDurationMs(stats.duration_avg_ms, { empty: '—' })}
                 />
               </div>
 
@@ -427,6 +449,11 @@ export default function UsagePage() {
               </div>
             </>
           )
+        ) : customIncomplete ? (
+          <EmptyStateCard
+            icon={Hash}
+            title={tr('填写完整的提交时间范围后加载', 'Fill in the full created time range to load')}
+          />
         ) : loading ? (
           <div className="text-[11.5px] text-zinc-500">{tr('加载中…', 'Loading…')}</div>
         ) : null}

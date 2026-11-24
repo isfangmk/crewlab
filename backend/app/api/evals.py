@@ -414,20 +414,6 @@ async def start_run(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     eval_runner.start_run(run.run_uid)
-    await write_audit(
-        actor_user_id=user.id,
-        action="eval.run",
-        resource_type="eval_run",
-        resource_id=run.run_uid,
-        detail={
-            "dataset_id": run.dataset_id,
-            "dataset_name": run.dataset_name,
-            "agent_id": run.agent_id,
-            "provider": run.provider,
-            "model": run.model,
-            "total_cases": run.total_cases,
-        },
-    )
     return eval_service.run_to_wire(run)
 
 
@@ -662,13 +648,6 @@ async def export_run(
         detail = await eval_service.get_run_detail(db, run_uid)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    await write_audit(
-        actor_user_id=user.id,
-        action="eval.export",
-        resource_type="eval_run",
-        resource_id=run_uid,
-        detail={"format": format},
-    )
     # 导出内容按统一脱敏规则处理，避免把密钥类字段带出系统
     run_meta = {key: value for key, value in detail.items() if key != "results"}
     results = [redact_value(item) for item in detail["results"]]
