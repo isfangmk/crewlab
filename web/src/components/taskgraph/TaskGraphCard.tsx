@@ -14,7 +14,7 @@ import {
   type TaskGraphNode,
   type TaskGraphStreamEvent,
 } from '@/api/taskGraph';
-import { relaySummaryDelta, requestChatRefetch } from '@/lib/chatLiveBus';
+import { CHAT_LIVE_EVENT, relaySummaryDelta, requestChatRefetch, type ChatLiveDetail } from '@/lib/chatLiveBus';
 import { useExecLock } from '@/lib/useExecLock';
 import { fmtAgo, fmtDuration, useTicker } from '@/lib/runTimer';
 import { GRAPH_STATUS_META } from '@/lib/taskGraphStatus';
@@ -86,6 +86,20 @@ export function TaskGraphCard({
   useEffect(() => {
     void loadWire();
   }, [loadWire]);
+
+  // 对话改草稿（update_task_graph / propose+apply）后通知总线发 graph_updated；
+  // 草稿态不订阅 SSE，卡片必须自己重拉，否则一直显示首次快照。
+  useEffect(() => {
+    if (!graphUid) return;
+    const onLive = (e: Event) => {
+      const detail = (e as CustomEvent<ChatLiveDetail>).detail;
+      if (detail?.type === 'graph_updated' && detail.graphUid === graphUid) {
+        void loadWire();
+      }
+    };
+    window.addEventListener(CHAT_LIVE_EVENT, onLive);
+    return () => window.removeEventListener(CHAT_LIVE_EVENT, onLive);
+  }, [graphUid, loadWire]);
 
   useEffect(() => {
     if (!graphUid || !active || pending) return;

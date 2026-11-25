@@ -1,6 +1,6 @@
 // 任务图卡：草稿确认、拓扑渲染、状态展示。API/SSE 打桩，交互与渲染全真。
 
-import { render, screen } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -85,5 +85,25 @@ describe('TaskGraphCard', () => {
     const btn = await screen.findByRole('button', { name: /开始执行|Run/ });
     await user.click(btn);
     expect(confirmGraph).toHaveBeenCalledWith('g-1');
+  });
+
+  it('graph_updated 命中本图时重拉快照，别的图不触发', async () => {
+    const { CHAT_LIVE_EVENT } = await import('@/lib/chatLiveBus');
+    render(<TaskGraphCard call={call} />);
+    await waitFor(() => expect(getTaskGraphDetail).toHaveBeenCalledTimes(1));
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent(CHAT_LIVE_EVENT, {
+        detail: { type: 'graph_updated', graphUid: 'g-other' },
+      }));
+    });
+    expect(getTaskGraphDetail).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent(CHAT_LIVE_EVENT, {
+        detail: { type: 'graph_updated', graphUid: 'g-1' },
+      }));
+    });
+    await waitFor(() => expect(getTaskGraphDetail).toHaveBeenCalledTimes(2));
   });
 });
