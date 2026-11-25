@@ -12,21 +12,38 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 
 
-async def create_test_schema(conn) -> None:
-    """测试独立 SQLite 库建表：create_all 后补种子租户，满足 tenant_id 外键。
+async def with_isolated_tenant(fn):
+    """在一次性独立租户里跑测试体，隔离真 PG 业务库的存量数据。
 
-    所有 TenantScopedMixin 表的 tenant_id 都引用 tenants(id)；独立测试库没有
-    lifespan 的 bootstrap，必须显式插入 id=1，否则写入业务表触发 FK 失败。
+    写入的租户行与业务行都由 _cleanup_test_data 快照夹具统一删除；不碰真实数据。
+    返回测试体的结果。
     """
 
-    from sqlalchemy import text
-    from app.models import Base
+    import uuid
 
-    await conn.run_sync(Base.metadata.create_all)
-    await conn.execute(text(
-        "INSERT OR IGNORE INTO tenants (id, name, slug, status) "
-        "VALUES (1, '测试租户', 'default', 'active')"
-    ))
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from app.config import get_settings
+    from app.db import create_db_engine
+    from app.models.tenant import Tenant
+    from app.request_context import set_tenant_id, tenant_id_var
+
+    engine = create_db_engine(get_settings().database_url)
+    sm = async_sessionmaker(engine, expire_on_commit=False)
+    try:
+        suffix = uuid.uuid4().hex[:8]
+        tenant_id = 9_000_000 + int(uuid.uuid4().hex[:6], 16) % 1_000_000
+        async with sm() as db:
+            db.add(Tenant(id=tenant_id, name=f"test-{suffix}", slug=f"test-{suffix}"))
+            await db.commit()
+        token = set_tenant_id(tenant_id)
+        try:
+            async with sm() as db:
+                return await fn(db)
+        finally:
+            tenant_id_var.reset(token)
+    finally:
+        await engine.dispose()
 
 
 async def default_llm() -> tuple[str, str]:

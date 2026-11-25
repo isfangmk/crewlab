@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import JSON, Boolean, ForeignKey, Integer, String, Text, func, text
+from sqlalchemy import Boolean, ForeignKey, Integer, LargeBinary, String, Text, func, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -18,8 +18,8 @@ from app.models.base import AwareDateTime, Base, TenantScopedMixin
 if TYPE_CHECKING:
     from app.models.knowledge_source import KnowledgeSource
 
-# PG 用 JSONB 支持 containment 过滤；SQLite 用 JSON 文本（过滤走 json_each）
-TagsJSON = JSON().with_variant(JSONB(), "postgresql")
+# JSONB 支持 containment 过滤（tags 数组按元素筛选）
+TagsJSON = JSONB
 
 
 class KnowledgeDoc(TenantScopedMixin, Base):
@@ -41,6 +41,8 @@ class KnowledgeDoc(TenantScopedMixin, Base):
     source_filename: Mapped[str | None] = mapped_column(String(512), nullable=True)
     source_mime: Mapped[str | None] = mapped_column(String(128), nullable=True)
     source_bytes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # 上传原件字节直接入库：与文档行同事务，多实例下不再依赖本地文件系统
+    source_data: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     # 检索命中累计：运营侧判断哪些文档真被用到；一次检索对同一文档只计 1 次
     hit_count: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default=text("0")
@@ -81,7 +83,6 @@ class KnowledgeChunk(TenantScopedMixin, Base):
     __tablename__ = "knowledge_chunks"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    __table_args__ = {"sqlite_autoincrement": True}
     doc_id: Mapped[str] = mapped_column(
         String(36),
         ForeignKey("knowledge_docs.id", ondelete="CASCADE"),

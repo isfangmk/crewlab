@@ -1,4 +1,4 @@
-"""向量存储抽象层：与业务数据库分离，按配置切换实现。
+"""向量存储抽象层：与业务数据库分离，可切换实现。
 
 契约（所有实现必须一致）：
   - 向量按 (namespace, ref_id) 二元组寻址，ref_id 是字符串键
@@ -8,21 +8,17 @@
 
 实现：
   - pgvector：复用业务 PostgreSQL 库建 vector_items 向量表
-  - sqlite：独立 SQLite 向量文件（VECTOR_SQLITE_PATH），应用侧余弦检索，
-    适合无 PG 的开发环境与中小规模
   - 后续接专用向量库（Milvus / Qdrant 等）时按本协议新增实现即可
 
 选择由 VECTOR_BACKEND 控制：
-  - auto    = 按 DATABASE_URL 推导（PG → pgvector，SQLite → sqlite 向量文件）
+  - auto    = pgvector（业务库即 PG）
   - pgvector= 用业务 PG 库存向量（要求 DATABASE_URL 是 postgresql）
-  - sqlite  = 用独立 SQLite 向量文件
   - none    = 显式停用：依赖向量的操作（知识库切块、语义检索）全部显式失败
 """
 
 from __future__ import annotations
 
 import logging
-import math
 from typing import NoReturn, Protocol, runtime_checkable
 
 from app.config import get_settings
@@ -87,23 +83,6 @@ class VectorStore(Protocol):
         raise NotImplementedError
 
 
-def cosine_similarity(a: list[float], b: list[float]) -> float:
-    """纯 Python 余弦相似度；维度不符显式失败（无索引实现共用）。"""
-
-    if len(a) != len(b):
-        raise ValueError(f"向量维度不一致 a={len(a)} b={len(b)}")
-    dot = 0.0
-    na = 0.0
-    nb = 0.0
-    for x, y in zip(a, b, strict=True):
-        dot += x * y
-        na += x * x
-        nb += y * y
-    if na <= 0.0 or nb <= 0.0:
-        return 0.0
-    return dot / (math.sqrt(na) * math.sqrt(nb))
-
-
 def raise_vector_store_unavailable() -> NoReturn:
     """向量存储未启用时的统一显式失败入口。"""
 
@@ -161,16 +140,8 @@ def build_vector_store() -> VectorStore | None:
     settings = get_settings()
     backend = settings.vector_backend
     if backend == "auto":
-        # 按 URL 协议推导；未知协议显式报错，而不是错推成某个实现
-        if settings.database_url.startswith("postgresql"):
-            backend = "pgvector"
-        elif settings.database_url.startswith("sqlite"):
-            backend = "sqlite"
-        else:
-            raise ValueError(
-                f"无法按 DATABASE_URL 推导向量后端: {settings.database_url}；"
-                "请显式配置 VECTOR_BACKEND"
-            )
+        # 业务库只可能是 PG，auto 即 pgvector
+        backend = "pgvector"
     if backend == "none":
         logger.warning("向量存储已停用 VECTOR_BACKEND=none")
         return None
@@ -183,10 +154,6 @@ def build_vector_store() -> VectorStore | None:
         from app.vector_store.pgvector_backend import PgVectorStore
 
         return PgVectorStore()
-    if backend == "sqlite":
-        from app.vector_store.sqlite_backend import SqliteVectorStore
-
-        return SqliteVectorStore(settings.vector_sqlite_path)
     raise ValueError(f"VECTOR_BACKEND 取值无效: {settings.vector_backend}")
 
 

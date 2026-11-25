@@ -152,7 +152,7 @@ async def test_run_python_failure_recorded_in_sandbox_executions() -> None:
     from sqlalchemy import select
 
     await run_python("print('ok')", tool_context=None)
-    # 真业务库查询，不硬编码 SQLite 路径（业务库已切 PostgreSQL）
+    # 真业务库查询，不硬编码库路径
     async with SessionLocal() as db:
         row = (
             await db.execute(

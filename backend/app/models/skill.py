@@ -26,7 +26,6 @@ class UserSkill(TenantScopedMixin, Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     __table_args__ = (
         UniqueConstraint("tenant_id", "key", name="uq_userskill_tenant_key"),
-        {"sqlite_autoincrement": True},
     )
 
     key: Mapped[str] = mapped_column(String(64), nullable=False)

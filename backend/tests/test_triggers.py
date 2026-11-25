@@ -257,7 +257,7 @@ async def test_agent_trigger_session_created(env: dict[str, str], api_base: str)
 
 
 async def test_cron_next_fire_is_timezone_aware(env: dict[str, str], api_base: str) -> None:
-    """SQLite 读回的 next_fire_at 必须补上 UTC 时区，否则调度器与 now 比较会抛错。"""
+    """读回的 next_fire_at 必须补上 UTC 时区，否则调度器与 now 比较会抛错。"""
 
     from sqlalchemy import select
 

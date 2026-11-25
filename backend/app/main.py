@@ -148,8 +148,7 @@ async def lifespan(_app: FastAPI):
     await start_stop_listener()
 
     async with engine.begin() as conn:
-        if engine.dialect.name == "postgresql":
-            await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+        await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
         await conn.run_sync(Base.metadata.create_all)
 
     # 多租户：全空库时建 id=1 默认租户，供启动期 seed 与请求上下文使用。

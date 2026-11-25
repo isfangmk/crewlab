@@ -27,11 +27,9 @@ async def _cleanup(ids: list[str]) -> None:
                 continue
 
 
-async def test_memory_remember_and_recall(monkeypatch, tmp_path) -> None:
+async def test_memory_remember_and_recall() -> None:
     """真实嵌入写入后，同义 query 能召回；作用域过滤生效；删除后不再命中。"""
 
-    monkeypatch.setenv("KNOWLEDGE_UPLOAD_DIR", str(tmp_path))
-    get_settings.cache_clear()
     created: list[str] = []
     try:
         async with SessionLocal() as db:
@@ -83,11 +81,9 @@ async def test_memory_reject_empty_and_too_long() -> None:
             )
 
 
-async def test_memory_forget_removes_vector(monkeypatch, tmp_path) -> None:
+async def test_memory_forget_removes_vector() -> None:
     """删除记忆后同一 query 不再召回。"""
 
-    monkeypatch.setenv("KNOWLEDGE_UPLOAD_DIR", str(tmp_path))
-    get_settings.cache_clear()
     item_id = ""
     try:
         async with SessionLocal() as db:
@@ -116,11 +112,9 @@ async def test_memory_forget_removes_vector(monkeypatch, tmp_path) -> None:
         get_settings.cache_clear()
 
 
-async def test_memory_update_content_rewrites_and_reembeds(monkeypatch, tmp_path) -> None:
+async def test_memory_update_content_rewrites_and_reembeds() -> None:
     """改正文后：内容整体替换，旧文本不再召回、新文本可召回；空/超长显式失败。"""
 
-    monkeypatch.setenv("KNOWLEDGE_UPLOAD_DIR", str(tmp_path))
-    get_settings.cache_clear()
     created: list[str] = []
     try:
         async with SessionLocal() as db:
@@ -156,13 +150,11 @@ async def test_memory_update_content_rewrites_and_reembeds(monkeypatch, tmp_path
         get_settings.cache_clear()
 
 
-async def test_memory_tools_update_delete_with_scope(monkeypatch, tmp_path) -> None:
+async def test_memory_tools_update_delete_with_scope() -> None:
     """新工具：改正文/删除生效，无上下文容错，跨助理记忆被拒绝。"""
 
     from app.tools.memory import delete_memory, update_memory
 
-    monkeypatch.setenv("KNOWLEDGE_UPLOAD_DIR", str(tmp_path))
-    get_settings.cache_clear()
     created: list[str] = []
     session_id = str(uuid.uuid4())
     try:
@@ -235,11 +227,9 @@ async def test_memory_tools_update_delete_with_scope(monkeypatch, tmp_path) -> N
         get_settings.cache_clear()
 
 
-async def test_memory_list_search_pagination_and_toggle(monkeypatch, tmp_path) -> None:
+async def test_memory_list_search_pagination_and_toggle() -> None:
     """管理列表：关键字命中、服务端分页、启停状态可切换。"""
 
-    monkeypatch.setenv("KNOWLEDGE_UPLOAD_DIR", str(tmp_path))
-    get_settings.cache_clear()
     tag = f"mem-list-{uuid.uuid4().hex[:8]}"
     created: list[str] = []
     try:
@@ -336,11 +326,9 @@ async def test_memory_api_filters_and_toggle(env: dict[str, str], api_base: str)
         await _cleanup(seeded)
 
 
-async def test_memory_hint_injects_enabled_scoped_items(monkeypatch, tmp_path) -> None:
+async def test_memory_hint_injects_enabled_scoped_items() -> None:
     """人设记忆段：启用 +（全局 ∪ 本助理）按最近取；禁用与纯他助理不进。"""
 
-    monkeypatch.setenv("KNOWLEDGE_UPLOAD_DIR", str(tmp_path))
-    get_settings.cache_clear()
     created: list[str] = []
     try:
         async with SessionLocal() as db:

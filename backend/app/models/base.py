@@ -35,11 +35,11 @@ class TenantScopedMixin:
 
 
 class AwareDateTime(types.TypeDecorator):
-    """跨方言 DateTime(timezone=True)。
+    """DateTime(timezone=True) 的时区归一化。
 
-    PG(asyncpg) 读回带时区的 datetime，SQLite 读回 naive；
-    统一在读取时补 UTC，业务代码始终拿到 aware 值，混比不再抛 TypeError。
-    写入口径不变：SQLite 落 UTC 墙钟时间，func.now() 落 CURRENT_TIMESTAMP（UTC）。
+    PG(asyncpg) 读回带时区的 datetime；读取时仍补一次 UTC，保证业务代码
+    始终拿到 aware 值（驱动未带时区时也不炸），混比不再抛 TypeError。
+    写入口径不变：func.now() 落 CURRENT_TIMESTAMP（UTC）。
     """
 
     impl = DateTime(timezone=True)

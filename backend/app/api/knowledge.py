@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-from uuid import uuid4
 
 from fastapi import (
     APIRouter,
@@ -17,7 +16,7 @@ from fastapi import (
     Query,
     UploadFile,
 )
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import require_auth, require_not_viewer
@@ -115,25 +114,23 @@ async def download_doc_source(
     doc_id: str = Path(description="要下载原件的文档 id（仅 upload 来源有原件）"),
     db: AsyncSession = Depends(get_db),
     _user: str = Depends(require_auth),
-) -> FileResponse:
-    """下载上传原件；只有 upload 来源的文档有源文件。"""
+) -> Response:
+    """下载上传原件；只有 upload 来源的文档有原件。字节直接随文档行入库。"""
 
     try:
         doc = await knowledge_service.get_doc(db, doc_id)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    if doc.source_filename is None:
-        raise HTTPException(status_code=404, detail="该文档没有源文件（仅上传文档提供下载）")
-    try:
-        path = knowledge_service.source_file_path(doc_id, doc.source_filename)
-    except ValueError as exc:
-        raise HTTPException(status_code=404, detail="源文件不可用") from exc
-    if not path.is_file():
-        raise HTTPException(status_code=404, detail="源文件已丢失")
-    return FileResponse(
-        path,
+    if doc.source_filename is None or doc.source_data is None:
+        raise HTTPException(status_code=404, detail="该文档没有源文件")
+    # 文件名可能含非 ASCII，用 RFC 5987 编码
+    from urllib.parse import quote
+
+    encoded = quote(doc.source_filename)
+    return Response(
+        content=doc.source_data,
         media_type=doc.source_mime or "application/octet-stream",
-        filename=doc.source_filename,
+        headers={"Content-Disposition": f"attachment; filename*=utf-8''{encoded}"},
     )
 
 
@@ -328,12 +325,7 @@ async def upload_doc(
     if tags is not None:
         tag_list = [t.strip() for t in tags.replace("，", ",").split(",") if t.strip()]
 
-    # 原件先落盘再入库（文档 id 预生成）；入库失败删原件，避免孤儿文件
-    doc_id = str(uuid4())
-    try:
-        knowledge_service.save_source_file(doc_id=doc_id, filename=filename, raw=raw)
-    except OSError as exc:
-        raise HTTPException(status_code=500, detail=f"保存原件失败: {exc}") from exc
+    # 原件字节随文档行一起写库；嵌入失败时事务回滚，不留孤儿原件
     try:
         doc = await knowledge_service.create_doc(
             db,
@@ -347,13 +339,11 @@ async def upload_doc(
             source_filename=filename,
             source_mime=file.content_type,
             source_bytes=len(raw),
-            doc_id=doc_id,
+            source_data=raw,
         )
     except (EmbeddingServiceUnavailable, VectorStoreUnavailable) as exc:
-        knowledge_service.delete_source_file(doc_id=doc_id, filename=filename)
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except (ValueError, TypeError, RuntimeError) as exc:
-        knowledge_service.delete_source_file(doc_id=doc_id, filename=filename)
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     logger.info("上传文档 doc_id=%s filename=%s", doc.id, filename)
     await write_audit(

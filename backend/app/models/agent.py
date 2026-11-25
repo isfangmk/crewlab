@@ -18,7 +18,6 @@ class UserAgent(TenantScopedMixin, Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     __table_args__ = (
         UniqueConstraint("tenant_id", "name", name="uq_useragent_tenant_name"),
-        {"sqlite_autoincrement": True},
     )
 
     # name 是助理唯一标识；display_name 是面向用户的显示名称

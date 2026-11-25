@@ -25,17 +25,12 @@ class Settings(BaseSettings):
     # Redis 强依赖：事件总线、对话流多订阅者续接、分布式锁与共享状态统一走它。
     # 不设默认值：缺项即启动失败，禁止进程内回退（与全局"强依赖"口径一致）。
     redis_url: str = Field(alias="REDIS_URL")
-    # 向量存储与业务数据库分离，可独立切换实现：
-    #   auto    = 按 DATABASE_URL 推导（PG → pgvector，SQLite → sqlite 向量文件）
-    #   pgvector= 复用业务 PG 库建 pgvector 向量表（要求 DATABASE_URL 是 postgresql）
-    #   sqlite  = 独立 SQLite 向量文件（路径见 VECTOR_SQLITE_PATH），应用侧余弦
+    # 向量存储与业务数据库分离，可切换实现：
+    #   auto    = pgvector（业务库即 PG）
+    #   pgvector= 复用业务 PG 库建 pgvector 向量表
     #   none    = 显式停用：依赖向量的操作全部显式失败
     # 后续接专用向量库（Milvus / Qdrant 等）时在 app.vector_store 新增实现
     vector_backend: str = Field(alias="VECTOR_BACKEND", default="auto")
-    # sqlite 向量库文件路径；与业务库分开，便于单独备份/迁移
-    vector_sqlite_path: str = Field(
-        alias="VECTOR_SQLITE_PATH", default="./data/vectors.db"
-    )
     # bootstrap 首个管理员的登录邮箱；密码用 AUTH_TOKEN
     auth_admin_email: str = Field(alias="AUTH_ADMIN_EMAIL")
     auth_token: str = Field(alias="AUTH_TOKEN")
@@ -68,10 +63,6 @@ class Settings(BaseSettings):
     embedding_dim: int = Field(alias="EMBEDDING_DIM")
     # 嵌入服务鉴权密钥；内网无鉴权服务留空（不带 Authorization 头）
     embedding_api_key: str = Field(alias="EMBEDDING_API_KEY", default="")
-    # 上传原件的落盘目录（按文档 id 存原始字节，供「下载源文件」）
-    knowledge_upload_dir: str = Field(
-        alias="KNOWLEDGE_UPLOAD_DIR", default="./data/uploads"
-    )
     # 内置知识库语料目录：目录内 .md/.txt 改动自动同步为内置（vault）文档，
     # 文件是唯一事实源，应用内 vault 文档只读。语料随应用包（app/knowledge_base）发布，随 git 管理。
     knowledge_vault_dir: str = Field(

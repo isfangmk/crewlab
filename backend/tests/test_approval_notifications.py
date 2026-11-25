@@ -7,34 +7,30 @@ import uuid
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from app.config import get_settings
 from app.db import create_db_engine
-from app.models.base import Base
 from app.models.chat import ChatSession
 from app.redis import get_redis
 from app.services.chat import approval_service
 from app.services.platform import notification_bus
-from tests.conftest import create_test_schema
 
 
-def _new_sessionmaker(path):
-    """每个用例独立建库建表：避免跨事件循环复用连接，也不污染开发库。"""
+def _new_sessionmaker():
+    """复用真 PG 业务库；测试数据由 conftest 的快照夹具统一清理。"""
 
-    engine = create_db_engine(f"sqlite+aiosqlite:///{path}")
+    engine = create_db_engine(get_settings().database_url)
     return engine, async_sessionmaker(engine, expire_on_commit=False)
 
 
 @pytest.mark.asyncio
-async def test_create_pending_approval_publishes_notification(tmp_path) -> None:
+async def test_create_pending_approval_publishes_notification() -> None:
     """新建审批单后：该用户 notify 流收到 approval_created（真 Redis，不 mock）。"""
 
-    engine, sessionmaker = _new_sessionmaker(tmp_path / "notify.db")
+    engine, sessionmaker = _new_sessionmaker()
     owner = 910001
     session_id = f"s-appr-notify-{uuid.uuid4().hex[:8]}"
     created_ids: list[str] = []
     try:
-        async with engine.begin() as conn:
-            await create_test_schema(conn)
-
         async with sessionmaker() as db:
             db.add(
                 ChatSession(
@@ -100,7 +96,7 @@ async def test_create_pending_approval_publishes_notification(tmp_path) -> None:
         ]
         assert len(created2) == 1
 
-        # 清理测试通知帧，不污染长期 notify 流；业务行随临时库销毁。
+        # 清理测试通知帧，不污染长期 notify 流；业务行由 conftest 快照夹具清理。
         await redis.delete(stream_key)
     finally:
         await engine.dispose()

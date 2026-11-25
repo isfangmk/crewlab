@@ -20,7 +20,7 @@ class EvalDataset(TenantScopedMixin, Base):
     __tablename__ = "eval_datasets"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_evaldataset_tenant_name"), { "sqlite_autoincrement": True })
+    __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_evaldataset_tenant_name"),)
     name: Mapped[str] = mapped_column(String(128), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     # 门禁基线运行：与该运行对比判定回归；NULL = 未设门禁
@@ -62,7 +62,6 @@ class EvalCase(TenantScopedMixin, Base):
     __tablename__ = "eval_cases"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    __table_args__ = {"sqlite_autoincrement": True}
     dataset_id: Mapped[int] = mapped_column(
         ForeignKey("eval_datasets.id", ondelete="CASCADE"), nullable=False, index=True
     )

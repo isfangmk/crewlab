@@ -99,16 +99,12 @@ def _cost_of(price: ModelPrice | None, prompt_tokens: int, completion_tokens: in
     return prompt_tokens * input_per_1m / 1_000_000 + completion_tokens * output_per_1m / 1_000_000
 
 
-def _day_expr(dialect_name: str, offset_minutes: int):
-    """按配置时区的固定偏移切日界；SQLite/PG 双方言（与 summarize_turns 同款分支）。"""
+def _day_expr(offset_minutes: int):
+    """按配置时区的固定偏移切日界。"""
 
-    if dialect_name == "postgresql":
-        return func.to_char(
-            ObservationTurn.started_at + text(f"interval '{offset_minutes} minutes'"),
-            "YYYY-MM-DD",
-        )
-    return func.strftime(
-        "%Y-%m-%d", ObservationTurn.started_at, f"{offset_minutes:+d} minutes"
+    return func.to_char(
+        ObservationTurn.started_at + text(f"interval '{offset_minutes} minutes'"),
+        "YYYY-MM-DD",
     )
 
 
@@ -192,7 +188,7 @@ async def usage_summary(
     prices = await load_price_map(db)
     _, tz = await get_system_timezone(db)
     offset_minutes = int((tz.utcoffset(None) or timedelta()).total_seconds() // 60)
-    day_expr = _day_expr(db.get_bind().dialect.name, offset_minutes)
+    day_expr = _day_expr(offset_minutes)
     day = day_expr.label("day")
 
     filters = []

@@ -20,7 +20,7 @@ class McpServer(TenantScopedMixin, Base):
     __tablename__ = "mcp_servers"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_mcpserver_tenant_name"), { "sqlite_autoincrement": True })
+    __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_mcpserver_tenant_name"),)
     name: Mapped[str] = mapped_column(String(128), nullable=False)
     # http | stdio
     transport: Mapped[str] = mapped_column(String(32), nullable=False)
@@ -77,11 +77,9 @@ class McpToolEmbedding(TenantScopedMixin, Base):
     __tablename__ = "mcp_tool_embeddings"
     __table_args__ = (
         UniqueConstraint("server_id", "tool_name", name="uq_mcp_tool_embeddings_server_tool"),
-        {"sqlite_autoincrement": True},
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    __table_args__ = {"sqlite_autoincrement": True}
     server_id: Mapped[int] = mapped_column(
         Integer,
         ForeignKey("mcp_servers.id", ondelete="CASCADE"),

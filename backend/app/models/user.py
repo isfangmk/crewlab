@@ -16,7 +16,6 @@ class User(TenantScopedMixin, Base):
     __tablename__ = "users"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    __table_args__ = {"sqlite_autoincrement": True}
     # tenant_id 由 TenantScopedMixin 提供：与所有业务表一致，DB 层强制过滤，
     # 普通租户只能看到自己的用户（此前 User 未继承 mixin，导致跨租户可见）。
     email: Mapped[str] = mapped_column(String(256), unique=True, nullable=False)
@@ -45,7 +44,6 @@ class ApiToken(Base):
     __tablename__ = "api_tokens"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    __table_args__ = {"sqlite_autoincrement": True}
     user_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )

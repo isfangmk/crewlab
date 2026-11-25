@@ -8,7 +8,6 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.adk_runtime.stream_bridge import stream_adk_confirmation, stream_adk_turn
 from app.adk_runtime.tool_approval import (
@@ -17,23 +16,16 @@ from app.adk_runtime.tool_approval import (
     SESSION_TRUST_KEY,
     build_before_tool_callback,
 )
-from app.db import create_db_engine
 from app.models.approval_rule import ApprovalRule
-from app.models.base import Base
 from app.models.chat import ChatSession
 from app.models.llm import AppSetting
 from app.services.chat import approval_rule_service, approval_service
 from app.services.chat.approval_rule_service import (
-from tests.conftest import create_test_schema
     apply_rule_actions,
     pick_rule,
     validate_rule_fields,
 )
-
-
-def _new_sessionmaker(db_path):
-    engine = create_db_engine(f"sqlite+aiosqlite:///{db_path.as_posix()}")
-    return engine, async_sessionmaker(engine, expire_on_commit=False)
+from tests.conftest import with_isolated_tenant
 
 
 def _rule(
@@ -201,105 +193,93 @@ def test_escalation_permission_guard() -> None:
 
 
 @pytest.mark.asyncio
-async def test_create_pending_approval_marks_escalate_and_sla(tmp_path) -> None:
+async def test_create_pending_approval_marks_escalate_and_sla() -> None:
     """escalate 规则命中的单据打升级标记；临期（>80% 超时）出 sla_warning。"""
 
-    engine, sessionmaker = _new_sessionmaker(tmp_path / "rules.db")
-    try:
-        async with engine.begin() as conn:
-            await create_test_schema(conn)
-        async with sessionmaker() as db:
-            db.add(AppSetting(key="knowledge.approval_timeout_hours", value="10"))
-            db.add(
-                ChatSession(
-                    id="s-esc",
-                    title="t",
-                    provider="p",
-                    model="m",
-                    agent_id="ops",
-                    adk_user_id="u",
-                )
+    async def body(db) -> None:
+        session_id = f"s-esc-{uuid.uuid4().hex[:8]}"
+        db.add(AppSetting(key="knowledge.approval_timeout_hours", value="10"))
+        db.add(
+            ChatSession(
+                id=session_id,
+                title="t",
+                provider="p",
+                model="m",
+                agent_id="ops",
+                adk_user_id="u",
             )
-            await db.commit()
-            await approval_rule_service.create_rule(
-                db,
-                name="高危工具升级",
-                tool_pattern="mcp__obs-tools__acknowledge_alert",
-                action="escalate",
-            )
-            row = await approval_service.create_pending_approval(
-                db,
-                session_id="s-esc",
-                confirmation_fc_id="fc-1",
-                tool_call_id="tc-1",
-                tool_name="mcp__obs-tools__acknowledge_alert",
-                hint="do it",
-                arguments={"alert_id": "a-1"},
-                trace_id="trace-1",
-                turn_context={"provider": "p", "model": "m"},
-            )
-            payload = json.loads(row.payload)
-            assert payload["escalated"] is True
+        )
+        await db.commit()
+        await approval_rule_service.create_rule(
+            db,
+            name="高危工具升级",
+            tool_pattern="mcp__obs-tools__acknowledge_alert",
+            action="escalate",
+        )
+        row = await approval_service.create_pending_approval(
+            db,
+            session_id=session_id,
+            confirmation_fc_id="fc-1",
+            tool_call_id="tc-1",
+            tool_name="mcp__obs-tools__acknowledge_alert",
+            hint="do it",
+            arguments={"alert_id": "a-1"},
+            trace_id="trace-1",
+            turn_context={"provider": "p", "model": "m"},
+        )
+        payload = json.loads(row.payload)
+        assert payload["escalated"] is True
 
-            wire = approval_service.approval_to_wire(row, timeout_hours=10)
-            assert wire["escalated"] is True
-            assert wire["sla_warning"] is False
+        wire = approval_service.approval_to_wire(row, timeout_hours=10)
+        assert wire["escalated"] is True
+        assert wire["sla_warning"] is False
 
-            # 未命中 escalate 规则的工具不打标记
-            plain = await approval_service.create_pending_approval(
-                db,
-                session_id="s-esc",
-                confirmation_fc_id="fc-2",
-                tool_call_id="tc-2",
-                tool_name="mcp__obs-tools__query_metric",
-                hint="q",
-                arguments={},
-                trace_id="trace-1",
-                turn_context={"provider": "p", "model": "m"},
-            )
-            assert "escalated" not in json.loads(plain.payload)
+        # 未命中 escalate 规则的工具不打标记
+        plain = await approval_service.create_pending_approval(
+            db,
+            session_id=session_id,
+            confirmation_fc_id="fc-2",
+            tool_call_id="tc-2",
+            tool_name="mcp__obs-tools__query_metric",
+            hint="q",
+            arguments={},
+            trace_id="trace-1",
+            turn_context={"provider": "p", "model": "m"},
+        )
+        assert "escalated" not in json.loads(plain.payload)
 
-            # 回拨 created_at 到超时 80% 之外 → 临期提醒
-            row.created_at = datetime.now(timezone.utc) - timedelta(hours=9)
-            await db.commit()
-            wire = approval_service.approval_to_wire(row, timeout_hours=10)
-            assert wire["sla_warning"] is True
+        # 回拨 created_at 到超时 80% 之外 → 临期提醒
+        row.created_at = datetime.now(timezone.utc) - timedelta(hours=9)
+        await db.commit()
+        wire = approval_service.approval_to_wire(row, timeout_hours=10)
+        assert wire["sla_warning"] is True
 
-            await db.delete(row)
-            await db.delete(plain)
-            await db.delete(await db.get(ChatSession, "s-esc"))
-            await db.commit()
-    finally:
-        await engine.dispose()
+    await with_isolated_tenant(body)
 
 
 @pytest.mark.asyncio
-async def test_rule_crud_validation(tmp_path) -> None:
+async def test_rule_crud_validation() -> None:
     """非法取值显式失败；创建/更新/删除可用。"""
 
-    engine, sessionmaker = _new_sessionmaker(tmp_path / "rules.db")
-    try:
-        async with engine.begin() as conn:
-            await create_test_schema(conn)
-        async with sessionmaker() as db:
-            with pytest.raises(ValueError):
-                await approval_rule_service.create_rule(
-                    db, name="x", tool_pattern="t", action="skip"
-                )
-            row = await approval_rule_service.create_rule(
-                db, name="免审", tool_pattern="run_python", action="auto_approve"
+    async def body(db) -> None:
+        with pytest.raises(ValueError):
+            await approval_rule_service.create_rule(
+                db, name="x", tool_pattern="t", action="skip"
             )
-            updated = await approval_rule_service.update_rule(
-                db, row.id, action="block", priority=5
-            )
-            assert updated.action == "block" and updated.priority == 5
-            with pytest.raises(LookupError):
-                await approval_rule_service.update_rule(db, "nope", action="block")
+        row = await approval_rule_service.create_rule(
+            db, name="免审", tool_pattern="run_python", action="auto_approve"
+        )
+        updated = await approval_rule_service.update_rule(
+            db, row.id, action="block", priority=5
+        )
+        assert updated.action == "block" and updated.priority == 5
+        with pytest.raises(LookupError):
+            await approval_rule_service.update_rule(db, "nope", action="block")
+        await approval_rule_service.delete_rule(db, row.id)
+        with pytest.raises(LookupError):
             await approval_rule_service.delete_rule(db, row.id)
-            with pytest.raises(LookupError):
-                await approval_rule_service.delete_rule(db, row.id)
-    finally:
-        await engine.dispose()
+
+    await with_isolated_tenant(body)
 
 
 class _Stop(Exception):

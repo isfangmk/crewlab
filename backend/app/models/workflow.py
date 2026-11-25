@@ -16,7 +16,7 @@ class Workflow(TenantScopedMixin, Base):
     __tablename__ = "workflows"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_workflow_tenant_name"), { "sqlite_autoincrement": True })
+    __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_workflow_tenant_name"),)
     name: Mapped[str] = mapped_column(String(128), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     # 画布定义（ADK 图结构）：nodes / edges / start
@@ -53,7 +53,6 @@ class WorkflowRun(TenantScopedMixin, Base):
     __tablename__ = "workflow_runs"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    __table_args__ = {"sqlite_autoincrement": True}
     workflow_id: Mapped[int] = mapped_column(
         Integer,
         ForeignKey("workflows.id", ondelete="CASCADE"),
@@ -89,7 +88,6 @@ class WorkflowNodeRun(TenantScopedMixin, Base):
     __tablename__ = "workflow_node_runs"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    __table_args__ = {"sqlite_autoincrement": True}
     run_id: Mapped[int] = mapped_column(
         Integer,
         ForeignKey("workflow_runs.id", ondelete="CASCADE"),

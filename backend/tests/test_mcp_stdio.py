@@ -1,6 +1,6 @@
 """MCP stdio 传输：连接参数构造 + 真实 codebase-memory-mcp 全链路探测。
 
-测试全部使用真实依赖（真 ADK 参数类、真 SQLite、真二进制），不 mock。
+测试全部使用真实依赖（真 ADK 参数类、真 PG 业务库、真二进制），不 mock。
 测试产生的临时 server 行在 finally 中删除，不污染用户数据。
 """
 

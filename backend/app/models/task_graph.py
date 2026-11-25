@@ -20,7 +20,6 @@ class TaskGraphRun(TenantScopedMixin, Base):
     __tablename__ = "task_graph_runs"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    __table_args__ = {"sqlite_autoincrement": True}
     # 对外标识：工具结果、事件订阅、API 全用它
     graph_uid: Mapped[str] = mapped_column(
         String(64), unique=True, nullable=False, index=True
@@ -60,7 +59,6 @@ class TaskGraphNode(TenantScopedMixin, Base):
     __tablename__ = "task_graph_nodes"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    __table_args__ = {"sqlite_autoincrement": True}
     graph_id: Mapped[int] = mapped_column(
         Integer,
         ForeignKey("task_graph_runs.id", ondelete="CASCADE"),

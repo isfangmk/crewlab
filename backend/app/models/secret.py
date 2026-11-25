@@ -16,7 +16,7 @@ class SecretCredential(TenantScopedMixin, Base):
     __tablename__ = "secret_credentials"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_secretcredential_tenant_name"), { "sqlite_autoincrement": True })
+    __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_secretcredential_tenant_name"),)
     name: Mapped[str] = mapped_column(String(128), nullable=False)
     cred_type: Mapped[str] = mapped_column(String(64), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)

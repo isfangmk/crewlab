@@ -3,7 +3,7 @@
 根因回归：persist 此前丢弃 _buffer_delta 的分段 key（~N），下发帧始终带
 无后缀原始 id，导致前端实时按 msg:A 合并、历史 seed 按 msg:A~2 补进 →
 轨迹账本重复事件 + 乱序。此处验证下发帧 id 与落库行 id 逐段相等。
-纯函数/临时 SQLite 回放真实 persister，不 mock、不打桩执行缝。
+纯函数/真 PG 回放真实 persister，不 mock、不打桩执行缝。
 """
 
 from __future__ import annotations

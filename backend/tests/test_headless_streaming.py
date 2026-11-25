@@ -21,7 +21,7 @@ from tests.conftest import default_llm
 async def test_headless_streaming_deltas_match_conclusion() -> None:
     # 用系统默认 provider/model，不写死（默认变更时测试自动跟随）
     provider, model = await default_llm()
-    # 从真实业务库读 provider 配置，不硬编码 SQLite 路径（业务库已切 PostgreSQL）。
+    # 从真实业务库读 provider 配置，不硬编码库路径。
     async with SessionLocal() as db:
         row = (
             await db.execute(

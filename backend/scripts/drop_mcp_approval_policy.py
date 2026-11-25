@@ -1,8 +1,7 @@
 """一次性删列：mcp_servers.approval_policy。
 
 审批策略已删除，MCP 工具改为「审批规则驱动，无规则免审」。代码模型已移除该列；
-SQLite 的 create_all 不会删列，PostgreSQL 已有库需手动删列，否则 NOT NULL 无默认值
-会让新增 MCP Server 的 INSERT 失败。
+已有库需手动删列，否则 NOT NULL 无默认值会让新增 MCP Server 的 INSERT 失败。
 
 重复执行安全：列不存在则跳过。
 用法：.venv/Scripts/python.exe scripts/drop_mcp_approval_policy.py

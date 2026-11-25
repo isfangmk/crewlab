@@ -7,6 +7,7 @@ from typing import get_args
 
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 from app.models.agent import UserAgent
 from app.models.chat import ChatSession
@@ -45,7 +46,12 @@ async def search_mentions(
     items: list[dict] = []
 
     if mention_type is None or mention_type == "file":
-        doc_stmt = select(KnowledgeDoc).order_by(KnowledgeDoc.updated_at.desc()).limit(limit)
+        doc_stmt = (
+            select(KnowledgeDoc)
+            .options(defer(KnowledgeDoc.content), defer(KnowledgeDoc.source_data))
+            .order_by(KnowledgeDoc.updated_at.desc())
+            .limit(limit)
+        )
         if q != "":
             doc_stmt = doc_stmt.where(
                 or_(KnowledgeDoc.title.ilike(f"%{q}%"), KnowledgeDoc.path.ilike(f"%{q}%"))

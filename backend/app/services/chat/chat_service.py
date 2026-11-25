@@ -511,8 +511,6 @@ async def list_session_stats(
     }
 
     # 窗口函数按 seq 倒序取每个会话的第一条有正文消息，结果集只等于会话数。
-    # 不用 PG 的 DISTINCT ON：它在 SQLite 上会被静默降级成普通 DISTINCT，
-    # 取哪一行就不再由 seq 决定（摘要会变成旧消息）。
     preview_window = (
         select(
             ChatMessage.session_id.label("sid"),
@@ -801,7 +799,7 @@ async def search_messages(
 ) -> list[dict]:
     """跨会话搜索消息正文，按会话聚合命中片段；仅返回当前用户可见的会话。
 
-    SQLite/PG 跨方言用 ilike + 转义（口径统一在 platform.sql_util.escape_like）；
+    用 ilike + 转义（口径统一在 platform.sql_util.escape_like）；
     属主过滤在 ChatSession 上做，避免跨用户内容泄露。admin 放行。
     """
 

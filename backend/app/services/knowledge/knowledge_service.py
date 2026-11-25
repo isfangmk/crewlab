@@ -11,14 +11,10 @@ import math
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from pathlib import Path
 
 from sqlalchemy import (
-    LargeBinary,
     delete,
-    exists,
     func,
-    literal,
     or_,
     select,
     update,
@@ -27,7 +23,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
 from app.common.lookup import get_or_raise
-from app.config import get_settings
 from app.models.knowledge import KnowledgeChunk, KnowledgeDoc
 from app.services.knowledge.knowledge_scope import KnowledgeScope, path_condition, scope_condition
 from app.services.platform.embedding_client import embed_text, embed_texts
@@ -266,10 +261,10 @@ async def list_docs(
         if sort_dir == "asc"
         else KnowledgeDoc.updated_at.desc()
     )
-    # 列表页不需要正文：延迟加载 content，避免每页把几十篇全文从 DB 拉进内存
+    # 列表页不需要正文和原件字节：延迟加载，避免每页把全文 + 原件从 DB 拉进内存
     stmt = (
         select(KnowledgeDoc)
-        .options(defer(KnowledgeDoc.content))
+        .options(defer(KnowledgeDoc.content), defer(KnowledgeDoc.source_data))
         .where(*filters)
         .order_by(order, KnowledgeDoc.id)
     )
@@ -312,8 +307,7 @@ async def doc_list_stats(db: AsyncSession, doc_ids: list[str]) -> dict[str, dict
         await db.execute(
             select(
                 KnowledgeDoc.id,
-                # PG/SQLite 都有 length()（按字符计）；字节长度方言各异，单独取
-                func.length(KnowledgeDoc.content),
+                func.length(KnowledgeDoc.content),  # 按字符计
                 _content_byte_length(),
                 func.coalesce(chunk_agg.c.chunk_count, 0),
                 chunk_agg.c.indexed_at,
@@ -334,23 +328,14 @@ async def doc_list_stats(db: AsyncSession, doc_ids: list[str]) -> dict[str, dict
 
 
 def _tag_condition(tag: str):
-    """标签包含过滤：PG 走 JSONB containment；SQLite 走 json_each 展开匹配。"""
+    """标签包含过滤：JSONB containment。"""
 
-    from app.db import engine
-
-    if engine.dialect.name == "sqlite":
-        each = func.json_each(KnowledgeDoc.tags).table_valued("value")
-        return exists(select(literal(1)).select_from(each).where(each.c.value == tag))
     return KnowledgeDoc.tags.contains([tag])
 
 
 def _content_byte_length():
-    """正文 UTF-8 字节长度表达式：PG 用 octet_length，SQLite 用 BLOB 长度。"""
+    """正文 UTF-8 字节长度表达式。"""
 
-    from app.db import engine
-
-    if engine.dialect.name == "sqlite":
-        return func.length(func.cast(KnowledgeDoc.content, LargeBinary))
     return func.octet_length(KnowledgeDoc.content)
 
 
@@ -371,12 +356,12 @@ async def create_doc(
     source_filename: str | None = None,
     source_mime: str | None = None,
     source_bytes: int | None = None,
+    source_data: bytes | None = None,
     doc_id: str | None = None,
 ) -> KnowledgeDoc:
-    """创建文档；doc_id 由调用方预生成时，可先落盘原件再入库。
+    """创建文档；原件字节随文档行一起入库，与切块/向量同生命周期。
 
-    上传流程先存原件后建文档，嵌入失败时调用方负责删除已存原件，
-    避免「文档不存在但原件残留」。
+    doc_id 由调用方预生成，仅为兼容已有调用约定；不再需要预生成 id 来先落盘。
     """
 
     if source_type not in ("manual", "upload", "vault"):
@@ -393,6 +378,7 @@ async def create_doc(
         source_filename=source_filename,
         source_mime=source_mime,
         source_bytes=source_bytes,
+        source_data=source_data,
     )
     db.add(doc)
     await db.flush()
@@ -675,15 +661,12 @@ async def _purge_doc(db: AsyncSession, doc: KnowledgeDoc) -> None:
         (await db.scalars(select(KnowledgeChunk.id).where(KnowledgeChunk.doc_id == doc.id))).all()
     )
     doc_id = doc.id
-    source_filename = doc.source_filename
     await db.delete(doc)
     await db.commit()
     vs = get_vector_store()
     if vs is not None and chunk_ids:
         await vs.delete_refs(KNOWLEDGE_NAMESPACE, [str(i) for i in chunk_ids])
-    # 原件与文档同生命周期；文件缺失（老数据/手工清理）不阻塞删除
-    if source_filename:
-        delete_source_file(doc_id=doc_id, filename=source_filename)
+    # 原件字节随文档行级联删除，无需单独清理
     logger.info("删除文档 doc_id=%s chunks=%s", doc_id, len(chunk_ids))
 
 
@@ -940,7 +923,15 @@ async def record_search_hits(db: AsyncSession, doc_ids: list[str]) -> None:
 async def reindex_all_docs(db: AsyncSession) -> int:
     """按当前切块配置重建全部文档切块。"""
 
-    docs = list((await db.scalars(select(KnowledgeDoc))).all())
+    docs = list(
+        (
+            await db.scalars(
+                select(KnowledgeDoc).options(
+                    defer(KnowledgeDoc.content), defer(KnowledgeDoc.source_data)
+                )
+            )
+        ).all()
+    )
     total = 0
     for doc in docs:
         n = await _replace_chunks(db, doc)
@@ -991,38 +982,6 @@ def extract_upload_text(*, filename: str, raw: bytes) -> str:
             raise ValueError("DOCX 未解析出文本")
         return content
     raise ValueError("仅支持 .md / .txt / .pdf / .docx")
-
-
-def source_file_path(doc_id: str, filename: str) -> Path:
-    """上传原件的落盘路径：{存储目录}/t{tenant_id}/{文档 id}{原扩展名}。
-
-    扩展名取自原件名且必须在上传白名单内，防止任意路径拼接。
-    按租户分目录，文件系统层面也隔离。
-    """
-
-    lower = filename.lower()
-    ext = Path(lower).suffix
-    if ext not in (".md", ".txt", ".pdf", ".docx"):
-        raise ValueError(f"源文件扩展名不受支持: {ext or '(无)'}")
-    from app.request_context import require_tenant_id
-
-    directory = Path(get_settings().knowledge_upload_dir) / f"t{require_tenant_id()}"
-    directory.mkdir(parents=True, exist_ok=True)
-    return directory / f"{doc_id}{ext}"
-
-
-def save_source_file(*, doc_id: str, filename: str, raw: bytes) -> None:
-    """上传时保存原件字节；写盘失败显式抛错，不静默降级。"""
-
-    path = source_file_path(doc_id, filename)
-    path.write_bytes(raw)
-
-
-def delete_source_file(*, doc_id: str, filename: str) -> None:
-    """删除文档时清理原件；文件已不存在视为已清理。"""
-
-    path = source_file_path(doc_id, filename)
-    path.unlink(missing_ok=True)
 
 
 async def search_for_agent(

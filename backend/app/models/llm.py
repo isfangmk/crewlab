@@ -16,7 +16,7 @@ class LlmProvider(TenantScopedMixin, Base):
     __tablename__ = "llm_providers"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    __table_args__ = (UniqueConstraint("tenant_id", "provider_id", name="uq_llmprovider_tenant_provider_id"), { "sqlite_autoincrement": True })
+    __table_args__ = (UniqueConstraint("tenant_id", "provider_id", name="uq_llmprovider_tenant_provider_id"),)
     provider_id: Mapped[str] = mapped_column(String(64), nullable=False)
     label: Mapped[str] = mapped_column(String(128), nullable=False)
     base_url: Mapped[str] = mapped_column(String(512), nullable=False)
@@ -55,7 +55,6 @@ class AppSetting(TenantScopedMixin, Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     __table_args__ = (
         UniqueConstraint("tenant_id", "key", name="uq_appsetting_tenant_key"),
-        {"sqlite_autoincrement": True},
     )
     key: Mapped[str] = mapped_column(String(128), nullable=False)
     value: Mapped[str] = mapped_column(Text, nullable=False)

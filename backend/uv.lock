@@ -25,7 +25,6 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "adk-tool-search" },
-    { name = "aiosqlite" },
     { name = "asyncpg" },
     { name = "croniter" },
     { name = "docker" },
@@ -59,7 +58,6 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "adk-tool-search", specifier = ">=0.3.0" },
-    { name = "aiosqlite" },
     { name = "asyncpg" },
     { name = "croniter" },
     { name = "docker", specifier = ">=7.2.0" },
