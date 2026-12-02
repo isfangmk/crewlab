@@ -36,10 +36,10 @@ flowchart TD
   CMP --> LLM["LiteLlm(model=..., api_base=base_url,<br/>api_key=********, extra_body=...)"]
   EXB --> TH["apply_thinking_extra<br/>thinking(DashScope) + reasoning_effort(OpenAI) 双形态并注入"]
   TH --> LLM
-  LLM --> AGENT["LlmAgent（adk_runtime/agent_factory.py:157-193）"]
+  LLM --> AGENT["LlmAgent（adk_runtime/agent_factory.py:176-182）"]
 ```
 
-**装配点 `adk_runtime/agent_factory.py:157-193`**：最终构造 `LiteLlm(model=litellm_model, api_base=base_url, api_key=api_key, timeout=..., extra_body=...)`；`api_key` 与 `extra_body` 都来自 provider 配置，日志只记 `extra_body_keys` 与思考开关，不落密钥。
+**装配点 `adk_runtime/agent_factory.py:176-182`**：最终构造 `LiteLlm(model=litellm_model, api_base=base_url, api_key=api_key, timeout=..., extra_body=...)`；`api_key` 与 `extra_body` 都来自 provider 配置，日志只记 `extra_body_keys` 与思考开关，不落密钥。
 
 `apply_thinking_extra(extra_body, thinking_enabled, provider_id)` 就地改写并按开关注入两种思考形态：
 
@@ -48,7 +48,7 @@ flowchart TD
 
 **两种形态并注入，网关认哪种由它自己定**；不强加 `openai/` 前缀或某家专属字段（详见《Agent装配与子代理架构》）。
 
-**跨处一致性**：`compose_litellm_model` / `provider_extra_body` 被 chat、审批恢复、playground、子代理、executor、eval judge、工作流、`auto_summary` 等模型调用点复用（前缀与厂商请求体的拼装口径统一在这两处）——改动前缀或 `extra_body_json` 解析需全局一致。需注意：**思考字段注入（`apply_thinking_extra`）只在 `adk_runtime/agent_factory.py` 的主对话装配点生效**；eval judge 与 `auto_summary` 只复用模型/请求体拼装，不注入 thinking/reasoning_effort，即评测裁判与自动摘要不受对话思考开关控制。
+**跨处一致性**：`compose_litellm_model` / `provider_extra_body` 被 chat、审批恢复、playground、协作子会话、executor、eval judge、工作流、`auto_summary` 等模型调用点复用（前缀与厂商请求体的拼装口径统一在这两处）——改动前缀或 `extra_body_json` 解析需全局一致。需注意：**思考字段注入（`apply_thinking_extra`）只在 `adk_runtime/agent_factory.py` 的主对话装配点生效**；eval judge 与 `auto_summary` 只复用模型/请求体拼装，不注入 thinking/reasoning_effort，即评测裁判与自动摘要不受对话思考开关控制。
 
 ## 手动价与用量口径（llm_admin._normalize_model_prices）
 
@@ -132,7 +132,7 @@ flowchart TD
 |---|---|
 | 表结构/字段 | `models/llm.py`（`llm_providers`、`app_settings.default_provider`） |
 | 模型名前缀/厂商请求体/seed | `services/platform/llm_config.py`（`compose_litellm_model`、`provider_extra_body`、`ensure_seed_provider`） |
-| 思考形态注入 | `adk_runtime/agent_factory.py`（`apply_thinking_extra`、装配点 157-193） |
+| 思考形态注入 | `adk_runtime/agent_factory.py`（`apply_thinking_extra`、装配点 176-182） |
 | 手动价/连通性/保存/掩码/reveal | `services/platform/llm_admin.py`（`_normalize_model_prices`、`probe_chat`、`probe_configuration`、`fetch_remote_models`、`validate_and_save`、`reveal_api_key`、`list_llm_settings`） |
 | 管理 API/审计 | `api/integrations_llm.py`、`services/observability/audit_service.py` |
 | 用量计价口径 | `services/observability/usage_service.py`（见《沙盒与可观测架构》） |

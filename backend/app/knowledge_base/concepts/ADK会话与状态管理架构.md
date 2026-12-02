@@ -44,7 +44,7 @@ flowchart TD
 
 ## 投影与回放（chat_service.py）
 
-`_replay_adk_events()`（`:852`）是两轨一致性的收口：编辑重发、分叉之后都调用它，**先删旧 ADK session 再 create**，然后按业务投影逐条重建事件。
+`_replay_adk_events()`（chat_service.py:1024）是两轨一致性的收口：编辑重发、分叉之后都调用它，**先删旧 ADK session 再 create**，然后按业务投影逐条重建事件。
 
 ```mermaid
 flowchart TD
@@ -61,18 +61,18 @@ flowchart TD
 - **只回放正文**：工具调用没有完整的 wire 记录，无法逐条还原，回放时只重建 `user` / `assistant` 的 `message` 文本（跳过工具卡、thinking、system 等非 `message` 投影）。调用次数与落库数量会写日志（投影数 vs 回放数），便于排查上下文差异。
 - **author 还原**：用户消息 author 为 `user`；assistant 消息用 `root_adk_name(agent_id or 'default')`，与装配时的根 Agent 名对齐，避免回放后模型认不出自己的历史。
 - **Windows 时钟粒度坑（关键）**：回放是紧循环，Windows 系统时钟粒度约 **15.6ms**，连续 append 的事件会拿到相同 `timestamp`；ADK 按 `(timestamp, id)` 排序，而 `id` 是随机 UUID，历史顺序会被打乱。解法是显式给每条事件递增微秒：`base_ts = time.time()`，`timestamp = base_ts + index * 1e-6`，保证严格单调递增、顺序稳定。改动此处必须保留该递增逻辑。
-- 两个触发点：编辑重发（`truncate_after_message` 删除目标消息及后续投影后，以剩余消息回放，`:997`）与分叉（`_fork_session` 以复制的前缀回放，`:845`）。
+- 两个触发点：编辑重发（`truncate_after_message` 删除目标消息及后续投影后，以剩余消息回放，`:1085`）与分叉（`fork_session` 以复制的前缀回放，`:897`）。
 
 ## 删除与分叉
 
-**删除**（`delete_session()`，`:1121`）是硬删，同时清理两轨：
+**删除**（`delete_session()`，`:1293`）是硬删，同时清理两轨：
 
 1. 显式删除该会话的 `Approval`（审批不随外键级联，必须手动清）；
 2. `db.delete(session)` 提交——`chat_messages` 通过 `session_id` 外键的 `ondelete="CASCADE"` 级联删除；
 3. 同步调用 `adk.delete_session(app_name, user_id, session_id)` 丢掉 ADK 会话，避免留下无人引用的运行态。
    `batch_delete_sessions()` 先整体校验存在再逐条删，任一 id 不存在则整批失败、已删 0 条。
 
-**分叉**（`_fork_session`）只复制业务投影前缀：新建 `ChatSession`（`title + " (fork)"`，沿用 provider/model/agent_id/开关与页面上下文），按 `seq` 复制消息前缀（重生成 id、`seq` 重排），附件行按新 id 一并复制避免渲染引用旧会话被拒，产出物通过 `artifact_service.copy_for_prefix` 按 `message_id_map` 复制。**不复制 ADK 事件**——新会话的 ADK 事件流由末尾的 `_replay_adk_events()` 按前缀投影重建。
+**分叉**（`fork_session`）只复制业务投影前缀：新建 `ChatSession`（`title + " (fork)"`，沿用 provider/model/agent_id/开关与页面上下文），按 `seq` 复制消息前缀（重生成 id、`seq` 重排），附件行按新 id 一并复制避免渲染引用旧会话被拒，产出物通过 `artifact_service.copy_for_prefix` 按 `message_id_map` 复制。**不复制 ADK 事件**——新会话的 ADK 事件流由末尾的 `_replay_adk_events()` 按前缀投影重建。
 
 > 删除/分叉都改了两轨，后续任何「只改业务库、忘了同步 ADK 侧」的新路径都会造成幽灵会话或模型看到脏历史，务必对照本节核对。
 
@@ -99,8 +99,8 @@ sequenceDiagram
 ```
 
 - `channel_lock()`（`publish_service.py:35`，注释在 `:31-36`）取 `RedisLock(f"channel:{channel_id}", ttl_ms=600_000)`；锁实现见《Redis强依赖与多worker协同架构》。此前用进程内 `Lock`，仅单进程有效，多 worker 失效。
-- **锁内重读快照**（`ensure_session()`，`:310-339`）：并发请求在等锁之前拿到的 `channel` 可能是旧快照（另一请求刚建好会话），锁内先 `db.refresh(channel)` 再判断，否则会重复建会话并覆盖 `session_id`。`api/publish.py:446` 也有同款「串行化，避免并发写入撞 ADK stale session」注释。
-- 过期待批由 `expire_stale_pending()`（`approval_service.py:168`）处理：把超时未决的 `pending` 审批标为 `expired`，**绝不自动批准**（与《工具执行权限与审批规则》的 SLA 口径一致）。渠道锁细节见《发布渠道架构》。
+- **锁内重读快照**（`ensure_session()`，`:310-339`）：并发请求在等锁之前拿到的 `channel` 可能是旧快照（另一请求刚建好会话），锁内先 `db.refresh(channel)` 再判断，否则会重复建会话并覆盖 `session_id`。`api/publish.py:468` 也有同款「串行化，避免并发写入撞 ADK stale session」注释。
+- 过期待批由 `expire_stale_pending()`（`approval_service.py:187`）处理：把超时未决的 `pending` 审批标为 `expired`，**绝不自动批准**（与《工具执行权限与审批规则》的 SLA 口径一致）。渠道锁细节见《发布渠道架构》。
 
 ## 状态域边界（user_states / app_states / adk_internal_metadata）
 
@@ -126,8 +126,8 @@ sequenceDiagram
 | SessionService 单例/engine 复用/建表 | `adk_runtime/session_store.py`（`get_adk_session_service`、`prepare_adk_session_tables`）、`main.py` lifespan |
 | 会话元数据/连接键 | `models/chat.py`（`ChatSession.adk_user_id`、`ChatMessage`） |
 | 会话创建/查询 | `services/chat/chat_service.py`（`create_session`、`get_session`） |
-| 事件回放/截断重发/分叉 | `chat_service._replay_adk_events`（`:852`）、`truncate_after_message`、`_fork_session` |
-| 会话删除/硬删级联 | `chat_service.delete_session`（`:1121`）、`batch_delete_sessions` |
+| 事件回放/截断重发/分叉 | `chat_service._replay_adk_events`（chat_service.py:1024）、`truncate_after_message`、`fork_session` |
+| 会话删除/硬删级联 | `chat_service.delete_session`（`:1293`）、`batch_delete_sessions` |
 | 渠道 stale session 防护 | `services/chat/publish_service.py`（`channel_lock`、`ensure_session`）、`api/publish.py` |
-| 过期待批清理 | `services/chat/approval_service.py`（`expire_stale_pending`，`:168`） |
+| 过期待批清理 | `services/chat/approval_service.py`（`expire_stale_pending`，`:187`） |
 | 会话级信任/状态域 | ADK 会话状态（`skip_tool_approvals`、`adk_internal_metadata`）、见《工具执行权限与审批规则》 |

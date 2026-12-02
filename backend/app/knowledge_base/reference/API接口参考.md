@@ -1,6 +1,6 @@
 # API 接口参考
 
-Base URL：`http://127.0.0.1:18080/api/v1`。认证：`Authorization: Bearer <token>`，token 取自 `POST /auth/login`（email + password）。角色为 viewer 时写操作返回 403。
+Base URL：`http://127.0.0.1:18080/api/v1`。认证：`Authorization: Bearer <token>`，token 取自 `POST /auth/login`（email + password）。角色为 viewer 时写操作返回 403。平台管理员（is_platform_admin）可带 X-Tenant-Id 头切换租户；普通用户固定自身租户，传该头无效。
 
 ## 对话（/chat）
 
@@ -24,6 +24,9 @@ Base URL：`http://127.0.0.1:18080/api/v1`。认证：`Authorization: Bearer <to
 | PATCH | /chat/sessions/{id}/queue/{item_id} | 原地改队列项正文（位置不变） |
 | POST | /chat/sessions/{id}/queue/{item_id}/interject | 插话：标记该条优先 + 真打断当前回合（`abort_signal` 中止 ADK），半句按 `interrupted` 标记落库 |
 | DELETE | /chat/sessions/{id}/queue/{item_id} | 删除队列项 |
+| GET | /chat/sessions/{id}/plan-items | 会话级任务列表 |
+| GET | /chat/sessions/{id}/collaboration-members | 委派子代理会话映射 |
+| PATCH | /chat/sessions/{id}/prefs | 会话偏好设置 |
 
 ## 知识库（/knowledge）
 
@@ -45,10 +48,15 @@ Base URL：`http://127.0.0.1:18080/api/v1`。认证：`Authorization: Bearer <to
 
 - 记忆：`/memory`（GET/POST/PATCH/DELETE）。
 - 沙盒：`GET /sandbox/executions` 执行记录（含 `/summary` 概览与 `/executions/{id}` 详情）。
-- 工作流：`/workflows`（定义 CRUD、`/runs` 运行、`/runs/{uid}/stop` 停止、`/nodes/{nid}/run` 节点试跑）。
+- 工作流：`/workflows`（定义 CRUD）；启动 `POST /workflows/{workflow_id}/runs/start`；停止 `POST /workflows/runs/{run_uid}/stop`；节点试跑 `POST /workflows/{workflow_id}/nodes/{node_id}/run`。
 - 评测：`/evals`（数据集/用例/运行/门禁）。
 - 模型：`/integrations/llm`（供应商配置与连通性测试）。
 - 审计：`GET /audit`，写操作全覆盖（消息发送除外）。
+
+## 租户
+
+- `GET /tenants`、`POST /tenants`、`PATCH /tenants/{tenant_id}`（需平台管理员）
+- `GET/POST /tenants/{tenant_id}/members`、`DELETE /tenants/{tenant_id}/members/{user_id}`
 
 ## 约定
 

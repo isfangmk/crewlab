@@ -27,7 +27,7 @@ flowchart TD
 |---|---|---|---|
 | 对话帧分发 | Stream | `chat:turn:{turn_id}` / `chat:active:{sid}` | `services/chat/chat_stream_bus.py` |
 | 对话排队消息 | Stream + 2 Hash | `chat:queue:{sid}`（保序）/ `chat:queue:data:{sid}`（可变内容）/ `chat:queue:int:{sid}`（插话标记） | `services/chat/chat_queue.py` |
-| 工作流/任务图事件 | Stream | 每 run 一个 Stream | `services/workflow/workflow_events.py`、`services/taskgraph/task_graph_events.py` |
+| 工作流事件 | Stream | 每 run 一个 Stream | `services/workflow/workflow_events.py` |
 | 全局通知 | Stream | `notify:{uid}` | `services/platform/notification_bus.py`、`api/events.py` |
 | 分布式锁 | String（SET NX PX） | `lock:{name}` | `services/platform/redis_distributed.py` |
 | 停止信号/共享标志/集合 | PubSub + Hash/Set | stop / flag 频道 | `services/platform/redis_distributed.py` |
@@ -79,13 +79,13 @@ flowchart LR
 
 ## 事件总线跨进程化（阶段2）
 
-两个事件总线（`workflow_events.py` / `task_graph_events.py`）从进程内 `dict + deque + asyncio.Queue` 改为 Redis Stream + 本地 `asyncio.Queue` 桥接：
+工作流事件总线（`workflow_events.py`）从进程内 `dict + deque + asyncio.Queue` 改为 Redis Stream + 本地 `asyncio.Queue` 桥接：
 
 - `publish` → `XADD`；`subscribe` → `XRANGE` 补 backlog + 后台读任务 `XREAD` 写本地 queue；`unsubscribe` 取消读任务。
 - **保留公开签名**（`publish/subscribe/unsubscribe/open/is_finished`）与「补发 + 续推」语义，SSE 端点逻辑不动。
-- 沿用原保留策略常量（600s / 3600s / 200 runs / 2000 events / 1000 queue）作为 Stream `MAXLEN` 与 TTL 依据。
+- 每 run 一条 Stream，`MAXLEN=2000` + `TTL=3600s`，终态标记 `TTL=600s`（`redis_stream.py:26-31`）。
 - 裁剪用 `XADD approximate=False` **精确裁剪**：实测 `approximate=True` 会近似裁剪导致缓冲长度不稳（如期望 2000 实得 2050），测试要求精确边界。
-- 两个 Stream 各有独立游标，不共享 seq。
+- 工作流 Stream 有独立游标，不共享 seq。
 
 ## 分布式锁与共享状态（阶段3）
 
@@ -97,11 +97,11 @@ flowchart LR
 
 **2. Leader 租约 `LeaderLease`**：`@asynccontextmanager` 包住常驻循环体，`try_hold()` 抢到才执行，`finally` 释放。三个常驻循环（触发器调度、知识库 vault 同步、MCP 健康探测）用它保证多 worker 只有一个实例在跑。
 
-**3. 停止信号广播**：`request_stop` 以 Redis 为准判定活跃（本地集合或 `exists(active_key)`），保证跨 worker 点停止都能命中；`is_stopped` 同步只读本地集合镜像（ADK 的 `stop_check` 要求同步 callable 且高频调用）。订阅线程 `_listen_stops` 同时监听两个 channel，把停止标志落到本地集合。`task_control` / `turn_control` / `run_control` 与任务图私有实例统一委托到这里。
+**3. 停止信号广播**：`request_stop` 以 Redis 为准判定活跃（本地集合或 `exists(active_key)`），保证跨 worker 点停止都能命中；`is_stopped` 同步只读本地集合镜像（ADK 的 `stop_check` 要求同步 callable 且高频调用）。订阅线程 `_listen_stops` 监听停止 channel，把停止标志落到本地集合。`task_control` / `turn_control` / `run_control` 统一委托到这里。
 
-**4. 共享标志 / 集合**：`set_flag/get_flag/sync_flag`（PubSub 广播 + `_local_flags` 本地镜像）、`set_add/set_members/set_has`。`_GraphRuntime` 的 stop_requested、running、node_uids 全部迁移到 Redis 结构。
+**4. 共享标志 / 集合**：`set_flag/get_flag/sync_flag`（PubSub 广播 + `_local_flags` 本地镜像）、`set_add/set_members/set_has`。工作流的 stop_requested、running、node_uids 等状态走 Redis 结构。
 
-锁使用点：渠道锁 `channel_lock`（`publish_service.py`）、刷新锁（`task_graph_service.py`）、Leader 租约（三个循环）、`_GraphRuntime` 内部状态。
+锁使用点：渠道锁 `channel_lock`（`publish_service.py`）、Leader 租约（三个循环）。工作流运行状态走 `task_control` 的停止/标志广播，不是分布式锁（`workflow/run_control.py:3`）。
 
 ## 通知总线替换前端轮询（阶段4）
 
@@ -109,15 +109,15 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-  EV["5 处发射点"] --> PUB["notification_bus.publish(uid, kind, payload)"]
+  EV["多处发射点"] --> PUB["notification_bus.publish(uid, kind, payload)"]
   PUB --> NS[("notify:{uid} Stream")]
-  NS --> SSE["GET /events?uid=...<br/>Last-Event-ID 续传<br/>EventSourceResponse(sep=\n)"]
+  NS --> SSE["GET /events（uid 由登录态解析，query 仅 last_id）<br/>Last-Event-ID 续传<br/>EventSourceResponse(sep=\n)"]
   SSE --> FE["前端 useNotifications<br/>指数退避重连 1s→30s"]
   FE --> WIN["翻译为 window 事件"]
   WIN --> PAGE["各页面精确刷新"]
 ```
 
-- 发射点：chat_refetch（落库）、approval_decided（审批决定）、graph_created/graph_finished（任务图）、knowledge_sync_done（知识同步）、eval_run_done（评测）。
+- 发射点：chat_refetch（落库）、turn_started（新回合登记，供其它标签 attach）、approval_decided / approval_created（审批）、knowledge_sync_done（知识同步）、eval_run_done（评测）、queue_changed（队列变更）。
 - uid 从 `user.id` 解析；`Last-Event-ID` 请求头做续传。
 - 前端页面轮询降级为兜底：ChatThread 30s、KnowledgeSources 5s + 事件、EvalDataset 事件 + 5s、ApprovalDetail 精确监听 + 30s。
 
@@ -126,14 +126,14 @@ flowchart LR
 | kind | 发射点 | 前端消费（useNotifications） |
 |---|---|---|
 | chat_refetch | chat_stream_orchestrator（落库） | requestChatRefetch |
+| turn_started | chat_stream_orchestrator（新回合） | chatLiveBus turn_started → 其它标签 attach 续流 |
 | approval_decided | approval_service | chatLiveBus approval_decided |
-| graph_created | task_graph_service | 工作台切到新图 |
-| graph_finished | task_graph_service | requestChatRefetch + graph_created |
+| approval_created | approval_service | window APPROVAL_CREATED_EVENT（侧栏 badge） |
 | knowledge_sync_done | knowledge_sync | window KNOWLEDGE_SYNC_EVENT |
 | eval_run_done | eval_runner | window EVAL_RUN_EVENT |
 | queue_changed | queue 端点（入队/修改/插话/删除）+ 出队消费 | window CHAT_QUEUE_CHANGED_EVENT → ChatThread 按 session_id 过滤后重拉队列（payload 带 `action`/`total`，插话项 `interrupt` 由 GET /queue 返回） |
 
-> **区分两套事件机制**：NotificationKind 是跨标签页的「刷新信号」（上表，走 `notify:{uid}` Stream + `/events`）；SSE 帧事件（assistant_delta / tool_start / tool_end / approval_pending / node_started 等）是单次运行的数据流，走对话帧总线或工作流/任务图事件 Stream。前者只带信号、前端重拉权威数据；后者带实际数据增量。
+> **区分两套事件机制**：NotificationKind 是跨标签页的「刷新信号」（上表，走 `notify:{uid}` Stream + `/events`）；SSE 帧事件（assistant_delta / tool_start / tool_end / approval_pending / node_started 等）是单次运行的数据流，走对话帧总线或工作流事件 Stream。前者只带信号、前端重拉权威数据；后者带实际数据增量。
 
 ## 多 worker 与 Windows 限制（阶段5）
 
@@ -153,7 +153,7 @@ flowchart LR
 | 连接/配置/生命周期 | `app/redis/`、`config.py`（redis_url）、`main.py` lifespan |
 | 对话帧语义/key/TTL | `services/chat/chat_stream_bus.py` + `web/src/api/sse.ts` |
 | 对话排队消息/插话中断 | `services/chat/chat_queue.py`（三层存储+优先出队）、`api/chat.py`（五个 queue 端点）、`chat_stream_orchestrator._drain_one_queued_turn / request_interrupt`、`redis_distributed.register_interrupt_hook`（flag:signal 跨 worker） |
-| 事件总线保留策略 | `services/workflow/workflow_events.py`、`services/taskgraph/task_graph_events.py` |
+| 事件总线保留策略 | `services/workflow/workflow_events.py` |
 | 锁/租约/停止/共享状态 | `services/platform/redis_distributed.py` 及调用方 |
 | 通知种类/续传 | `services/platform/notification_bus.py`、`api/events.py`、`web/src/lib/useNotifications.ts` |
 | 多 worker 启动 | `scripts/service.ps1`（UVICORN_WORKERS） |
