@@ -812,6 +812,73 @@ async def get_messages(
     return {"items": items, "total": len(items)}
 
 
+@router.get("/chat/sessions/{session_id}/plan-items")
+async def get_plan_items(
+    session_id: str = Path(description="要读取计划的会话 id"),
+    db: AsyncSession = Depends(get_db),
+    user: AuthUser = Depends(require_auth),
+):
+    """返回会话的任务列表（权威状态，跨页面恢复用；不依赖 Redis 帧留存）。"""
+    set_session_id(session_id)
+    await _get_owned_session(session_id, user, db)
+    from sqlalchemy import select
+
+    from app.models.collaboration import PlanItem
+
+    rows = (
+        await db.execute(
+            select(PlanItem).where(PlanItem.session_id == session_id).order_by(PlanItem.seq)
+        )
+    ).scalars().all()
+    items = [
+        {
+            "key": row.item_key,
+            "title": row.title,
+            "executor": row.executor,
+            "status": row.status,
+            "result": row.result,
+            "error": row.error,
+            "seq": row.seq,
+        }
+        for row in rows
+    ]
+    return {"items": items, "total": len(items)}
+
+
+@router.get("/chat/sessions/{session_id}/collaboration-members")
+async def get_collaboration_members(
+    session_id: str = Path(description="要读取协作成员的会话 id"),
+    db: AsyncSession = Depends(get_db),
+    user: AuthUser = Depends(require_auth),
+):
+    """返回会话派出的子代理列表（含各自 session_id，供右侧面板恢复）。"""
+    set_session_id(session_id)
+    await _get_owned_session(session_id, user, db)
+    from sqlalchemy import select
+
+    from app.models.collaboration import CollaborationMember
+
+    rows = (
+        await db.execute(
+            select(CollaborationMember)
+            .where(CollaborationMember.parent_session_id == session_id)
+            .order_by(CollaborationMember.created_at)
+        )
+    ).scalars().all()
+    members = [
+        {
+            "role": row.role,
+            "session_id": row.member_session_id or "",
+            "task": row.task,
+            "status": row.status,
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+            "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+        }
+        for row in rows
+    ]
+    return {"items": members, "total": len(members)}
+
+
 def _sse_from_stream(gen):
     """把业务 SSE 帧包装成 EventSourceResponse。"""
 

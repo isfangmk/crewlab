@@ -1,0 +1,73 @@
+"""任务列表与多智能体协作的会话级状态。
+
+plan_items：模型声明的步骤及其执行状态，按会话维度跨回合保留。
+collaboration_members：一次委派产生的子代理会话映射，供胶囊与右侧面板按会话恢复。
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from sqlalchemy import ForeignKey, Index, Integer, String, Text, func
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.models.base import AwareDateTime, Base, TenantScopedMixin
+
+
+class PlanItem(TenantScopedMixin, Base):
+    """计划步骤：会话级持久；status 状态机 todo→running→done/failed。"""
+
+    __tablename__ = "plan_items"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    session_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("chat_sessions.id", ondelete="CASCADE"), nullable=False
+    )
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    item_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    title: Mapped[str] = mapped_column(String(512), nullable=False)
+    executor: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    # todo | running | done | failed
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="todo")
+    result: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        AwareDateTime(), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        AwareDateTime(), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        Index("ix_plan_items_session_seq", "session_id", "seq"),
+        Index("ix_plan_items_session_key", "session_id", "item_key"),
+    )
+
+
+class CollaborationMember(TenantScopedMixin, Base):
+    """子代理会话映射：一次 delegate_task 的成员，status 随子回合收口更新。"""
+
+    __tablename__ = "collaboration_members"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    parent_session_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("chat_sessions.id", ondelete="CASCADE"), nullable=False
+    )
+    # 派发时先建行，子会话创建后回填；占位期为空（NULL 不过 FK 校验）。
+    member_session_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("chat_sessions.id", ondelete="CASCADE"), nullable=True
+    )
+    role: Mapped[str] = mapped_column(String(128), nullable=False)
+    task: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # running | done | failed
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="running")
+    created_at: Mapped[datetime] = mapped_column(
+        AwareDateTime(), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        AwareDateTime(), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        Index("ix_collab_members_parent", "parent_session_id", "created_at"),
+    )

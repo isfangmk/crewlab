@@ -347,6 +347,21 @@ export function getMessages(sessionId: string | number, signal?: AbortSignal) {
   );
 }
 
+// 任务列表与协作成员的权威状态（跨页面恢复用）。
+export function getPlanItems(sessionId: string | number, signal?: AbortSignal) {
+  return request<{ items: PlanItem[]; total: number }>(
+    'GET',
+    `/chat/sessions/${encodeURIComponent(String(sessionId))}/plan-items`, undefined, { signal },
+  );
+}
+
+export function getCollaborationMembers(sessionId: string | number, signal?: AbortSignal) {
+  return request<{ items: CollaborationMember[]; total: number }>(
+    'GET',
+    `/chat/sessions/${encodeURIComponent(String(sessionId))}/collaboration-members`, undefined, { signal },
+  );
+}
+
 export type MessageSearchHit = {
   session_id: string;
   session_title: string;
@@ -587,6 +602,38 @@ export type ArtifactInlineStreamEvent = {
     file_name: string;
     size: number;
   };
+};
+
+// 任务列表项（update_plan / mark_plan_item 写入，plan_updated 帧推送）。
+export type PlanItem = {
+  key: string;
+  title: string;
+  executor: string;
+  status: 'todo' | 'running' | 'done' | 'failed';
+  result?: string | null;
+  error?: string | null;
+  seq: number;
+};
+
+// 计划变更帧：携带完整快照，后到订阅者据此直接重建胶囊。
+export type PlanUpdatedStreamEvent = {
+  session_id: string;
+  items: PlanItem[];
+};
+
+// 协作成员（delegate_task 写入，collaboration_updated 帧推送）。
+export type CollaborationMember = {
+  role: string;
+  session_id: string;
+  task: string;
+  status: 'running' | 'done' | 'failed';
+  created_at?: string | null;
+  updated_at?: string | null;
+};
+
+export type CollaborationUpdatedStreamEvent = {
+  session_id: string;
+  members: CollaborationMember[];
 };
 
 export type StreamCallbacks = {
@@ -839,6 +886,8 @@ export type ChatTurnAction =
   | { kind: 'artifact_inline'; event: ArtifactInlineStreamEvent }
   | { kind: 'approval_pending'; event: ApprovalPendingStreamEvent }
   | { kind: 'approval_done'; event: unknown }
+  | { kind: 'plan_updated'; event: PlanUpdatedStreamEvent }
+  | { kind: 'collaboration_updated'; event: CollaborationUpdatedStreamEvent }
   | { kind: 'done'; reply: PostMessageResponse }
   | { kind: 'error'; error: Error; interrupted?: boolean }
   /** transport 中断/手动停止的合成终态（无对应 SSE 帧）。 */
@@ -864,6 +913,8 @@ export function decodeChatFrame(frame: SseFrame): ChatTurnAction | null {
     case 'artifact_inline': return { kind: 'artifact_inline', event: payload as ArtifactInlineStreamEvent };
     case 'approval_pending': return { kind: 'approval_pending', event: payload as ApprovalPendingStreamEvent };
     case 'approval_done': return { kind: 'approval_done', event: payload };
+    case 'plan_updated': return { kind: 'plan_updated', event: payload as PlanUpdatedStreamEvent };
+    case 'collaboration_updated': return { kind: 'collaboration_updated', event: payload as CollaborationUpdatedStreamEvent };
     case 'done': return { kind: 'done', reply: payload as PostMessageResponse };
     case 'error': {
       const obj = payload as { error?: string; code?: string; turn_rejected?: boolean; interrupted?: boolean };
@@ -909,6 +960,10 @@ function dispatchFrame(event: string, data: string, cbs: StreamCallbacks) {
       break;
     case 'approval_done':
       cbs.onApprovalDone?.(payload);
+      break;
+    case 'plan_updated':
+    case 'collaboration_updated':
+      // 胶囊快照帧由 onFrame 统一投影；消息账本不消费，无需回调。
       break;
     case 'error': {
       const obj = payload as { error?: string; code?: string; turn_rejected?: boolean };

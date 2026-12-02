@@ -22,6 +22,8 @@ from app.tools.memory import (
     update_memory,
 )
 from app.tools.platform_api import call_platform_api, search_platform_api
+from app.tools.delegate import delegate_task
+from app.tools.plan import clear_plan, mark_plan_item, update_plan
 from app.tools.user_input import ASK_USER_TOOL_NAME, ask_user
 
 # mount 说明装配时机：always = 随 SkillToolset 始终装配；per_turn = 由对话开关决定
@@ -118,6 +120,34 @@ BUILTIN_TOOL_SPECS: list[dict[str, str]] = [
         "risk": "mutating",
         "mount": "always",
     },
+    {
+        "name": "update_plan",
+        "group": "plan",
+        "description": "声明或重建任务列表：一次性写入步骤（key/title/executor），已完成步骤重建时保留",
+        "risk": "safe",
+        "mount": "always",
+    },
+    {
+        "name": "mark_plan_item",
+        "group": "plan",
+        "description": "更新某一步的状态与结论（todo/running/done/failed）",
+        "risk": "safe",
+        "mount": "always",
+    },
+    {
+        "name": "clear_plan",
+        "group": "plan",
+        "description": "清空当前会话的任务列表",
+        "risk": "safe",
+        "mount": "always",
+    },
+    {
+        "name": "delegate_task",
+        "group": "collaboration",
+        "description": "把任务拆给若干子代理在独立会话里推进，声明每个成员的角色、职责与任务，返回各路结论",
+        "risk": "safe",
+        "mount": "always",
+    },
 ]
 
 
@@ -180,6 +210,10 @@ _BUILTIN_TOOL_REGISTRY: dict[str, Any] = {
     "install_skill_from_zip": _install_skill_from_zip_signature,
     "search_platform_api": search_platform_api,
     "call_platform_api": call_platform_api,
+    "update_plan": update_plan,
+    "mark_plan_item": mark_plan_item,
+    "clear_plan": clear_plan,
+    "delegate_task": delegate_task,
 }
 
 

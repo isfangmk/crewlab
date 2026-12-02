@@ -182,6 +182,7 @@ async def begin_streamed_turn(
     locale: str | None,
     mentions: list[dict[str, Any]] | None,
     owner_uid: int | None = None,
+    include_followups: bool = True,
     before_produce: Callable[[AsyncSession], Awaitable[None]] | None = None,
 ) -> str:
     """登记回合 + 启动后台生产，返回 turn_id（HTTP 立即响应）。
@@ -218,6 +219,7 @@ async def begin_streamed_turn(
             locale=locale,
             mentions=mentions,
             owner_uid=owner_uid,
+            include_followups=include_followups,
             before_produce=before_produce,
         )
     )
@@ -238,6 +240,7 @@ async def _produce(
     locale: str | None,
     mentions: list[dict[str, Any]] | None,
     owner_uid: int | None = None,
+    include_followups: bool = True,
     before_produce: Callable[[AsyncSession], Awaitable[None]] | None = None,
 ) -> None:
     """后台消费 stream_session_message，逐帧 publish；异常也发 error 终态帧。"""
@@ -266,6 +269,7 @@ async def _produce(
                 locale=locale,
                 mentions=mentions,
                 abort_signal=abort_event,
+                include_followups=include_followups,
             ):
                 await chat_stream_bus.publish(
                     turn_id,

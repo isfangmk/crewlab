@@ -62,7 +62,9 @@ def build_builtin_tools(
     """
 
     selected = set(builtin_tools)
-    names = builtin_group_names("code", "memory", "interaction", "platform")
+    names = builtin_group_names(
+        "code", "memory", "interaction", "platform", "plan", "collaboration"
+    )
     if not include_ask_user:
         names = [name for name in names if name != ASK_USER_TOOL_NAME]
     names = [name for name in names if name in selected]

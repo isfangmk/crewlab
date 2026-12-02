@@ -273,8 +273,10 @@ export function ingestLedger(s: LedgerState, action: ChatTurnAction): LedgerStat
     case 'done': return ingestDone(s, action);
     case 'error':
     case 'abort': return finalizeText(s, action.kind === 'error' ? 'error' : 'success');
-    // approval 帧不改账本事件集（审批卡是消息列表投影），保留入口便于后续扩展。
+    // approval / 胶囊快照帧不改账本事件集（各自走独立投影），保留入口便于扩展。
     case 'approval_pending':
-    case 'approval_done': return s;
+    case 'approval_done':
+    case 'plan_updated':
+    case 'collaboration_updated': return s;
   }
 }

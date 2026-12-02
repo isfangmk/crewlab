@@ -1562,6 +1562,7 @@ async def stream_session_message(
     mentions: list[dict] | None = None,
     channel: str = "",
     abort_signal: asyncio.Event | None = None,
+    include_followups: bool = True,
 ) -> AsyncIterator[SseFrame]:
     session = await get_session(db, session_id)
     use_provider = provider if provider is not None else session.provider
@@ -1808,6 +1809,7 @@ async def stream_session_message(
             knowledge_scope=resolved_agent.knowledge_scope,
             skills=runtime_skills,
             builtin_tools=resolved_agent.builtin_tools,
+            include_followups=include_followups,
             abort_signal=abort_signal,
             # abort 发生时才判断：停止不 rewind（保留上下文供重新生成），插话 rewind。
             should_rewind=lambda: not turn_control.is_stopped(session_id),

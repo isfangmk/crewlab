@@ -29,6 +29,8 @@ import {
 
 import { AgentBadge } from '@/components/AgentBadge';
 import { ArtifactsPanel } from '@/components/ArtifactsPanel';
+import { TaskCollaborationPills } from '@/components/TaskCollaborationPills';
+import { SubAgentPanel } from '@/components/SubAgentPanel';
 
 import { Download, PanelRight, Share2 } from 'lucide-react';
 
@@ -94,6 +96,10 @@ import {
   type StreamCallbacks,
 
   type ArtifactInlineStreamEvent,
+  getPlanItems,
+  getCollaborationMembers,
+  type PlanItem,
+  type CollaborationMember,
 } from '@/api/chat';
 
 import type { InterpreterArtifact } from '@/components/InterpreterArtifacts';
@@ -248,12 +254,31 @@ export default function ChatThreadPage() {
     return map;
   }, [traj.events]);
 
+  // 任务列表 / 协作成员：重开页面从权威接口回填，不依赖 Redis 帧留存。
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([
+      getPlanItems(sessionId).catch(() => ({ items: [] as PlanItem[] })),
+      getCollaborationMembers(sessionId).catch(() => ({ items: [] as CollaborationMember[] })),
+    ]).then(([plan, members]) => {
+      if (cancelled) return;
+      setPlanItems(plan.items);
+      setCollabMembers(members.items);
+    });
+    return () => { cancelled = true; };
+  }, [sessionId]);
+
   // 是否展开被折叠的较早历史。纯展示状态，切换会话时在下面的 effect 里重置。
   const [showAllHistory, setShowAllHistory] = useState(false);
 
   // Artifacts 侧栏：开关 + 刷新信号（代码解释器 tool_end 后递增触发重新拉取）
   const [showArtifacts, setShowArtifacts] = useState(false);
   const [artifactTick, setArtifactTick] = useState(0);
+
+  // 任务列表 / 协作胶囊 + 右侧子代理面板：状态由 SSE 快照帧更新，重开页面由 GET 回填。
+  const [planItems, setPlanItems] = useState<PlanItem[]>([]);
+  const [collabMembers, setCollabMembers] = useState<CollaborationMember[]>([]);
+  const [openSubAgent, setOpenSubAgent] = useState<CollaborationMember | null>(null);
 
   // 正文内联图表：后端在正文锚点命中时发 artifact_inline，按 message_id + anchor 缓存，
   // 让 AssistantBubble 在正文流式写到锚点时就地渲染，不等回答结束。
@@ -1118,6 +1143,28 @@ export default function ChatThreadPage() {
       if (action.kind === 'done' && action.reply?.messages) {
         traj.rebuild(action.reply.messages);
       }
+      // 任务列表 / 协作胶囊快照帧：直接覆盖状态（帧携带完整列表）。
+      if (action.kind === 'plan_updated') {
+        setPlanItems(action.event.items);
+        return;
+      }
+      if (action.kind === 'collaboration_updated') {
+        setCollabMembers((prev) => {
+          const byRole = new Map(prev.map((m) => [m.role, m]));
+          for (const incoming of action.event.members) {
+            const old = byRole.get(incoming.role);
+            // 保留已有的 session_id：派发帧只有 role，回填帧才带 session_id。
+            byRole.set(incoming.role, {
+              ...incoming,
+              session_id: incoming.session_id || old?.session_id || 'pending',
+              task: incoming.task || old?.task || '',
+            });
+          }
+          return Array.from(byRole.values());
+        });
+        return;
+      }
+
       // 账本唯一 ingest 入口（不再有 traj.record* 散落各处）。
       traj.ingest(action);
 
@@ -1438,7 +1485,28 @@ export default function ChatThreadPage() {
 
           // 统一账本收口：所有帧在此一次 ingest，send 回调只需更新 messages 第二投影。
           // 不再让每个 onXxx 各写一份账本逻辑（那是重复轮次/残留进行中的根因）。
-          onFrame: (action) => traj.ingest(action),
+          onFrame: (action) => {
+            if (action.kind === 'plan_updated') {
+              setPlanItems(action.event.items);
+              return;
+            }
+            if (action.kind === 'collaboration_updated') {
+              setCollabMembers((prev) => {
+                const byRole = new Map(prev.map((m) => [m.role, m]));
+                for (const incoming of action.event.members) {
+                  const old = byRole.get(incoming.role);
+                  byRole.set(incoming.role, {
+                    ...incoming,
+                    session_id: incoming.session_id || old?.session_id || 'pending',
+                    task: incoming.task || old?.task || '',
+                  });
+                }
+                return Array.from(byRole.values());
+              });
+              return;
+            }
+            traj.ingest(action);
+          },
 
           onUserMessage: (e) => {
 
@@ -2363,6 +2431,13 @@ export default function ChatThreadPage() {
 
             )}
 
+            <TaskCollaborationPills
+              plan={planItems}
+              members={collabMembers}
+              onOpenMember={setOpenSubAgent}
+              tr={tr}
+            />
+
             <MessageQueue
               items={queueItems}
               onRemove={(id) => void removeQueueItem(id)}
@@ -2446,6 +2521,14 @@ export default function ChatThreadPage() {
 
         />
 
+      )}
+
+      {openSubAgent && (
+        <SubAgentPanel
+          member={openSubAgent}
+          onClose={() => setOpenSubAgent(null)}
+          tr={tr}
+        />
       )}
 
       </Tabs>

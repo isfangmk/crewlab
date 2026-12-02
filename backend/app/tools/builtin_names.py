@@ -23,6 +23,10 @@ BUILTIN_SELECTABLE_TOOL_NAMES: tuple[str, ...] = (
     "install_skill_from_zip",
     "search_platform_api",
     "call_platform_api",
+    "update_plan",
+    "mark_plan_item",
+    "clear_plan",
+    "delegate_task",
 )
 
 
