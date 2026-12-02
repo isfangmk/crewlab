@@ -82,58 +82,6 @@ describe('useNotifications 审批事件分发', () => {
     window.removeEventListener(APPROVAL_DECIDED_EVENT, onDecided);
   });
 
-  it('graph_updated → 发独立 chatLive 事件（不与 graph_created 混同）', async () => {
-    server.use(
-      http.get('/api/v1/events', () =>
-        sseResponse(
-          'id: 12-0\nevent: graph_updated\ndata: {"graph_uid":"g1","session_id":"s1"}\n\n',
-        ),
-      ),
-    );
-    const onLive = vi.fn();
-    window.addEventListener(CHAT_LIVE_EVENT, onLive);
-
-    const { unmount } = renderHook(() => useNotifications());
-    await waitFor(() =>
-      expect(
-        onLive.mock.calls.some(
-          (call) => (call[0] as CustomEvent).detail?.type === 'graph_updated',
-        ),
-      ).toBe(true),
-    );
-    const detail = onLive.mock.calls
-      .map((call) => (call[0] as CustomEvent).detail)
-      .find((d) => d?.type === 'graph_updated');
-    expect(detail.graphUid).toBe('g1');
-
-    unmount();
-    window.removeEventListener(CHAT_LIVE_EVENT, onLive);
-  });
-
-  it('graph_created → 仍发 graph_created（工作台据此切到新图）', async () => {
-    server.use(
-      http.get('/api/v1/events', () =>
-        sseResponse(
-          'id: 13-0\nevent: graph_created\ndata: {"graph_uid":"g2","session_id":"s1"}\n\n',
-        ),
-      ),
-    );
-    const onLive = vi.fn();
-    window.addEventListener(CHAT_LIVE_EVENT, onLive);
-
-    const { unmount } = renderHook(() => useNotifications());
-    await waitFor(() =>
-      expect(
-        onLive.mock.calls.some(
-          (call) => (call[0] as CustomEvent).detail?.type === 'graph_created',
-        ),
-      ).toBe(true),
-    );
-
-    unmount();
-    window.removeEventListener(CHAT_LIVE_EVENT, onLive);
-  });
-
   it('无 token 时不建立连接', async () => {
     useAuth.setState({ token: null, email: null, role: null });
     const handler = vi.fn();

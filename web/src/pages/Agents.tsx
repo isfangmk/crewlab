@@ -1262,7 +1262,7 @@ function AgentEditor({
               <Textarea
                 value={whenToUse}
                 onChange={(e) => setWhenToUse(e.target.value)}
-                placeholder={tr('说明该助理适用的场景，便于任务图按领域选择节点助理', 'Describe scenarios this assistant fits, so task graphs can pick a node assistant by domain')}
+                placeholder={tr('说明该助理适用的场景，便于按领域选择合适的助理', 'Describe scenarios this assistant fits, so it can be picked by domain')}
                 className="h-20 w-full resize-y"
               />
             </Field>

@@ -29,9 +29,8 @@ import {
 
 import { AgentBadge } from '@/components/AgentBadge';
 import { ArtifactsPanel } from '@/components/ArtifactsPanel';
-import { TaskGraphWorkbench, type TaskGraphLocateTarget } from '@/components/taskgraph/TaskGraphWorkbench';
 
-import { Download, GitBranch, PanelRight, Share2 } from 'lucide-react';
+import { Download, PanelRight, Share2 } from 'lucide-react';
 
 import {
   ErrorBanner, PageHeader, RowAction, Tabs, TabsList, TabsTrigger, flash
@@ -105,7 +104,6 @@ import { listApprovals, type Approval } from '@/api/approvals';
 import {
   CHAT_LIVE_EVENT,
   CHAT_REFETCH_EVENT,
-  emitChatLive,
   type ChatLiveDetail,
 } from '@/lib/chatLiveBus';
 
@@ -268,38 +266,11 @@ export default function ChatThreadPage() {
     });
   };
 
-  // 任务图工作台侧栏：开关 + 定位请求（引用角标/任务图卡跳转，seq 变化触发滚动）
-  const [showGraphWorkbench, setShowGraphWorkbench] = useState(false);
-  const [graphLocate, setGraphLocate] = useState<(TaskGraphLocateTarget & { seq: number }) | null>(null);
-
-  // 引用角标/任务图卡 → 右栏工作台定位
-  const locateInGraphWorkbench = (target: TaskGraphLocateTarget) => {
-    setShowGraphWorkbench(true);
-    setGraphLocate({ ...target, seq: Date.now() });
-  };
-
-  // 会话内任务图发现总数：汇总正文的 [n] 引用角标按它渲染（工具卡是独立消息，取全局）
-  const findingCount = useMemo(() => {
-    let total = 0;
-    for (const m of messages) {
-      const calls = [...(m.tool_calls ?? []), ...(m.tool_call ? [m.tool_call] : [])];
-      for (const tc of calls) {
-        if (tc.name !== 'submit_task_graph' && tc.name !== 'get_task_graph') continue;
-        const nodes = (tc.result as { nodes?: { findings?: unknown[] }[] } | undefined)?.nodes ?? [];
-        for (const node of nodes) total += node.findings?.length ?? 0;
-      }
-    }
-    return total;
-  }, [messages]);
-
   const [submitting, setSubmitting] = useState(false);
 
   // 对话帧流断线重连次数：>0 时思考指示器改显"连接中断，正在恢复…"，
   // done/error 收口归零。仅 UI 提示，不参与回合状态。
   const [reconnectAttempt, setReconnectAttempt] = useState(0);
-
-  // 执行态（计划/排查）独立于聊天回合：带外启动，单独锁输入框直到收口
-  const [execBusy, setExecBusy] = useState(false);
 
   // 当前会话的排队消息（回答中入队、回合结束后由后端依次消费）。
   const [queueItems, setQueueItems] = useState<QueueItem[]>([]);
@@ -758,9 +729,6 @@ export default function ChatThreadPage() {
 
     setSubmitting(sessionSubmitting);
 
-    // 执行锁不跨会话继承：上一会话的执行卡卸载不会再发终态事件
-    setExecBusy(false);
-
     setError(null);
 
     setMessages([]);
@@ -992,7 +960,7 @@ export default function ChatThreadPage() {
 
     });
 
-    // 轮询降级为兜底：正常由全局通知（chat_refetch/graph_finished）经 onChatRefetch
+    // 轮询降级为兜底：正常由全局通知（chat_refetch）经 onChatRefetch
     // 即时拉齐；这里仅 30s 兜底一次，防止偶发通知丢失导致画面长期不刷新。
     const intervalID = window.setInterval(tick, 30_000);
 
@@ -1109,10 +1077,6 @@ export default function ChatThreadPage() {
         setSubmitting(detail.busy);
         return;
       }
-      if (detail.type === 'exec') {
-        setExecBusy(detail.busy);
-        return;
-      }
       if (detail.type === 'approval_decided') {
         setDecidedApprovals((prev) => {
           if (prev.has(detail.approvalId)) return prev;
@@ -1160,17 +1124,10 @@ export default function ChatThreadPage() {
       // messages 第二投影：与 send 回调共用同一 reducer，消除 pending / 工具去重分叉。
       if (action.kind === 'tool_start' || action.kind === 'tool_end') {
         const t = action.event;
-        if (action.kind === 'tool_start' && t.name === 'submit_task_graph') {
-          setShowGraphWorkbench(true);
-        }
         if (action.kind === 'tool_end') {
           if (t.name === 'run_python') {
             setArtifactTick((v) => v + 1);
             if (toolResultHasArtifacts(t.result)) setShowArtifacts(true);
-          }
-          if (t.name === 'submit_task_graph' && t.status === 'success') {
-            const newUid = (t.result as { graph_uid?: string } | undefined)?.graph_uid;
-            if (newUid) emitChatLive({ type: 'graph_created', graphUid: newUid });
           }
         }
       }
@@ -1571,11 +1528,6 @@ export default function ChatThreadPage() {
 
             if (activeSessionRef.current !== turnSessionID) return;
 
-            // 任务图提交：自动展开右栏看实时拓扑进度
-            if (t.name === 'submit_task_graph') {
-              setShowGraphWorkbench(true);
-            }
-
             setMessages((prev) => applyChatMessageDelta(prev, { kind: 'tool_start', event: t }) ?? prev);
 
           },
@@ -1600,12 +1552,6 @@ export default function ChatThreadPage() {
             if (t.name === 'run_python') {
               setArtifactTick((v) => v + 1);
               if (toolResultHasArtifacts(t.result)) setShowArtifacts(true);
-            }
-
-            // submit_task_graph 落库：通知右栏工作台重拉列表并切到新图
-            if (t.name === 'submit_task_graph' && t.status === 'success') {
-              const newUid = (t.result as { graph_uid?: string } | undefined)?.graph_uid;
-              if (newUid) emitChatLive({ type: 'graph_created', graphUid: newUid });
             }
 
           },
@@ -2244,20 +2190,6 @@ export default function ChatThreadPage() {
 
                 <RowAction
 
-                  icon={GitBranch}
-
-                  onClick={() => setShowGraphWorkbench(!showGraphWorkbench)}
-
-                  aria-pressed={showGraphWorkbench}
-
-                >
-
-                  {tr('任务图', 'Task graph')}
-
-                </RowAction>
-
-                <RowAction
-
                   icon={Share2}
 
                   onClick={() => setShareOpen(true)}
@@ -2345,17 +2277,11 @@ export default function ChatThreadPage() {
 
                     sessionId={sessionId}
 
-                    actionsDisabled={submitting || execBusy}
+                    actionsDisabled={submitting}
 
                     followupsActive={!isViewer && m.id === latestAssistantId}
 
                     onUseSuggestion={isViewer ? undefined : useSuggestion}
-
-                    onLocate={isViewer ? undefined : locateInGraphWorkbench}
-
-                    onLocatePlan={isViewer ? undefined : locateInGraphWorkbench}
-
-                    findingCount={findingCount}
 
                     inlineArtifacts={inlineArtifacts[m.id]}
 
@@ -2375,7 +2301,7 @@ export default function ChatThreadPage() {
               ))
             )}
 
-            {(submitting || execBusy) &&
+            {submitting &&
 
               (awaitingApproval ? (
 
@@ -2461,7 +2387,6 @@ export default function ChatThreadPage() {
               }}
 
               // 回答中保持输入框/工具栏可编辑，仅发送按钮切到排队三态。
-              // execBusy（计划/排查执行锁）仍沿用只读禁用，不被新三态影响。
               busy={submitting}
 
               onQueue={(p: SubmitPayload) => {
@@ -2475,8 +2400,6 @@ export default function ChatThreadPage() {
               onStop={stopTurn}
 
               allowAttachments
-
-              disabled={execBusy}
 
               autoFocus
 
@@ -2510,14 +2433,6 @@ export default function ChatThreadPage() {
         )}
 
       </div>
-
-      {showGraphWorkbench && sessionId && (
-        <TaskGraphWorkbench
-          sessionId={sessionId}
-          locate={graphLocate}
-          onClose={() => setShowGraphWorkbench(false)}
-        />
-      )}
 
       {showArtifacts && sessionId && (
 

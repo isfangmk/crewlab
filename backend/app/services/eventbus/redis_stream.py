@@ -1,6 +1,6 @@
 """Redis 事件总线 transport：Stream + 本地队列桥接，供多 worker 跨进程广播。
 
-对外语义与进程内版完全一致（workflow_events / task_graph_events 不改公开接口）：
+对外语义与进程内版完全一致（workflow_events 不改公开接口）：
 - publish(uid, event)  → XADD 到该运行/图的 Stream；终态事件额外写 finished 标记。
 - subscribe(uid)       → (backlog, asyncio.Queue)，先补发已发生事件，再 XREAD 续推；
                           后台读任务把新事件写进 queue，None 表示收尾。
@@ -32,7 +32,7 @@ _BLOCK_MS = 1000
 
 
 class RedisEventStream:
-    """一种事件域（workflow / task_graph）的 Redis Stream transport。"""
+    """一种事件域（workflow）的 Redis Stream transport。"""
 
     def __init__(self, kind: str, terminal_events: tuple[str, ...]) -> None:
         self._kind = kind
@@ -159,7 +159,7 @@ class RedisEventStream:
 class EventBus:
     """运行事件总线的通用门面：按 uid 索引，发布/订阅/补发/回收。
 
-    workflow 与 task_graph 的包装类此前逐字重复，差别只有 kind、终态事件名与
+    workflow 各域的包装类此前逐字重复，差别只有 kind、终态事件名与
     单例名；这里收成一个类，各域只需一行构造。公开接口与旧包装类完全一致，
     uid 按位置传入，调用方不感知参数名。
     """

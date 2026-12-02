@@ -1,6 +1,6 @@
 """画布任务节点的缺省执行器：按节点声明自足执行无人值守任务。
 
-系统编排（任务图）的任务节点由编排服务注入执行上下文（节点行、事件通道、
+系统编排的任务节点由编排服务注入执行上下文（节点行、事件通道、
 停止信号）；从画布直接运行时没有这些注入，走这里——用平台默认模型装配
 只读 agent，按节点声明收窄工具面，产出摘要写回共享状态。工具策略复用
 services/execution 共享层，不依赖任何旧 investigation/plan 代码。
@@ -78,7 +78,7 @@ async def run_canvas_task(*, node: Any, run_uid: str) -> dict[str, Any]:
 async def _build_canvas_agent(
     *, name: str, target: str, instruction: str, tools: tuple[str, ...]
 ) -> LlmAgent:
-    """用平台默认模型装配只读 agent（无会话，工具策略与任务图一致）。"""
+    """用平台默认模型装配只读 agent（无会话，工具策略与共享层一致）。"""
 
     from app.services.platform import app_settings_service, llm_config
 

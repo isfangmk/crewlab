@@ -31,8 +31,6 @@ _DELETE_ORDER = [
     "eval_runs",
     "eval_datasets",
     "eval_judge_configs",
-    "task_graph_nodes",
-    "task_graph_runs",
     "workflow_node_runs",
     "workflow_runs",
     "workflow_versions",

@@ -39,7 +39,6 @@ from app.services.observability import observation_service
 from app.services.platform import app_settings_service, llm_config
 from app.services.platform.llm_config import resolve_model
 from app.services.platform.sql_util import escape_like
-from app.services.taskgraph import task_graph_service
 from app.tools.user_input import coerce_ask_display
 
 logger = logging.getLogger(__name__)
@@ -164,29 +163,6 @@ def _tool_call_ids_of(messages: list[ChatMessage]) -> list[str]:
         if isinstance(call_id, str) and call_id != "":
             ids.add(call_id)
     return sorted(ids)
-
-
-def _submitted_graph_uids_of(messages: list[ChatMessage]) -> list[str]:
-    """从被截断消息里取 submit_task_graph 成功产出的图 uid（精准关联，不按时间）。"""
-
-    uids: set[str] = set()
-    for m in messages:
-        if not m.tool_call_json:
-            continue
-        try:
-            raw = json.loads(m.tool_call_json)
-        except json.JSONDecodeError:
-            logger.warning("tool_call_json 解析失败 message_id=%s", m.id)
-            continue
-        if not isinstance(raw, dict) or raw.get("name") != "submit_task_graph":
-            continue
-        result = raw.get("result")
-        if not isinstance(result, dict):
-            continue
-        uid = result.get("graph_uid")
-        if isinstance(uid, str) and uid != "":
-            uids.add(uid)
-    return sorted(uids)
 
 
 def normalize_tool_call(raw: dict) -> dict:
@@ -1175,7 +1151,6 @@ async def prepare_resend_from_user_message(
                 raise ValueError("attachments_json 含无效 id")
             attachment_ids.append(item)
     removed = [m for m in messages if m.seq >= target.seq]
-    graph_uids = _submitted_graph_uids_of(removed)
     await artifact_service.delete_for_messages(
         db,
         session_id=session_id,
@@ -1185,13 +1160,10 @@ async def prepare_resend_from_user_message(
     for m in removed:
         await db.delete(m)
     await db.commit()
-    # 消息落定后级联清理该消息产出的任务图，避免删了对话卡却残留图在右栏工作台。
-    await task_graph_service.purge_graphs(db, graph_uids)
     logger.info(
-        "已删除用户消息及后续投影以便重发 session_id=%s from_message_id=%s purge_graphs=%s",
+        "已删除用户消息及后续投影以便重发 session_id=%s from_message_id=%s",
         session_id,
         message_id,
-        graph_uids,
     )
     remaining = await list_messages(db, session_id)
     await _replay_adk_events(

@@ -22,12 +22,6 @@ from app.tools.memory import (
     update_memory,
 )
 from app.tools.platform_api import call_platform_api, search_platform_api
-from app.tools.task_graph import (
-    get_task_graph,
-    propose_task_graph_change,
-    submit_task_graph,
-    update_task_graph,
-)
 from app.tools.user_input import ASK_USER_TOOL_NAME, ask_user
 
 # mount 说明装配时机：always = 随 SkillToolset 始终装配；per_turn = 由对话开关决定
@@ -87,34 +81,6 @@ BUILTIN_TOOL_SPECS: list[dict[str, str]] = [
         "description": "向用户发起澄清：弹卡片让用户选择选项或填写信息，答案回流后继续",
         # 只在有人值守的对话里用：子 Agent 与工作流无人值守，不挂载该工具
         "risk": "safe",
-        "mount": "always",
-    },
-    {
-        "name": "submit_task_graph",
-        "group": "taskgraph",
-        "description": "提交一张任务图：节点按 depends_on 表达并行/串行/汇合拓扑；用户确认后按拓扑执行，收尾自动汇总进对话",
-        "risk": "safe",
-        "mount": "always",
-    },
-    {
-        "name": "get_task_graph",
-        "group": "taskgraph",
-        "description": "按图标识取执行进度快照：各节点状态、结论、证据与用量",
-        "risk": "safe",
-        "mount": "always",
-    },
-    {
-        "name": "update_task_graph",
-        "group": "taskgraph",
-        "description": "按用户意见调整任务图节点与依赖（整图替换）；仅草稿态可改",
-        "risk": "safe",
-        "mount": "always",
-    },
-    {
-        "name": "propose_task_graph_change",
-        "group": "taskgraph",
-        "description": "对草稿任务图提交增量变更（增删节点、改节点字段、增删依赖），先展示变更给用户确认后才写入；仅草稿态可改",
-        "risk": "mutating",
         "mount": "always",
     },
     {
@@ -209,10 +175,6 @@ _BUILTIN_TOOL_REGISTRY: dict[str, Any] = {
     "query_knowledge": query_knowledge,
     "web_search": _web_search_signature,
     ASK_USER_TOOL_NAME: ask_user,
-    "submit_task_graph": submit_task_graph,
-    "get_task_graph": get_task_graph,
-    "update_task_graph": update_task_graph,
-    "propose_task_graph_change": propose_task_graph_change,
     "create_skill": _create_skill_signature,
     "install_skill_from_url": _install_skill_from_url_signature,
     "install_skill_from_zip": _install_skill_from_zip_signature,
@@ -316,7 +278,6 @@ BUILTIN_TOOL_GROUPS: dict[str, dict[str, str]] = {
     "search": {"title": "联网搜索", "title_en": "Web search"},
     "memory": {"title": "记忆", "title_en": "Memory"},
     "interaction": {"title": "澄清交互", "title_en": "User input"},
-    "taskgraph": {"title": "任务图执行", "title_en": "Task graph"},
     "config": {"title": "技能管理", "title_en": "Skill management"},
     "platform": {"title": "平台操作", "title_en": "Platform operations"},
 }

@@ -1,6 +1,6 @@
 // MermaidGraph — 共享 Mermaid 图渲染组件。
 //
-// 任务图拓扑、知识库图表等统一走这里：动态加载 mermaid（按需 chunk），
+// 知识库图表等统一走这里：动态加载 mermaid（按需 chunk），
 // 主题跟随明暗模式，配色走项目语义 token；渲染失败时退回源码展示，内容不丢。
 //
 // 单个图用 mermaid.render 渲染到容器；与 Knowledge 页 markdown 围栏里的

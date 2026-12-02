@@ -3,7 +3,7 @@
 背景：MCP 工具（如 codebase-memory.get_architecture）可能返回数百万字符的结果，
 整块作为 FunctionResponse 回喂模型会撑爆上下文（400 context length exceeded），
 直接打断对话。这里用 ADK 官方的 after_tool_callback 作为所有工具、所有执行路径
-（主对话 / 审批续跑 / 试跑台 / taskgraph / workflow / 子助理）的唯一收口，
+（主对话 / 审批续跑 / 试跑台 / workflow / 子助理）的唯一收口，
 在结果变成 FunctionResponse 之前做长度收敛，带截断标记让用户知情。
 
 设计：只做逐字符串上限 max_chars——超大工具结果的根因是个别巨型字段

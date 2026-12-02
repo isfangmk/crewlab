@@ -20,8 +20,6 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 # 沙盒服务安装依赖时也复用它，保证「画布上能填的」与「容器里肯装的」同一套规则。
 PIP_NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}(==[A-Za-z0-9._+!-]{1,32})?$")
 # 节点 id 既进 ADK node_path/日志，也作为 output_key 基名，限制成标识符。
-# 任务图 spec 直接复用本常量：草稿校验与执行装配必须同一口径，否则含 `-` 的 id
-# 能过草稿却在 build_definition 处抛 ValidationError，后台任务静默死掉。
 NODE_ID_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 # 变量名：与节点 ID 同规则，便于 {{var}} 插值时不会误吞标点。
 _VAR_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")

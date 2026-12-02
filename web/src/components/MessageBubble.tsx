@@ -37,14 +37,11 @@ import { Button, Chip, ChoiceChip, CodeBlock, DropdownMenu, DropdownMenuContent,
 import { Modal } from '@/components/Modal';
 import { RejectApprovalDialog } from '@/components/RejectApprovalDialog';
 import { ThinkingPanel } from '@/components/ThinkingPanel';
-import { TaskGraphCard } from '@/components/taskgraph/TaskGraphCard';
-import type { TaskGraphLocateTarget } from '@/components/taskgraph/TaskGraphWorkbench';
 import { SourceList, sourceAnchor } from '@/components/SourcesBlock';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { InterpreterArtifacts, type InterpreterArtifact } from '@/components/InterpreterArtifacts';
 import { interpreterArtifactsOf } from '@/lib/artifactResult';
-import { describeGraphChange, parseGraphChangeLines, type TaskGraphChangeLine } from '@/lib/taskGraphChange';
 
 export type ConfigDraftResult = {
   kind: 'config_draft';
@@ -79,12 +76,6 @@ type Props = {
   followupsActive?: boolean;
   /** 点击建议问题：填入输入框并立即发送 */
   onUseSuggestion?(text: string): void;
-  /** 引用角标/任务图卡定位：跳右栏工作台的节点 */
-  onLocate?(target: TaskGraphLocateTarget): void;
-  /** 任务图卡可交互（非只读账号）；保留原名以复用调用点，语义改为任务图 */
-  onLocatePlan?(target: TaskGraphLocateTarget): void;
-  /** 会话内任务图发现的最大编号：>0 时正文 [n] 渲染为引用角标 */
-  findingCount?: number;
   /** 正文锚点命中的内联图表：键为 [[图:关键词]]，由 artifact_inline 事件填充。 */
   inlineArtifacts?: Record<string, InterpreterArtifact>;
   /** 思考段真实流入时长（ms，轨迹 recorder 注入）；仅 thinking 消息使用 */
@@ -101,9 +92,6 @@ export function MessageBubble({
   onEditResend,
   followupsActive,
   onUseSuggestion,
-  onLocate,
-  onLocatePlan,
-  findingCount,
   inlineArtifacts,
   thinkingDurationMs,
 }: Props) {
@@ -113,11 +101,10 @@ export function MessageBubble({
         call={fromSummary(message.tool_call)}
         pending={message.pending}
         onConfirmConfigDraft={onConfirmConfigDraft}
-        onLocatePlan={onLocatePlan}
       />
     );
   }
-  if (message.role === 'tool') return <ToolBubble message={message} onConfirmConfigDraft={onConfirmConfigDraft} onLocate={onLocate} onLocatePlan={onLocatePlan} />;
+  if (message.role === 'tool') return <ToolBubble message={message} onConfirmConfigDraft={onConfirmConfigDraft} />;
   if (message.role === 'user') {
     return (
       <UserBubble
@@ -149,9 +136,6 @@ export function MessageBubble({
       onConfirmConfigDraft={onConfirmConfigDraft}
       followupsActive={followupsActive}
       onUseSuggestion={onUseSuggestion}
-      onLocate={onLocate}
-      onLocatePlan={onLocatePlan}
-      findingCount={findingCount}
       inlineArtifacts={inlineArtifacts}
     />
   );
@@ -175,20 +159,18 @@ function fromSummary(tc: ToolCallSummary) {
 
 /**
  * 正文里独立的 [n] 换成可点角标链接：
- * #cite-n  → 任务图排查发现（右栏工作台定位）
  * #source-n → 知识/网页引用来源（跳本回答末尾引用列表第 n 条）
- * 两套编号各自按上限判定，超出范围的保持原文（模型编造的编号不渲染成角标）。
+ * 超出来源个数的保持原文（模型编造的编号不渲染成角标）。
  */
-function decorateCitations(text: string, findingCount: number, sourceCount: number): string {
+function decorateCitations(text: string, sourceCount: number): string {
   // 先转义数值/时间范围里的单 ~，否则 GFM 会把两段范围配对成删除线划掉中间文字
   const safe = escapeRangeTildes(text);
-  if (findingCount <= 0 && sourceCount <= 0) return safe;
+  if (sourceCount <= 0) return safe;
   return safe.replace(/\[(\d{1,2})\](?!\()/g, (m, nStr: string) => {
     const n = Number(nStr);
     if (n < 1) return m;
     // 知识引用优先：来源列表就在本回答末尾，角标就地跳转
     if (n <= sourceCount) return `[${n}](#source-${n})`;
-    if (n <= findingCount) return `[${n}](#cite-${n})`;
     return m;
   });
 }
@@ -429,7 +411,7 @@ function compactUserContent(
   return tr('确认创建这条告警规则', 'Confirm creating this alert rule');
 }
 
-function AssistantBubble({ message, onConfirmConfigDraft, followupsActive, onUseSuggestion, onLocate, onLocatePlan, findingCount = 0, inlineArtifacts }: Props) {
+function AssistantBubble({ message, onConfirmConfigDraft, followupsActive, onUseSuggestion, inlineArtifacts }: Props) {
   // Codex-style: no rounded card around assistant prose. Render markdown
   // flush against the column so headings/lists/code blocks read like a
   // document. Tool calls (when attached) appear as their own rows inside
@@ -440,8 +422,8 @@ function AssistantBubble({ message, onConfirmConfigDraft, followupsActive, onUse
   const { body: rawBody, questions } = useMemo(() => parseFollowups(message.content ?? ''), [message.content]);
   // 本回合引用来源是后端落库器写在最后一条正文行上的权威数据；前端只读，不从工具卡现算。
   const sources = message.sources ?? [];
-  // 汇总引用角标：知识引用优先跳本回答末尾来源列表，任务图发现跳右栏工作台
-  const body = useMemo(() => decorateCitations(rawBody, findingCount, sources.length), [rawBody, findingCount, sources.length]);
+  // 引用角标：知识引用跳本回答末尾来源列表
+  const body = useMemo(() => decorateCitations(rawBody, sources.length), [rawBody, sources.length]);
   // 自动汇总是后端补写的 assistant 消息：按普通正文渲染，只用一条细顶线标识收口
   const isSummary = message.id.startsWith('auto-summary-');
   // 内联图表只按正文里的 [[图:关键词]] 锚点归位，位置由模型决定：
@@ -477,27 +459,13 @@ function AssistantBubble({ message, onConfirmConfigDraft, followupsActive, onUse
           </button>
         );
       }
-      // 排查发现角标：定位右栏工作台对应发现
-      if (href?.startsWith('#cite-')) {
-        const n = Number(href.slice(6));
-        return (
-          <button
-            type="button"
-            onClick={() => onLocate?.({ kind: 'finding', n })}
-            className="mx-0.5 inline-flex h-[15px] min-w-[15px] items-center justify-center rounded bg-info/15 px-[3px] align-[2px] text-[9px] font-semibold text-info hover:bg-info/25"
-            aria-label={tr(`引用发现 ${n}`, `Cite finding ${n}`)}
-          >
-            {children}
-          </button>
-        );
-      }
       return (
         <a href={href} target="_blank" rel="noreferrer">
           {children}
         </a>
       );
     },
-  }), [onLocate, tr]);
+  }), [tr]);
   // 记住被点的那条并高亮「已提问」；点一次即发问，整组随即失效
   const [usedQuestion, setUsedQuestion] = useState<string | null>(null);
   const stats = message.stats ?? null;
@@ -541,7 +509,6 @@ function AssistantBubble({ message, onConfirmConfigDraft, followupsActive, onUse
           key={`${tc.name}-${i}`}
           call={tc}
           onConfirmConfigDraft={onConfirmConfigDraft}
-          onLocatePlan={onLocatePlan}
         />
       ))}
       {questions.length > 0 && (
@@ -619,7 +586,7 @@ function AssistantBubble({ message, onConfirmConfigDraft, followupsActive, onUse
   );
 }
 
-function ToolBubble({ message, onConfirmConfigDraft, onLocatePlan }: Props) {
+function ToolBubble({ message, onConfirmConfigDraft }: Props) {
   // History-reload path: the message persisted by the agent loop only
   // carries the tool name + JSON result string. We don't have args for
   // these (would need to join chat_tool_calls); show what we have.
@@ -631,7 +598,6 @@ function ToolBubble({ message, onConfirmConfigDraft, onLocatePlan }: Props) {
   return (
     <ToolCallBlock
       onConfirmConfigDraft={onConfirmConfigDraft}
-      onLocatePlan={onLocatePlan}
       pending={message.pending}
       call={{
         name: message.tool_name ?? 'tool',
@@ -652,7 +618,6 @@ function ToolCallBlock({
   call,
   onConfirmConfigDraft,
   pending,
-  onLocatePlan,
 }: {
   call: {
     name: string;
@@ -666,12 +631,7 @@ function ToolCallBlock({
   onConfirmConfigDraft?: ConfirmConfigDraft;
   /** 回合未收口：排查折叠块只展示进行态 */
   pending?: boolean;
-  onLocatePlan?: (target: TaskGraphLocateTarget) => void;
 }) {
-  // 任务图工具卡走专属折叠块（拓扑节点 + 草稿确认 + 实时进度）
-  if (call.name === 'submit_task_graph') {
-    return <TaskGraphCard call={call} pending={pending} interactive={onLocatePlan !== undefined} />;
-  }
   // 工具卡只展示输入/输出；检索正文不在卡下罗列，引用统一在回答末尾由 SourceList 呈现。
   return (
     <ToolCallCard
@@ -681,7 +641,7 @@ function ToolCallBlock({
   );
 }
 
-// 工具调用卡片：对话气泡与任务图工作台共用，保证工具卡在两处是同一套样式/交互。
+// 工具调用卡片：对话气泡里的工具行，折叠一致的输入/输出交互。
 export function ToolCallCard({
   call,
   onConfirmConfigDraft,
@@ -1068,9 +1028,7 @@ function PendingApprovalCard({ approvalID, kind, toolName, command }: { approval
   const [approvedToolName, setApprovedToolName] = useState(toolName);
   const [creds, setCreds] = useState<string[]>([]);
   const [rejectOpen, setRejectOpen] = useState(false);
-  const [graphChangeLines, setGraphChangeLines] = useState<TaskGraphChangeLine[] | null>(null);
   const isHostBash = approvalKind === 'host_bash';
-  const isGraphChange = approvalKind === 'graph_change';
 
   // 与审批页权威状态对齐：mount 拉一次；idle 时短轮询，跨页批准后能切到已执行。
   const { state, setState, errText, setErrText } = useApprovalSync({
@@ -1091,12 +1049,6 @@ function PendingApprovalCard({ approvalID, kind, toolName, command }: { approval
       setCmd(JSON.stringify({ tool: p.tool_name ?? approvedToolName, arguments: p.arguments }, null, 2));
       if (p.tool_name) setApprovedToolName(p.tool_name);
       if (Array.isArray(p.credentials)) setCreds(p.credentials.filter(Boolean));
-      // 改图提案：把 changes_json 投影成可读清单；解析不了则留 null，渲染回退原始 JSON。
-      setGraphChangeLines(
-        (a.kind || approvalKind) === 'graph_change'
-          ? parseGraphChangeLines(p.arguments)
-          : null,
-      );
     },
     onExecuted: (a) => setResultText(a.result ?? ''),
   });
@@ -1135,9 +1087,7 @@ function PendingApprovalCard({ approvalID, kind, toolName, command }: { approval
       <div className="flex items-center gap-2 border-b border-zinc-800/60 px-3 py-2">
         <ShieldAlert size={13} className="text-warn" />
         <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-zinc-200">
-          {isGraphChange
-            ? tr('确认以下任务图调整', 'Confirm task graph changes')
-            : isHostBash
+          {isHostBash
               ? tr('需要你确认才能在边端主机执行', 'Needs your approval to run on the edge host')
               : approvalKind === 'cloud_bash'
                 ? tr('需要你确认才能在云端执行', 'Needs your approval to run in the cloud')
@@ -1146,20 +1096,9 @@ function PendingApprovalCard({ approvalID, kind, toolName, command }: { approval
         <StatusPill tone={pill.tone} label={pill.label} pulse={pill.pulse} className="shrink-0" />
       </div>
       <div className="px-3 pb-2.5 pt-2">
-        {isGraphChange && graphChangeLines ? (
-          <ul className="mb-2 space-y-1">
-            {graphChangeLines.map((line, i) => (
-              <li key={i} className="flex items-start gap-1.5 text-[12px] leading-5 text-zinc-300">
-                <span aria-hidden className="mt-[3px] h-1.5 w-1.5 shrink-0 rounded-full bg-sky-400" />
-                <span>{describeGraphChange(line, tr)}</span>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <CodeBlock maxHeightClassName="max-h-40" className="mb-2">
-            {cmd || tr('(待执行操作)', '(proposed action)')}
-          </CodeBlock>
-        )}
+        <CodeBlock maxHeightClassName="max-h-40" className="mb-2">
+          {cmd || tr('(待执行操作)', '(proposed action)')}
+        </CodeBlock>
         {creds.length > 0 && (
           <div className="mb-2 flex flex-wrap items-center gap-1 text-[11px] text-zinc-400">
             <span>{tr('将注入凭证：', 'Injects credentials: ')}</span>
