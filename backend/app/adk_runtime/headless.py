@@ -2,8 +2,8 @@
 
 排查 worker 与计划步骤共用这一个执行循环：预算三重（步数/墙钟/token 软限），
 超时/超限/停止/异常全部转成结构化结果，绝不让异常打断整个回合。
-工具异常已在 agent 装配层兜底成错误结果（on_tool_error_callback），
-模型可自行修正重试；引擎只兜底回合级故障。
+工具异常与结果截断已收进 App 级插件（run_plugins），模型可自行修正重试；
+引擎只兜底回合级故障。用量与耗时也由插件统一统计。
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from google.adk.agents.run_config import RunConfig
 from google.adk.runners import InMemoryRunner
 from google.genai import types
 
-from app.adk_runtime.usage import usage_from_event
+from app.adk_runtime.run_plugins import RunMetrics, build_runner_with_plugins
 
 logger = logging.getLogger(__name__)
 
@@ -175,14 +175,22 @@ async def run_headless_turn(
             findings=findings or [],
             error=error,
             usage=usage or {},
-            duration_ms=int((time.monotonic() - started) * 1000),
+            duration_ms=(
+                metrics.duration_ms
+                if metrics.duration_ms is not None
+                else int((time.monotonic() - started) * 1000)
+            ),
             log_text="\n".join(log_lines),
             tool_trace=list(tool_trace_partial),
         )
 
     await _log(opening)
 
-    runner = InMemoryRunner(agent=agent, app_name=app_name)
+    runner, metrics = build_runner_with_plugins(
+        app_name=app_name,
+        root=agent,
+        in_memory=True,
+    )
     try:
         try:
             result = await asyncio.wait_for(
@@ -192,6 +200,7 @@ async def run_headless_turn(
                     budget=budget,
                     log=_log,
                     stop_check=stop_check,
+                    metrics=metrics,
                     usage_partial=usage_partial,
                     tool_trace_partial=tool_trace_partial,
                     session_state=session_state,
@@ -249,6 +258,7 @@ async def _run_turn(
     # log 按 (line, tool=...) 调用；可选关键字参数无法用普通 Callable 精确表达
     log: Callable[..., Awaitable[None]],
     stop_check: Callable[[], bool],
+    metrics: RunMetrics,
     usage_partial: dict[str, int],
     tool_trace_partial: list[dict[str, Any]],
     session_state: dict[str, Any] | None = None,
@@ -285,15 +295,10 @@ async def _run_turn(
     final_partial_seen = False
     text_delta_count = 0
     replay_skipped = 0
-    usage_prompt: int | None = None
-    usage_completion: int | None = None
-    usage_total: int | None = None
     stopped = False
     # 调用意图：模型在 tools 调用前输出的说明文字，作为"为什么调用"的证据；
     # 发放给第一个 function_call 后清空，避免串到无关调用。
     pending_intent: list[str] = []
-    # call_id -> 调用起始时刻（monotonic），用于工具耗时。
-    tool_started: dict[str, float] = {}
 
     async for event in runner.run_async(
         user_id=runner.app_name,
@@ -304,25 +309,13 @@ async def _run_turn(
         if stop_check():
             stopped = True
             break
-        piece = usage_from_event(event)
-        if piece is not None:
-            prompt_n, completion_n, total_n = piece
-            if prompt_n is not None:
-                usage_prompt = (usage_prompt or 0) + prompt_n
-            if completion_n is not None:
-                usage_completion = (usage_completion or 0) + completion_n
-            if total_n is not None:
-                usage_total = (usage_total or 0) + total_n
-            # 先同步用量再看预算：超限中断也要留下已消耗的部分
-            if usage_prompt is not None:
-                usage_partial["prompt_tokens"] = usage_prompt
-            if usage_completion is not None:
-                usage_partial["completion_tokens"] = usage_completion
-            if usage_total is not None:
-                usage_partial["total_tokens"] = usage_total
-            # token 软限：累计消耗超预算即中止该回合
-            if budget.token_budget > 0 and (usage_total or 0) > budget.token_budget:
-                raise BudgetExceeded(f"预算超限：已用 {usage_total} tokens（上限 {budget.token_budget}）")
+        # 用量由插件 on_event_callback 累加；先同步再看预算，超限中断也留下已消耗部分
+        usage_partial.clear()
+        usage_partial.update(metrics.usage())
+        if budget.token_budget > 0 and (metrics.total_tokens or 0) > budget.token_budget:
+            raise BudgetExceeded(
+                f"预算超限：已用 {metrics.total_tokens} tokens（上限 {budget.token_budget}）"
+            )
         content = getattr(event, "content", None)
         if content is None or getattr(content, "parts", None) is None:
             continue
@@ -344,7 +337,6 @@ async def _run_turn(
                     tool_trace_partial.append(entry)
                     intent = " ".join(pending_intent).strip()
                     pending_intent.clear()
-                    tool_started[cid] = time.monotonic()
                     if on_tool_event is not None:
                         await on_tool_event({
                             "phase": "tool_call",
@@ -364,9 +356,7 @@ async def _run_turn(
                 response_entry = trace_by_call.get(cid) if isinstance(cid, str) else None
                 if response_entry is not None:
                     response_entry["response"] = _trace_value(response)
-                elapsed_ms = 0
-                if isinstance(cid, str) and cid in tool_started:
-                    elapsed_ms = int((time.monotonic() - tool_started.pop(cid)) * 1000)
+                elapsed_ms = metrics.tool_durations_ms.get(cid, 0)
                 if on_tool_event is not None:
                     await on_tool_event({
                         "phase": "tool_result",
@@ -417,7 +407,7 @@ async def _run_turn(
         len(answer),
         called_tool_names,
         stopped,
-        usage_total,
+        metrics.total_tokens,
     )
     return {
         "stopped": stopped,

@@ -14,12 +14,12 @@ from datetime import UTC, datetime
 from typing import Any, Sequence
 from uuid import uuid4
 
-from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
 from google.genai import types
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.adk_runtime.run_plugins import build_runner_with_plugins
 from app.common.lookup import get_or_raise
 from app.adk_runtime import workflow_graph
 from app.adk_runtime.workflow_nodes import (
@@ -360,9 +360,9 @@ async def run_single_node(
             stop_after=node_id,
             run_uid=run.run_uid,
         )
-        runner = Runner(
+        runner, _metrics = build_runner_with_plugins(
             app_name=WORKFLOW_APP_NAME,
-            node=assembly.graph,
+            root=assembly.graph,
             session_service=session_service,
         )
         session = await session_service.create_session(
@@ -599,9 +599,9 @@ async def _drive(
         # limit reached）。末尾落库时会话自动重开事务；expire_on_commit=False，
         # 已加载的运行行属性归还不失效。
         await db.commit()
-        runner = Runner(
+        runner, _metrics = build_runner_with_plugins(
             app_name=WORKFLOW_APP_NAME,
-            node=assembly.graph,
+            root=assembly.graph,
             session_service=session_service,
         )
         session = await session_service.create_session(

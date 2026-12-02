@@ -16,15 +16,13 @@ from uuid import uuid4
 
 from google.adk.agents._streaming_mode import StreamingMode
 from google.adk.agents.run_config import RunConfig
-from google.adk.apps import App
 from google.adk.runners import Runner
 from google.adk.sessions import BaseSessionService
 from google.adk.utils._function_call_names import REQUEST_CONFIRMATION_FUNCTION_CALL_NAME
 from google.genai import types
 
 from app.adk_runtime.agent_factory import build_chat_agent
-from app.adk_runtime.context_compaction import build_events_compaction_config
-from app.adk_runtime.usage import usage_from_event
+from app.adk_runtime.run_plugins import RunMetrics, build_runner_with_plugins
 from app.services.knowledge.knowledge_scope import KnowledgeScope
 from app.tools.builtin_names import all_builtin_tool_names
 from app.tools.user_input import ASK_USER_TOOL_NAME
@@ -32,30 +30,6 @@ from app.tools.user_input import ASK_USER_TOOL_NAME
 logger = logging.getLogger(__name__)
 
 APP_NAME = "ai_workbench"
-
-
-def _build_runner(
-    agent: Any, session_service: BaseSessionService, context_compaction_threshold: int | None
-) -> Runner:
-    """构造 Runner，把上下文压缩配置挂到 App（ADK 唯一读取点）。
-
-    Runner(agent=...) 旧路径内部构造的 App 不带 events_compaction_config，
-    压缩不会生效。这里显式构造 App 并传 app=，root_agent 与 name 保持一致，
-    session 归属不变（app_name 即 APP_NAME）。
-    """
-    compaction = build_events_compaction_config(context_compaction_threshold)
-    app = App(
-        name=APP_NAME,
-        root_agent=agent,
-        events_compaction_config=compaction,
-    )
-    logger.info(
-        "装配 Runner app=%s agent=%s events_compaction=%s",
-        APP_NAME,
-        getattr(agent, "name", "?"),
-        "on" if compaction is not None else "off",
-    )
-    return Runner(app=app, session_service=session_service)
 
 
 @dataclass(frozen=True)
@@ -83,8 +57,6 @@ class _TurnBuffer:
     final_thought_partial_seen: bool = False
     pending_tool_names: dict[str, str] = field(default_factory=dict)
     pending_tool_args: dict[str, dict[str, Any]] = field(default_factory=dict)
-    # tool_call_id → monotonic 起点，用于统计耗时
-    pending_tool_started_at: dict[str, float] = field(default_factory=dict)
     # 正文/思考气泡的 monotonic 起点：首帧 delta 时置位，帧内带 elapsed_ms 供前端算流入耗时
     answer_started_at: float | None = None
     thinking_started_at: float | None = None
@@ -240,9 +212,8 @@ def _begin_tool_cards(buf: _TurnBuffer) -> None:
 
 
 def _tool_start_frame(
-    buf: _TurnBuffer, call_id: str, name: str, args: dict[str, Any]
+    call_id: str, name: str, args: dict[str, Any]
 ) -> SseFrame:
-    buf.pending_tool_started_at[call_id] = time.monotonic()
     return SseFrame(
         event="tool_start",
         data={
@@ -266,17 +237,14 @@ def tool_response_status(response: Any) -> str:
 
 
 def _tool_end_frame(
-    buf: _TurnBuffer,
     *,
+    metrics: RunMetrics,
     call_id: str,
     name: str,
     status: str,
     response: Any,
 ) -> SseFrame:
-    started = buf.pending_tool_started_at.pop(call_id, None)
-    if started is None:
-        raise ValueError(f"tool_end 缺少开始时间: {call_id}")
-    duration_ms = int((time.monotonic() - started) * 1000)
+    duration_ms = metrics.tool_durations_ms.get(call_id, 0)
     error = response.get("error") if isinstance(response, dict) else None
     return SseFrame(
         event="tool_end",
@@ -305,7 +273,7 @@ async def _iter_runner_events(
     new_message: types.Content,
     model: str,
     thinking_enabled: bool,
-    seed_tool_started_at: dict[str, float] | None = None,
+    metrics: RunMetrics,
     max_llm_calls: int = 0,
     abort_signal: asyncio.Event | None = None,
     should_rewind: Callable[[], bool] | None = None,
@@ -323,16 +291,8 @@ async def _iter_runner_events(
     if max_llm_calls > 0:
         run_config.max_llm_calls = max_llm_calls
     buf = _TurnBuffer()
-    # 审批恢复：新缓冲没有 tool_start，用决策时刻作为耗时起点
-    if seed_tool_started_at is not None:
-        buf.pending_tool_started_at.update(seed_tool_started_at)
-    run_started_at = time.monotonic()
     adk_seq = 0
     sse_seq = 0
-    # 累计 ADK usage；拿不到则 done 里显式 null，禁止假 0
-    usage_prompt: int | None = None
-    usage_completion: int | None = None
-    usage_total: int | None = None
     # ADK 节点失败会先入队一个带 error_code/error_message 的 Event 再抛异常。
     # 生产端两种报错都可能发生：异常由外层 try/except 转 error 帧，错误 Event
     # 过去却被这里跳过（后续即便不抛也会误发 done）。统一在此收口：见过错误
@@ -340,19 +300,6 @@ async def _iter_runner_events(
     # 用户主动插话置位 abort_signal 时 ADK 也会报 INVOCATION_ABORTED：这种情况
     # 直接 break 走 done 收尾，不发 error（否则用户操作被弹成红框）。
     error_frame_emitted = False
-
-    def _absorb_usage(event: Any) -> None:
-        nonlocal usage_prompt, usage_completion, usage_total
-        piece = usage_from_event(event)
-        if piece is None:
-            return
-        prompt, completion, total = piece
-        if prompt is not None:
-            usage_prompt = (usage_prompt or 0) + prompt
-        if completion is not None:
-            usage_completion = (usage_completion or 0) + completion
-        if total is not None:
-            usage_total = (usage_total or 0) + total
 
     def _log_sse(frame: SseFrame) -> None:
         nonlocal sse_seq
@@ -471,7 +418,6 @@ async def _iter_runner_events(
         if error_frame_emitted:
             # 已发 error 终态，后续事件（含异常前的收尾帧）不再分发。
             continue
-        _absorb_usage(event)
         calls = _function_calls(event.content)
         responses = _function_responses(event.content)
         inbound_text = _answer_text_from_content(event.content)
@@ -580,7 +526,7 @@ async def _iter_runner_events(
                     buf.pending_tool_args[tool_call_id] = tool_args
                     if tool_call_id not in buf.seen_tool_call_ids:
                         buf.seen_tool_call_ids.add(tool_call_id)
-                        start_frame = _tool_start_frame(buf, tool_call_id, tool_name, tool_args)
+                        start_frame = _tool_start_frame(tool_call_id, tool_name, tool_args)
                         _log_sse(start_frame)
                         yield start_frame
                     approval_frame = SseFrame(
@@ -614,7 +560,7 @@ async def _iter_runner_events(
                 buf.seen_tool_call_ids.add(call_id)
                 buf.pending_tool_names[call_id] = name
                 buf.pending_tool_args[call_id] = args
-                start_frame = _tool_start_frame(buf, call_id, name, args)
+                start_frame = _tool_start_frame(call_id, name, args)
                 _log_sse(start_frame)
                 yield start_frame
             continue
@@ -648,7 +594,7 @@ async def _iter_runner_events(
             # 信封固定带 error 字段，成功为空串。
             status = tool_response_status(response)
             end_frame = _tool_end_frame(
-                buf,
+                metrics=metrics,
                 call_id=call_id,
                 name=name,
                 status=status,
@@ -696,12 +642,9 @@ async def _iter_runner_events(
                 "created_at": "",
             },
             "tool_calls": [],
-            "usage": {
-                "prompt_tokens": usage_prompt,
-                "completion_tokens": usage_completion,
-                "total_tokens": usage_total,
-            },
-            "duration_ms": round((time.monotonic() - run_started_at) * 1000),
+            "usage": metrics.usage(),
+            "duration_ms": metrics.duration_ms,
+            "first_token_ms": metrics.first_token_ms,
             "iterations": 1,
             "had_final_text": buf.had_answer_text,
         },
@@ -786,9 +729,14 @@ async def stream_adk_turn(
         skills=skills,
         builtin_tools=builtin_tools,
         include_followups=include_followups,
+    )
+    runner, metrics = build_runner_with_plugins(
+        app_name=APP_NAME,
+        root=agent,
+        session_service=session_service,
+        context_compaction_threshold=context_compaction_threshold,
         max_tool_result_chars=max_tool_result_chars,
     )
-    runner = _build_runner(agent, session_service, context_compaction_threshold)
     existing = await session_service.get_session(
         app_name=APP_NAME, user_id=user_id, session_id=session_id
     )
@@ -813,6 +761,7 @@ async def stream_adk_turn(
             new_message=message,
             model=model,
             thinking_enabled=thinking_enabled,
+            metrics=metrics,
             max_llm_calls=max_turns,
             abort_signal=abort_signal,
             should_rewind=should_rewind,
@@ -886,9 +835,15 @@ async def stream_adk_confirmation(
         knowledge_scope=knowledge_scope,
         skills=skills,
         builtin_tools=builtin_tools,
-        max_tool_result_chars=max_tool_result_chars,
     )
-    runner = _build_runner(agent, session_service, context_compaction_threshold)
+    runner, metrics = build_runner_with_plugins(
+        app_name=APP_NAME,
+        root=agent,
+        session_service=session_service,
+        context_compaction_threshold=context_compaction_threshold,
+        max_tool_result_chars=max_tool_result_chars,
+        seeded_tool_started_at={tool_call_id: time.monotonic()},
+    )
     existing = await session_service.get_session(
         app_name=APP_NAME, user_id=user_id, session_id=session_id
     )
@@ -932,7 +887,7 @@ async def stream_adk_confirmation(
             new_message=message,
             model=model,
             thinking_enabled=thinking_enabled,
-            seed_tool_started_at={tool_call_id: time.monotonic()},
+            metrics=metrics,
             max_llm_calls=max_turns,
         ):
             yield frame

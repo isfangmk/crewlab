@@ -1,15 +1,16 @@
-"""工具异常兜底：on_tool_error_callback 把报错转成错误结果回给模型。
+"""工具异常兜底：App 级插件 on_tool_error_callback 把报错转成错误结果回给模型。
 
 ADK 对非 MCP 工具的异常默认不兜底，异常冒泡会终止整个 agent 回合
-（对话轮次 / worker 一路）；这里钉住装配入口的统一兜底行为。
+（对话轮次 / worker 一路）；这里钉住统一插件的兜底行为。
 """
 
 from __future__ import annotations
 
 import pytest
 
-from app.adk_runtime.agent_factory import build_chat_agent, tool_error_as_result
+from app.adk_runtime.agent_factory import build_chat_agent
 from app.adk_runtime.naming import split_tools_and_toolsets
+from app.adk_runtime.run_plugins import ToolErrorPlugin
 from app.adk_runtime.web_search_tool import build_web_search_tool
 from app.services.platform.web_search_service import deepseek_web_search
 
@@ -24,29 +25,29 @@ class _Boom:
 async def test_tool_error_becomes_result_with_reason_and_retry() -> None:
     """工具抛错 → 错误结果（带原因与重试指引），异常不冒泡。"""
 
-    result = await tool_error_as_result(_Boom(), {}, None, ValueError("炸了"))
+    result = await ToolErrorPlugin().on_tool_error_callback(
+        tool=_Boom(), tool_args={}, tool_context=None, error=ValueError("炸了")
+    )
     assert "error" in result
     assert "boom_tool" in result["error"]
     assert "炸了" in result["error"]
     assert "重试" in result["error"]
 
 
-def test_chat_agent_registers_tool_error_callback() -> None:
-    """对话/子代理/worker 共用的装配入口必须挂上兜底回调。"""
+def test_runner_plugins_register_tool_error_fallback() -> None:
+    """统一 Runner 装配入口必须挂上兜底插件（全局覆盖所有路径）。"""
 
-    agent = build_chat_agent(
-        provider_id="custom",
-        model="m",
-        model_prefix="openai/",
-        base_url="https://example.com/v1",
-        api_key="k",
-        agent_name="t",
-        agent_description="",
-        persona_instruction="",
-        thinking_enabled=False,
-        skills=[],
+    from google.adk.agents import LlmAgent
+
+    from app.adk_runtime.run_plugins import build_runner_with_plugins
+
+    runner, _ = build_runner_with_plugins(
+        app_name="test",
+        root=LlmAgent(name="t", model="m", instruction=""),
+        in_memory=True,
     )
-    assert len(agent.canonical_on_tool_error_callbacks) == 1
+    names = [plugin.name for plugin in runner.plugin_manager.plugins]
+    assert "tool_error_fallback" in names
 
 
 def test_chat_agent_without_skills_does_not_mount_skill_toolset() -> None:

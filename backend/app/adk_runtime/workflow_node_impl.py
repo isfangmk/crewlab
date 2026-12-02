@@ -731,15 +731,20 @@ class SwitchNode(CanvasNode):
         agent = self._tools.get("switch_agent")
         if agent is None:
             raise LookupError(f"条件分支缺少模型装配: {node.id}")
-        from google.adk.runners import InMemoryRunner
         from google.genai import types
+
+        from app.adk_runtime.run_plugins import build_runner_with_plugins
 
         options = " / ".join(branches)
         prompt = (
             f"{workflow_vars.render(node.expression, state)}\n\n"
             f"只允许回答以下之一：{options}"
         )
-        runner = InMemoryRunner(agent=agent, app_name="workflow_branch")
+        runner, _metrics = build_runner_with_plugins(
+            app_name="workflow_branch",
+            root=agent,
+            in_memory=True,
+        )
         try:
             session = await runner.session_service.create_session(
                 app_name="workflow_branch", user_id="workflow"

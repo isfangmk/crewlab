@@ -14,6 +14,7 @@ import pytest
 from google.adk.events import Event
 from google.genai import types
 
+from app.adk_runtime.run_plugins import RunMetrics
 from app.adk_runtime.stream_bridge import SseFrame, _iter_runner_events
 
 
@@ -52,6 +53,7 @@ async def _collect(
             new_message=types.Content(role="user", parts=[types.Part(text="你好")]),
             model="test-model",
             thinking_enabled=False,
+            metrics=RunMetrics(),
             abort_signal=signal,
             should_rewind=should_rewind,
         )

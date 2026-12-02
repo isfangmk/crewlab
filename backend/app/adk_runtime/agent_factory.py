@@ -7,12 +7,9 @@ from typing import Any
 
 from google.adk.agents import LlmAgent
 from google.adk.models.lite_llm import LiteLlm
-from google.adk.tools.base_tool import BaseTool
-from google.adk.tools.tool_context import ToolContext
 
 from app.adk_runtime.naming import root_adk_name, split_tools_and_toolsets
 from app.adk_runtime.tool_approval import build_before_tool_callback
-from app.adk_runtime.tool_result_budget import build_after_tool_callback
 from app.adk_runtime.toolset import build_builtin_tools
 from app.models.llm import LlmProvider
 from app.services.knowledge.knowledge_scope import KnowledgeScope
@@ -25,29 +22,6 @@ logger = logging.getLogger(__name__)
 # 工作流节点单步耗时上限：节点本身也有 timeout_seconds，这里给模型一个兜底值。
 WORKFLOW_LLM_TIMEOUT_SECONDS = 180
 
-
-async def tool_error_as_result(
-    tool: BaseTool,
-    args: dict[str, Any],  # pyright: ignore[reportUnusedParameter] — ADK 契约参数
-    tool_context: ToolContext,  # pyright: ignore[reportUnusedParameter] — ADK 契约参数
-    error: Exception,
-) -> dict[str, Any]:
-    """工具异常转错误结果：带原因回给模型、可重试，不打断本轮执行。
-
-    ADK 只对 MCP 工具内置了异常兜底；其余工具抛错会一路冒泡终止整个
-    agent 回合（对话轮次 / worker 一路）。这里在装配入口统一兜底，
-    覆盖所有对话、子代理与排查 worker。
-    """
-
-    name = getattr(tool, "name", "") or "工具"
-    reason = str(error) or type(error).__name__
-    logger.warning("工具执行失败 name=%s err=%s", name, error)
-    return {
-        "error": (
-            f"工具 {name} 执行失败：{reason}。"
-            "请按报错原因修正参数后重试，或改用其他线索继续。"
-        )
-    }
 
 # 主聊天人设：按主题分段组织，便于增删单条规则而不误伤其它约束。
 CHAT_AGENT_INSTRUCTION = """\
@@ -149,8 +123,6 @@ def build_chat_agent(
     include_followups: bool = True,
     # 自定义工具闸门（如 worker 只读拦截）；缺省走审批闸门
     before_tool_callback: Any = None,
-    # 工具结果回喂模型的字符上限；None = 内置默认。所有工具/路径统一收口。
-    max_tool_result_chars: int | None = None,
 ) -> LlmAgent:
     """按配置-模型与助理人设装配 LlmAgent；extra_tools 挂 MCP SearchableToolset 等。
 
@@ -188,7 +160,7 @@ def build_chat_agent(
     logger.info(
         "装配 LlmAgent agent=%s provider=%s model=%s litellm_model=%s base_url=%s "
         "extra_tools=%s extra_toolsets=%s extra_body_keys=%s thinking=%s timeout=%s "
-        "max_turns=%s persona_len=%s confirm_tools=%s max_tool_result_chars=%s",
+        "max_turns=%s persona_len=%s confirm_tools=%s",
         agent_name,
         provider_id,
         model,
@@ -202,7 +174,6 @@ def build_chat_agent(
         max_turns,
         len(persona_instruction),
         sorted(confirm_names),
-        max_tool_result_chars,
     )
     llm = LiteLlm(
         model=litellm_model,
@@ -247,10 +218,6 @@ def build_chat_agent(
                 confirm_names, disallowed_tool_names, rule_actions
             )
         ),
-        on_tool_error_callback=tool_error_as_result,
-        # 工具结果大小治理：所有工具结果在变成 FunctionResponse 回喂模型前
-        # 统一截断，防止超大结果撑爆上下文打断对话。
-        after_tool_callback=build_after_tool_callback(max_tool_result_chars),
     )
 
 

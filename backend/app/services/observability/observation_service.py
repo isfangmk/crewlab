@@ -73,12 +73,19 @@ class ChatTurnObservation:
         if self._first_token_ms is None:
             self._first_token_ms = int((time.perf_counter() - self._started_at) * 1000)
 
-    async def end_ok(self, *, usage: dict[str, int | None] | None) -> None:
+    async def end_ok(
+        self,
+        *,
+        usage: dict[str, int | None] | None,
+        duration_ms: int | None = None,
+        first_token_ms: int | None = None,
+    ) -> None:
         await _finish_turn(
             self.trace_id,
             status=STATUS_OK,
             started_at=self._started_at,
-            first_token_ms=self._first_token_ms,
+            first_token_ms=first_token_ms if first_token_ms is not None else self._first_token_ms,
+            duration_ms=duration_ms,
             usage=usage,
             error_message=None,
         )
@@ -94,16 +101,18 @@ class ChatTurnObservation:
             status=STATUS_ERROR,
             started_at=self._started_at,
             first_token_ms=self._first_token_ms,
+            duration_ms=None,
             usage=None,
             error_message=message,
         )
 
-    async def end_stopped(self) -> None:
+    async def end_stopped(self, *, duration_ms: int | None = None) -> None:
         await _finish_turn(
             self.trace_id,
             status=_STATUS_STOPPED,
             started_at=self._started_at,
             first_token_ms=self._first_token_ms,
+            duration_ms=duration_ms,
             usage=None,
             error_message=None,
         )
@@ -555,17 +564,23 @@ async def _finish_turn(
     status: str,
     started_at: float,
     first_token_ms: int | None,
+    duration_ms: int | None,
     usage: dict[str, int | None] | None,
     error_message: str | None,
 ) -> None:
-    duration_ms = int((time.perf_counter() - started_at) * 1000)
+    # 插件提供统一口径；无插件路径（如管理页直接调用）回退本地 perf_counter。
+    observed_duration = (
+        duration_ms
+        if duration_ms is not None
+        else int((time.perf_counter() - started_at) * 1000)
+    )
     prompt_tokens, completion_tokens, total_tokens = _split_usage(usage)
     async with SessionLocal() as db:
         row = await db.get(ObservationTurn, trace_id)
         if row is None:
             raise LookupError(f"观测记录不存在: {trace_id}")
         row.status = status
-        row.duration_ms = duration_ms
+        row.duration_ms = observed_duration
         row.first_token_ms = first_token_ms
         row.ended_at = datetime.now(timezone.utc)
         row.error_message = error_message
@@ -577,7 +592,7 @@ async def _finish_turn(
         "观测回合结束 trace_id=%s status=%s duration_ms=%s tokens=%s",
         trace_id,
         status,
-        duration_ms,
+        observed_duration,
         total_tokens,
     )
 

@@ -1778,6 +1778,8 @@ async def stream_session_message(
     terminal = "finished"
     error_message: str | None = None
     last_usage: dict[str, int | None] | None = None
+    last_duration_ms: int | None = None
+    last_first_token_ms: int | None = None
     try:
         async for frame in stream_adk_turn(
             session_id=session_id,
@@ -1826,9 +1828,6 @@ async def stream_session_message(
                 for extra in persister.drain_extra_frames():
                     yield extra
                 break
-            if frame.event == "assistant_delta":
-                # 首个正文增量到达即记录 TTFT；思考增量不计入
-                obs.mark_first_token()
             out = frame
             if frame.event in ("done", "error"):
                 terminal = frame.event
@@ -1850,6 +1849,12 @@ async def stream_session_message(
                         "completion_tokens": usage_raw.get("completion_tokens"),
                         "total_tokens": usage_raw.get("total_tokens"),
                     }
+                raw_duration = frame.data.get("duration_ms")
+                if isinstance(raw_duration, int):
+                    last_duration_ms = raw_duration
+                raw_ft = frame.data.get("first_token_ms")
+                if isinstance(raw_ft, int):
+                    last_first_token_ms = raw_ft
                 # SseFrame 不可变，拼上 trace_id 后重建
                 out = SseFrame(
                     event=out.event,
@@ -1865,9 +1870,13 @@ async def stream_session_message(
             # 否则会落进 end_ok 把失败回合记成成功。
             await obs.end_error_message(error_message or "回合执行失败")
         elif stopped:
-            await obs.end_stopped()
+            await obs.end_stopped(duration_ms=last_duration_ms)
         else:
-            await obs.end_ok(usage=last_usage)
+            await obs.end_ok(
+                usage=last_usage,
+                duration_ms=last_duration_ms,
+                first_token_ms=last_first_token_ms,
+            )
     except Exception as exc:
         await obs.end_error(exc)
         raise
