@@ -1,23 +1,18 @@
-"""对话消息队列：按会话用 Redis Stream 缓冲「回答进行中发送」的消息。
+"""对话输入队列：回答进行中发送的消息按会话缓冲，FIFO 消费。
 
-回答还在生成时用户再发的消息默认排队（可多条、可删除），当前回合结束后服务端
-按入队顺序依次消费，形成链式回合直到队列空。队列项支持原地改正文与标记插话。
+取代旧 chat_queue.py，重写的两点根因：
+- 旧「删除」先 XRANGE 扫描再用 pipeline 删，与出队 Lua 之间有竞态；现在所有写操作
+  （入队/删除/改正文/标记插话/出队）收口到 Lua 原子执行。
+- 旧改正文/标记插话在 Python 侧解码后手抄整条 payload，新增字段会丢；现在用
+  Lua cjson 只改目标字段，其余字段原样保留。
 
-设计要点：
-- 顺序用 Stream `chat:queue:{sid}`：天然按 sid 隔离、XRANGE 按入队顺序返回；
-  Stream 只存一个字段 iid（条目 UUID），**不存可变内容**。
-- 可变内容存 Hash `chat:queue:data:{sid}`：iid → JSON（正文/模型/开关/附件等）。
-  这样「改正文 / 标记插话」只改 Hash，不动 Stream，位置严格不变。
-  （Redis Stream 的 ID 单调递增、删后不可复用，若把正文放 Stream 里就无法原地改。）
-- 插话标记存 Hash `chat:queue:int:{sid}`：iid → "1"，出队 Lua 先扫出带标记的项
-  优先出队，实现「插话插队优先」。
-- 出队用 Lua（Stream 删条目 + 两个 Hash 删字段）原子完成，防多 worker 重复消费。
-- 每次操作都续 TTL（24h）：队列是临时缓冲，会话长期不活跃自动回收。
+插话语义不变：标记优先 + 打断当前回合 + 当前回合结束后优先出队起新回合。
+三键结构保留（Stream 保序 / Hash 存载荷 / int Hash 存插话优先索引）。
 
-key 约定与注释风格对齐 chat_stream_bus.py：
-  chat:queue:{sid}       —— Stream，字段仅 iid
-  chat:queue:data:{sid}  —— Hash，iid → JSON 字段
-  chat:queue:int:{sid}   —— Hash，iid → "1"（仅插话项）
+key 约定（均经 tenant_key 加租户前缀）：
+  chat:queue:{sid}       Stream，字段仅 iid
+  chat:queue:data:{sid}  Hash，iid → JSON
+  chat:queue:int:{sid}   Hash，iid → "1"（仅插话项）
 """
 
 from __future__ import annotations
@@ -34,16 +29,67 @@ from app.redis import get_redis, tenant_key
 
 logger = logging.getLogger(__name__)
 
-# 队列 TTL（秒）：24h。回答中排队的消息是临时缓冲，长期不活跃自动回收
+# 队列 TTL（秒）：24h。回答中排队的消息是临时缓冲，长期不活跃自动回收。
 _QUEUE_TTL = 24 * 3600
 
-# 原子出队：优先取插话标记项，否则第一条；Stream XDEL + 两个 Hash HDEL + 续 TTL。
-# 返回扁平数组 {stream_id, remaining, iid, field1, value1, ...}；空队列返回 nil。
-# Lua 内用 HGET int_key iid 判断插话标记，避免解析 JSON。
+# 入队：HSET 载荷 + XADD 保序 + 续 TTL 一步完成（旧实现分两次 pipeline，中途失败留孤儿 Hash）。
+_ENQUEUE_LUA = """
+local order, data = KEYS[1], KEYS[2]
+local ttl, iid, raw = tonumber(ARGV[1]), ARGV[2], ARGV[3]
+redis.call('HSET', data, iid, raw)
+redis.call('XADD', order, '*', 'iid', iid)
+redis.call('EXPIRE', order, ttl)
+redis.call('EXPIRE', data, ttl)
+return redis.call('XLEN', order)
+"""
+
+# 删除：XRANGE 找 iid 对应 stream_id + XDEL + 两 Hash 删字段 + 续 TTL，全程原子。
+_DELETE_LUA = """
+local order, data, ints = KEYS[1], KEYS[2], KEYS[3]
+local ttl, iid = tonumber(ARGV[1]), ARGV[2]
+local rows = redis.call('XRANGE', order, '-', '+')
+local sid = nil
+for _, row in ipairs(rows) do
+    if row[2][2] == iid then sid = row[1]; break end
+end
+if not sid then return 0 end
+redis.call('XDEL', order, sid)
+redis.call('HDEL', data, iid)
+redis.call('HDEL', ints, iid)
+redis.call('EXPIRE', order, ttl)
+redis.call('EXPIRE', data, ttl)
+redis.call('EXPIRE', ints, ttl)
+return 1
+"""
+
+# 改正文 / 标记插话共用一个原子补丁：cjson 只改目标字段，不重抄整条 payload。
+_PATCH_LUA = """
+local data, ints = KEYS[1], KEYS[2]
+local ttl, iid, field, value = tonumber(ARGV[1]), ARGV[2], ARGV[3], ARGV[4]
+local raw = redis.call('HGET', data, iid)
+if not raw then return 0 end
+local obj = cjson.decode(raw)
+if field == 'content' then
+    obj.content = value
+elseif field == 'interrupt' then
+    if value == '1' then
+        obj.interrupt = true
+        redis.call('HSET', ints, iid, '1')
+    else
+        obj.interrupt = false
+        redis.call('HDEL', ints, iid)
+    end
+end
+redis.call('HSET', data, iid, cjson.encode(obj))
+redis.call('EXPIRE', data, ttl)
+redis.call('EXPIRE', ints, ttl)
+return 1
+"""
+
+# 出队：优先取插话标记项，否则第一条；Stream XDEL + Hash HDEL + 续 TTL 原子完成。
+# 返回扁平数组 {stream_id, remaining, iid, 'json', raw_json}；空队列返回 nil。
 _DEQUEUE_LUA = """
-local order = KEYS[1]
-local data = KEYS[2]
-local ints = KEYS[3]
+local order, data, ints = KEYS[1], KEYS[2], KEYS[3]
 local ttl = tonumber(ARGV[1])
 local entries = redis.call('XRANGE', order, '-', '+')
 if #entries == 0 then
@@ -153,21 +199,23 @@ def _decode_item(stored: str, position: int) -> QueueItem | None:
     )
 
 
-async def _renew_ttl(session_id: str) -> None:
-    redis = get_redis()
-    pipe = redis.pipeline()
-    pipe.expire(_order_key(session_id), _QUEUE_TTL)
-    pipe.expire(_data_key(session_id), _QUEUE_TTL)
-    pipe.expire(_int_key(session_id), _QUEUE_TTL)
-    await cast(Awaitable[Any], pipe.execute())
-
-
 async def total(session_id: str) -> int:
     """队列剩余条数；顺带续 TTL。供通知 payload.total 使用。"""
-
     redis = get_redis()
-    count = await redis.xlen(_order_key(session_id))
-    await _renew_ttl(session_id)
+    count = await cast(Awaitable[int], redis.xlen(_order_key(session_id)))
+    await cast(
+        Awaitable[Any],
+        redis.eval(
+            "redis.call('EXPIRE', KEYS[1], ARGV[1]); "
+            "redis.call('EXPIRE', KEYS[2], ARGV[1]); "
+            "redis.call('EXPIRE', KEYS[3], ARGV[1])",
+            3,
+            _order_key(session_id),
+            _data_key(session_id),
+            _int_key(session_id),
+            str(_QUEUE_TTL),
+        ),
+    )
     return count
 
 
@@ -184,7 +232,6 @@ async def enqueue(
     owner_uid: int | None,
 ) -> tuple[str, int]:
     """入队一条消息，返回 (item_id, position)；position 为入队后队列长度。"""
-
     redis = get_redis()
     item_id = uuid.uuid4().hex
     payload: dict[str, Any] = {
@@ -199,21 +246,26 @@ async def enqueue(
         "created_at": datetime.now(timezone.utc).isoformat(),
         "interrupt": False,
     }
-    pipe = redis.pipeline()
-    pipe.hset(_data_key(session_id), item_id, _encode_item(item_id, payload))
-    pipe.xadd(_order_key(session_id), {"iid": item_id})
-    await cast(Awaitable[Any], pipe.execute())
-    await _renew_ttl(session_id)
-    position = await redis.xlen(_order_key(session_id))
+    position = await cast(
+        Awaitable[int],
+        redis.eval(
+            _ENQUEUE_LUA,
+            2,
+            _order_key(session_id),
+            _data_key(session_id),
+            str(_QUEUE_TTL),
+            item_id,
+            _encode_item(item_id, payload),
+        ),
+    )
     logger.info("消息入队 session_id=%s item_id=%s position=%s", session_id, item_id, position)
-    return item_id, position
+    return item_id, int(position)
 
 
 async def list_items(session_id: str) -> list[QueueItem]:
     """按入队顺序列出全部消息；position 为 1 起的下标。"""
-
     redis = get_redis()
-    rows = await redis.xrange(_order_key(session_id), min="-", max="+")
+    rows = await cast(Awaitable[list[Any]], redis.xrange(_order_key(session_id), min="-", max="+"))
     iids = [fields.get("iid", "") for _, fields in rows]
     stored = (
         await cast(Awaitable[list[Any]], redis.hmget(_data_key(session_id), *iids))
@@ -227,99 +279,72 @@ async def list_items(session_id: str) -> list[QueueItem]:
         decoded = _decode_item(raw, position) if isinstance(raw, str) else None
         if decoded is not None:
             items.append(decoded)
-    await _renew_ttl(session_id)
+    await total(session_id)  # 续 TTL
     logger.info("队列列表 session_id=%s total=%s", session_id, len(items))
     return items
 
 
 async def delete(session_id: str, item_id: str) -> bool:
-    """按 item_id 删除一条；返回是否删到了。"""
-
+    """按 item_id 原子删除一条；返回是否删到了。"""
     redis = get_redis()
-    order_key = _order_key(session_id)
-    rows = await redis.xrange(order_key, min="-", max="+")
-    target_id = next(
-        (stream_id for stream_id, fields in rows if fields.get("iid") == item_id), None
+    removed = await cast(
+        Awaitable[int],
+        redis.eval(
+            _DELETE_LUA,
+            3,
+            _order_key(session_id),
+            _data_key(session_id),
+            _int_key(session_id),
+            str(_QUEUE_TTL),
+            item_id,
+        ),
     )
-    if target_id is None:
-        return False
-    pipe = redis.pipeline()
-    pipe.xdel(order_key, target_id)
-    pipe.hdel(_data_key(session_id), item_id)
-    pipe.hdel(_int_key(session_id), item_id)
-    await cast(Awaitable[Any], pipe.execute())
-    await _renew_ttl(session_id)
-    logger.info("队列项删除 session_id=%s item_id=%s removed=1", session_id, item_id)
-    return True
+    logger.info("队列项删除 session_id=%s item_id=%s removed=%s", session_id, item_id, removed)
+    return bool(removed)
 
 
 async def update_content(session_id: str, item_id: str, content: str) -> bool:
-    """原地改队列项正文：只改 Hash，Stream 顺序与位置不变。"""
-
+    """原地改队列项正文：原子改 JSON 单字段，Stream 顺序与其余字段不变。"""
     redis = get_redis()
-    data_key = _data_key(session_id)
-    raw = await cast(Awaitable[str | None], redis.hget(data_key, item_id))
-    if raw is None:
-        return False
-    item = _decode_item(raw, position=1)
-    if item is None:
-        return False
-    payload = {
-        "content": content,
-        "provider": item.provider or "",
-        "model": item.model or "",
-        "thinking_enabled": item.thinking_enabled,
-        "web_search_enabled": item.web_search_enabled,
-        "attachment_ids": item.attachment_ids,
-        "mentions": item.mentions,
-        "owner_uid": item.owner_uid,
-        "created_at": item.created_at,
-        "interrupt": item.interrupt,
-    }
-    await cast(Awaitable[int], redis.hset(data_key, item_id, _encode_item(item_id, payload)))
-    await _renew_ttl(session_id)
-    logger.info("队列项改正文 session_id=%s item_id=%s", session_id, item_id)
-    return True
+    changed = await cast(
+        Awaitable[int],
+        redis.eval(
+            _PATCH_LUA,
+            2,
+            _data_key(session_id),
+            _int_key(session_id),
+            str(_QUEUE_TTL),
+            item_id,
+            "content",
+            content,
+        ),
+    )
+    logger.info("队列项改正文 session_id=%s item_id=%s changed=%s", session_id, item_id, changed)
+    return bool(changed)
 
 
 async def mark_interrupt(session_id: str, item_id: str, value: bool = True) -> bool:
-    """标记/取消队列项插话：只改 Hash（int 索引 + data 内字段），位置不变。"""
-
+    """标记/取消队列项插话：原子改 JSON 单字段 + 优先索引，位置不变。"""
     redis = get_redis()
-    data_key = _data_key(session_id)
-    raw = await cast(Awaitable[str | None], redis.hget(data_key, item_id))
-    if raw is None:
-        return False
-    item = _decode_item(raw, position=1)
-    if item is None:
-        return False
-    payload = {
-        "content": item.content,
-        "provider": item.provider or "",
-        "model": item.model or "",
-        "thinking_enabled": item.thinking_enabled,
-        "web_search_enabled": item.web_search_enabled,
-        "attachment_ids": item.attachment_ids,
-        "mentions": item.mentions,
-        "owner_uid": item.owner_uid,
-        "created_at": item.created_at,
-        "interrupt": value,
-    }
-    pipe = redis.pipeline()
-    pipe.hset(data_key, item_id, _encode_item(item_id, payload))
-    if value:
-        pipe.hset(_int_key(session_id), item_id, "1")
-    else:
-        pipe.hdel(_int_key(session_id), item_id)
-    await cast(Awaitable[Any], pipe.execute())
-    await _renew_ttl(session_id)
+    changed = await cast(
+        Awaitable[int],
+        redis.eval(
+            _PATCH_LUA,
+            2,
+            _data_key(session_id),
+            _int_key(session_id),
+            str(_QUEUE_TTL),
+            item_id,
+            "interrupt",
+            "1" if value else "0",
+        ),
+    )
     logger.info("队列项插话标记 session_id=%s item_id=%s value=%s", session_id, item_id, value)
-    return True
+    return bool(changed)
 
 
 async def dequeue(session_id: str) -> QueueItem | None:
-    """原子出队第一条（优先插话项：Lua Stream XDEL + Hash HDEL）；队列空返回 None。"""
-
+    """原子出队第一条（优先插话项）；队列空返回 None。"""
     redis = get_redis()
     raw = await cast(
         Awaitable[Any],
@@ -336,8 +361,7 @@ async def dequeue(session_id: str) -> QueueItem | None:
         return None
     # Lua 返回扁平数组 1-based：{stream_id, remaining, iid, 'json', raw_json}
     # redis-py 转 0-based：raw[3]='json' 标记，raw[4] 才是正文 JSON
-    position = 1
-    item = _decode_item(raw[4], position) if len(raw) > 4 else None
+    item = _decode_item(raw[4], 1) if len(raw) > 4 else None
     if item is None:
         return None
     logger.info(

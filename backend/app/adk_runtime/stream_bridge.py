@@ -9,13 +9,14 @@ import asyncio
 import json
 import logging
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any  # noqa: I001 — used by extra_tools
 from uuid import uuid4
 
 from google.adk.agents._streaming_mode import StreamingMode
 from google.adk.agents.run_config import RunConfig
+from google.adk.events import Event
 from google.adk.runners import Runner
 from google.adk.sessions import BaseSessionService
 from google.adk.utils._function_call_names import REQUEST_CONFIRMATION_FUNCTION_CALL_NAME
@@ -52,6 +53,8 @@ class _TurnBuffer:
     # 本段助理气泡是否已流出过正文；随后出现工具时换新气泡，避免后到的字写回工具上方
     answer_streamed_in_bubble: bool = False
     had_answer_text: bool = False
+    # 本回合已流式下发的正文累积，仅供插话中断时补写回 ADK session（DB 侧由 persister 落库）
+    answer_parts: list[str] = field(default_factory=list)
     final_partial_seen: bool = False
     # 与正文同理：跳过 ADK 终包对已推 partial 思考的整段回放
     final_thought_partial_seen: bool = False
@@ -140,6 +143,7 @@ def _answer_delta_frame(buf: _TurnBuffer, text: str, *, is_partial: bool) -> Sse
         buf.final_partial_seen = True
     buf.answer_streamed_in_bubble = True
     buf.had_answer_text = True
+    buf.answer_parts.append(text)
     now = time.monotonic()
     if buf.answer_started_at is None:
         buf.answer_started_at = now
@@ -276,12 +280,12 @@ async def _iter_runner_events(
     metrics: RunMetrics,
     max_llm_calls: int = 0,
     abort_signal: asyncio.Event | None = None,
-    should_rewind: Callable[[], bool] | None = None,
 ) -> AsyncIterator[SseFrame]:
     """把一次 Runner.run_async 转成有序 SSE 帧；abort_signal 置位即中止 ADK invocation。
 
-    should_rewind：abort 发生时回调决定是否 rewind 被中断的 invocation。插话要
-    rewind（避免下一轮延续旧任务），停止（stop）不要（保留上下文供「重新生成」）。
+    被中止的 invocation 不 rewind：DB 侧 AdkFramePersister 已把半句回答落库，若
+    再让 ADK rewind 撤销同一轮事件，会造成两轨不一致（模型看不到那轮问答）。
+    interrupted 标记由 is_interject 统一判定，是否延续旧任务交给模型看历史自行判断。
     """
 
     if model == "":
@@ -374,31 +378,39 @@ async def _iter_runner_events(
                     session_id,
                     event_error_code,
                 )
-                # 用 ADK 官方 rewind 撤销本次 invocation：否则 session 里留下
-                # 「上一问 + 空回复」，下一轮模型会误以为上一问没答完而延续旧任务。
-                # 停止（非插话）不 rewind，保留上下文供「重新生成」。
-                invocation_id = getattr(event, "invocation_id", None)
-                do_rewind = bool(invocation_id) and (should_rewind is None or should_rewind())
-                logger.info(
-                    "中断收口判定 session_id=%s invocation_id=%s rewind=%s（False=停止，保留上下文）",
-                    session_id,
-                    invocation_id,
-                    do_rewind,
-                )
-                if do_rewind:
+                # 把已流式下发的半句补进 ADK session：否则 ADK 历史里本轮只有
+                # user 消息，下一轮模型会看到两条连续 user 而把插话当成补充要求，
+                # 继续答上一个问题（DB 已落半句，两轨必须一致）。
+                half_text = "".join(buf.answer_parts)
+                if half_text:
                     try:
-                        await runner.rewind_async(
-                            user_id=user_id,
-                            session_id=session_id,
-                            rewind_before_invocation_id=invocation_id,
+                        adk_session = await runner.session_service.get_session(
+                            app_name=APP_NAME, user_id=user_id, session_id=session_id
                         )
-                    except Exception:  # noqa: BLE001 - rewind 失败不能冒泡成 error 帧，那会重新弹出插话要消除的红框
-                        # ADK 在 invocation 不在 session 时会抛 InvocationNotFoundError；
-                        # 中断已按 done 收尾，此处只记录，不让 exceptionally 污染终态。
+                        if adk_session is not None:
+                            await runner.session_service.append_event(
+                                session=adk_session,
+                                event=Event(
+                                    author=runner.agent.name,
+                                    content=types.Content(
+                                        role="model",
+                                        parts=[types.Part(text=half_text)],
+                                    ),
+                                ),
+                            )
+                            logger.info(
+                                "插话半句已补写回 ADK session session_id=%s len=%s",
+                                session_id,
+                                len(half_text),
+                            )
+                        else:
+                            logger.warning(
+                                "插话半句补写跳过：ADK session 不存在 session_id=%s",
+                                session_id,
+                            )
+                    except Exception:  # noqa: BLE001 - 补写失败不阻断插话收尾
                         logger.exception(
-                            "插话 rewind 失败 session_id=%s invocation_id=%s",
-                            session_id,
-                            invocation_id,
+                            "插话半句补写 ADK session 失败 session_id=%s", session_id
                         )
                 # break 立即跳出走 done 收尾：前端即时收到终态，不弹红框，
                 # 队列里的插话消息也能立刻起新回合。
@@ -702,7 +714,6 @@ async def stream_adk_turn(
     builtin_tools: list[str] = all_builtin_tool_names(),
     include_followups: bool = True,
     abort_signal: asyncio.Event | None = None,
-    should_rewind: Callable[[], bool] | None = None,
     max_tool_result_chars: int | None = None,
     context_compaction_threshold: int | None = None,
 ) -> AsyncIterator[SseFrame]:
@@ -764,7 +775,6 @@ async def stream_adk_turn(
             metrics=metrics,
             max_llm_calls=max_turns,
             abort_signal=abort_signal,
-            should_rewind=should_rewind,
         ):
             yield frame
     finally:

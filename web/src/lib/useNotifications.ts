@@ -29,8 +29,14 @@ export function useNotifications(): void {
       switch (kind) {
         case 'turn_started':
           // 另一标签发起了新回合：本标签若开着同一会话，据此立即 attach 续流。
+          // turn_id 必须带上：发起页要用它区分自己的回合与插话/排队触发的新回合。
           if (typeof payload.session_id === 'string') {
-            emitChatLive({ type: 'turn_started', sessionId: payload.session_id });
+            emitChatLive({
+              type: 'turn_started',
+              sessionId: payload.session_id,
+              turnId: typeof payload.turn_id === 'string' ? payload.turn_id : '',
+              source: typeof payload.source === 'string' ? payload.source : 'user',
+            });
           }
           break;
         case 'chat_refetch':

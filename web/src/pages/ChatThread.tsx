@@ -338,7 +338,7 @@ export default function ChatThreadPage() {
   const attachControllerRef = useRef<AbortController | null>(null);
   const attachActiveRef = useRef(false);
   // onLive 是空依赖 effect：用 ref 持有最新 attach 函数，供 turn_started 实时触发。
-  const tryAttachRef = useRef<() => void>(() => {});
+  const tryAttachRef = useRef<(turnId?: string) => void>(() => {});
 
   const localStreams = useRef(new WeakSet<AbortController>());
 
@@ -1050,17 +1050,20 @@ export default function ChatThreadPage() {
     return () => window.removeEventListener(CHAT_QUEUE_CHANGED_EVENT, onQueueChanged);
   }, [refreshQueue, sessionId]);
 
-  // 多标签页续流：打开/切到本会话，或收到 turn_started 通知时，若 Redis 登记有
-  // 进行中回合且不是本标签发起的，attach 该回合事件流补发+续推（走 onLive 同一套渲染）。
-  const tryAttachActiveTurn = useCallback(() => {
+  // 多标签页/插话新回合续流：连该回合事件流补发+续推（走 onLive 同一套渲染）。
+  // knownTurnId 来自 turn_started 通知：插话/排队触发的新回合由后端后台起，
+  // 本页没有对应 controller，必须按 turn_id 精确 attach 才能实时看到输出。
+  const tryAttachActiveTurn = useCallback((knownTurnId?: string) => {
     if (!sessionId) return;
-    // 本标签正在发（自己持有 controller）时由自己的 SSE 路径消费，不重复 attach
-    if (getChatTurnController(sessionId) !== null) return;
+    // 无明确 turn_id（打开会话/切回）时才靠 controller 判断，避免重复 attach
+    if (!knownTurnId) {
+      if (getChatTurnController(sessionId) !== null) return;
+    }
     // 已 attach 且未中止：避免 turn_started 重复触发时叠第二条流。
     if (attachControllerRef.current && !attachControllerRef.current.signal.aborted) return;
     const ctrl = new AbortController();
     attachControllerRef.current = ctrl;
-    void attachActiveTurn(sessionId, ctrl.signal)
+    void attachActiveTurn(sessionId, ctrl.signal, knownTurnId)
       .then((attached) => {
         // 只有真连上活跃回合才标记收流中；无活跃回合（返回 false）时
         // 绝不能挡住 refetch，否则历史消息与账本都加载不出来。
@@ -1089,9 +1092,12 @@ export default function ChatThreadPage() {
       const detail = (ev as CustomEvent<ChatLiveDetail>).detail;
       if (!detail) return;
       if (detail.type === 'turn_started') {
-        // 另一标签发起了本会话的新回合：立即 attach 续流，实时看到输出，
-        // 不必等回合结束的 chat_refetch（发起页持有 controller，tryAttach 内部会跳过）。
-        if (detail.sessionId === sessionId) tryAttachRef.current();
+        if (detail.sessionId !== sessionId) return;
+        // 只有插话/排队触发的新回合（source=queue）才必须 attach：它由后端后台起，
+        // 发起页没有自己的 SSE 流，不 attach 就看不到输出，只能等结束后的 refetch。
+        // 用户主动发起的回合维持原逻辑：发起页自己消费，其它标签靠打开会话时 attach。
+        if (detail.source !== 'queue' || !detail.turnId) return;
+        tryAttachRef.current(detail.turnId);
         return;
       }
       if (detail.type === 'busy') {

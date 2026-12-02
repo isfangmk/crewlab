@@ -28,8 +28,5 @@ class StopSignal:
     def is_stopped(self, task_id: str) -> bool:
         return redis_distributed.is_stopped(self._key(task_id))
 
-    def has_active(self, task_id: str) -> bool:
-        return redis_distributed.has_active(self._key(task_id))
-
     async def end(self, task_id: str) -> None:
         await redis_distributed.end(self._key(task_id))

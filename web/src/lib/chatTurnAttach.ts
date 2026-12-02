@@ -12,17 +12,22 @@ import { getActiveTurn, openTurnEventStream } from '@/api/chat';
 import { readSseFrames } from '@/api/sse';
 import { emitChatLive, requestChatRefetch } from '@/lib/chatLiveBus';
 
-/** 打开会话时调用：若有进行中回合，attach 并续流；返回是否真的 attach 上。 */
+/** 打开会话时调用：若有进行中回合，attach 并续流；返回是否真的 attach 上。
+ *  knownTurnId 由 turn_started 通知给出：插话/排队触发的新回合不必再靠 getActiveTurn 猜，
+ *  也避免旧回合刚 done、新回合未登记时 active-turn 拿到空而错过。 */
 export async function attachActiveTurn(
   sessionId: string | number,
   signal?: AbortSignal,
+  knownTurnId?: string,
 ): Promise<boolean> {
-  let turnId: string | null;
-  try {
-    turnId = (await getActiveTurn(sessionId)).turn_id;
-  } catch {
-    // 查询失败不阻塞页面：最坏退回轮询补齐已落库内容
-    return false;
+  let turnId: string | null = knownTurnId ?? null;
+  if (!turnId) {
+    try {
+      turnId = (await getActiveTurn(sessionId)).turn_id;
+    } catch {
+      // 查询失败不阻塞页面：最坏退回轮询补齐已落库内容
+      return false;
+    }
   }
   if (!turnId) return false;
 

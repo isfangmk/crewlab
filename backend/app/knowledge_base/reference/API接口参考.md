@@ -19,7 +19,7 @@ Base URL：`http://127.0.0.1:18080/api/v1`。认证：`Authorization: Bearer <to
 | POST | /chat/sessions/{id}/messages/edit-resend | 编辑并重发 |
 | POST/GET | /chat/sessions/{id}/attachments | 上传/列出附件 |
 | POST | /chat/sessions/{id}/stop | 停止生成（软停止：帧间 `is_stopped` 轮询 break） |
-| POST | /chat/sessions/{id}/queue | 回答中入队一条消息（不打断当前回合） |
+| POST | /chat/sessions/{id}/queue | 入队一条消息（回答中不打断当前回合）；返回 `item_id`/`position`/`busy`（busy 由后端回合登记权威判定） |
 | GET | /chat/sessions/{id}/queue | 列出队列（每项含 `item_id`/`content`/`position`/`interrupt`） |
 | PATCH | /chat/sessions/{id}/queue/{item_id} | 原地改队列项正文（位置不变） |
 | POST | /chat/sessions/{id}/queue/{item_id}/interject | 插话：标记该条优先 + 真打断当前回合（`abort_signal` 中止 ADK），半句按 `interrupted` 标记落库 |
@@ -61,5 +61,5 @@ Base URL：`http://127.0.0.1:18080/api/v1`。认证：`Authorization: Bearer <to
 ## 约定
 
 - 写操作全部落审计；纯查询类接口不进审计。队列写操作审计：`session.queue_enqueue` / `session.queue_update` / `session.queue_interject` / `session.queue_delete`。
-- SSE 流的事件帧包含正文增量、工具卡、审批暂停（approval_pending）等类型，前端按帧类型分发；终态 `done` 在插话/停止打断时带 `interrupted: true`。
+- SSE 流的事件帧包含正文增量、工具卡、审批暂停（approval_pending）等类型，前端按帧类型分发；终态 `done` 仅在**插话**打断时带 `interrupted: true`（stop 统一走 `stopped`，不标打断，两处判定共用 `is_interject`）。
 - `queue_changed` 通知 payload 带 `action`（enqueued/dequeued/updated/interjected/deleted）与 `total`；前端收到后重拉 GET /queue（`interrupt` 字段由该接口返回，不在通知里）。

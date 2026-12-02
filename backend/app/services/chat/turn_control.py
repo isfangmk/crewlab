@@ -26,10 +26,6 @@ def is_stopped(session_id: str) -> bool:
     return _signal.is_stopped(session_id)
 
 
-def has_active_turn(session_id: str) -> bool:
-    return _signal.has_active(session_id)
-
-
 async def end_turn(session_id: str) -> None:
     """回合结束：清除进行中登记与停止标记。"""
 

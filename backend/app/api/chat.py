@@ -35,11 +35,11 @@ from app.schemas.chat import (
 )
 from app.services.chat import (
     attachment_service,
-    chat_queue,
     chat_service,
     chat_stream_bus,
     chat_stream_orchestrator,
     share_service,
+    turn_input_queue,
 )
 from app.services.observability.audit_service import write_audit
 from app.services.platform import notification_bus
@@ -637,11 +637,13 @@ async def enqueue_message(
     db: AsyncSession = Depends(get_db),
     user: AuthUser = Depends(require_not_viewer),
 ) -> dict:
-    """回答进行中发送消息：入队等待当前回合结束后依次消费。"""
+    """发送消息：回答进行中入队等待依次消费，空闲时前端应直接走 /messages/stream。"""
 
     session = await _get_owned_session(session_id, user, db)
 
-    item_id, position = await chat_queue.enqueue(
+    # 单一权威 busy 判定（后端回合登记），不再依赖前端 submitting 是否同步。
+    busy = await chat_stream_orchestrator.is_turn_busy(session_id)
+    item_id, position = await turn_input_queue.enqueue(
         session_id,
         content=body.content,
         provider=body.provider,
@@ -652,11 +654,11 @@ async def enqueue_message(
         mentions=body.mentions,
         owner_uid=session.owner_user_id,
     )
-    total = await chat_queue.total(session_id)
+    total = await turn_input_queue.total(session_id)
     await notification_bus.publish(
         session.owner_user_id,
         kind="queue_changed",
-        payload={"session_id": session_id, "action": "enqueued", "total": total},
+        payload={"session_id": session_id, "action": "enqueued", "total": total, "busy": busy},
     )
     await write_audit(
         actor_user_id=user.id,
@@ -665,7 +667,7 @@ async def enqueue_message(
         resource_id=session_id,
         detail={"session_id": session_id, "item_id": item_id, "position": position},
     )
-    return {"session_id": session_id, "item_id": item_id, "position": position}
+    return {"session_id": session_id, "item_id": item_id, "position": position, "busy": busy}
 
 
 @router.get("/chat/sessions/{session_id}/queue")
@@ -676,7 +678,7 @@ async def list_queue(
 ) -> dict:
     """列出会话排队消息（只读，按入队顺序）。"""
     await _get_owned_session(session_id, user, db)
-    items = await chat_queue.list_items(session_id)
+    items = await turn_input_queue.list_items(session_id)
     return {
         "items": [
             {
@@ -705,16 +707,16 @@ async def delete_queued_message(
 
     # 删前先取位置写审计；找不到视为 404，与 DELETE 语义一致
     position = next(
-        (it.position for it in await chat_queue.list_items(session_id) if it.item_id == item_id),
+        (it.position for it in await turn_input_queue.list_items(session_id) if it.item_id == item_id),
         None,
     )
     if position is None:
         raise HTTPException(status_code=404, detail=f"队列项不存在: {item_id}")
 
-    removed = await chat_queue.delete(session_id, item_id)
+    removed = await turn_input_queue.delete(session_id, item_id)
     if not removed:
         raise HTTPException(status_code=404, detail=f"队列项不存在: {item_id}")
-    total = await chat_queue.total(session_id)
+    total = await turn_input_queue.total(session_id)
     await notification_bus.publish(
         session.owner_user_id,
         kind="queue_changed",
@@ -742,9 +744,9 @@ async def update_queued_message(
 
     session = await _get_owned_session(session_id, user, db)
 
-    if not await chat_queue.update_content(session_id, item_id, body.content):
+    if not await turn_input_queue.update_content(session_id, item_id, body.content):
         raise HTTPException(status_code=404, detail=f"队列项不存在: {item_id}")
-    total = await chat_queue.total(session_id)
+    total = await turn_input_queue.total(session_id)
     await notification_bus.publish(
         session.owner_user_id,
         kind="queue_changed",
@@ -771,10 +773,10 @@ async def interject_queued_message(
 
     session = await _get_owned_session(session_id, user, db)
 
-    if not await chat_queue.mark_interrupt(session_id, item_id, True):
+    if not await turn_input_queue.mark_interrupt(session_id, item_id, True):
         raise HTTPException(status_code=404, detail=f"队列项不存在: {item_id}")
     interrupted = await chat_stream_orchestrator.request_interrupt(session_id)
-    total = await chat_queue.total(session_id)
+    total = await turn_input_queue.total(session_id)
     await notification_bus.publish(
         session.owner_user_id,
         kind="queue_changed",

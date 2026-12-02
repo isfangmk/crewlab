@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import SessionLocal
 from app.common.async_util import spawn_tracked
 from app.request_context import set_session_id
-from app.services.chat import chat_queue, chat_service, chat_stream_bus
+from app.services.chat import chat_service, chat_stream_bus, turn_input_queue
 from app.services.platform import notification_bus, redis_distributed
 
 logger = logging.getLogger(__name__)
@@ -65,8 +65,8 @@ def request_abort_local(session_id: str) -> bool:
     """仅置位本进程该会话的 abort_event，不走插话广播。
 
     供「停止」复用 ADK 的 abort 通道做即时中断（帧级轮询要等下一帧，
-    卡在 LLM/工具在途时延迟数秒）。stop 不 rewind、不标插话，与插话区分
-    由 turn_control.is_stopped 决定。
+    卡在 LLM/工具在途时延迟数秒）。stop 不标插话，与插话区分由
+    turn_control.is_stopped 决定。
     """
 
     return _fire_local_interrupt(session_id)
@@ -85,6 +85,15 @@ async def request_interrupt(session_id: str) -> bool:
         logger.exception("插话中断广播失败 session_id=%s", session_id)
     logger.info("插话中断请求 session_id=%s local_hit=%s", session_id, local_hit)
     return local_hit
+
+
+async def is_turn_busy(session_id: str) -> bool:
+    """单一权威 busy 判定：读 chat_stream_bus 的回合登记，取代前端 submitting 口径。
+
+    active_turn 只在 status=running 时返回登记（finish_turn 会改写 status），
+    因此后端入队端点据此判断「回答中」，不再依赖前端状态是否同步。
+    """
+    return await chat_stream_bus.active_turn(session_id) is not None
 
 
 def _decorate_terminal_frame(
@@ -119,7 +128,7 @@ async def _drain_one_queued_turn(session_id: str) -> None:
         except Exception:  # noqa: BLE001 - 清标志失败不阻断消费
             logger.exception("清除插话中断标志失败 session_id=%s", session_id)
         try:
-            item = await chat_queue.dequeue(session_id)
+            item = await turn_input_queue.dequeue(session_id)
         except Exception:  # noqa: BLE001 - 出队失败不能拖垮回合收尾
             logger.exception("队列出队失败 session_id=%s", session_id)
             return
@@ -127,7 +136,7 @@ async def _drain_one_queued_turn(session_id: str) -> None:
             return
 
         try:
-            remaining = await chat_queue.total(session_id)
+            remaining = await turn_input_queue.total(session_id)
         except Exception:  # noqa: BLE001 - 统计失败不阻断消费，total 退化为 0
             logger.exception("队列长度统计失败 session_id=%s", session_id)
             remaining = 0
@@ -164,6 +173,7 @@ async def _drain_one_queued_turn(session_id: str) -> None:
                 locale=None,
                 mentions=item.mentions or None,
                 owner_uid=item.owner_uid,
+                source="queue",
             )
         )
         return
@@ -184,6 +194,7 @@ async def begin_streamed_turn(
     owner_uid: int | None = None,
     include_followups: bool = True,
     before_produce: Callable[[AsyncSession], Awaitable[None]] | None = None,
+    source: str = "user",
 ) -> str:
     """登记回合 + 启动后台生产，返回 turn_id（HTTP 立即响应）。
 
@@ -199,11 +210,12 @@ async def begin_streamed_turn(
     turn_id = await chat_stream_bus.start_turn(session_id)
     # 回合开始广播：已打开同一会话的其它标签页据此立即 attach 续流，
     # 不必等回合结束的 chat_refetch 才看到输出（发起页自己走 SSE，不重复 attach）。
+    # source="queue" 的插话/排队新回合，发起页也没有自己的 SSE 流，同样必须 attach。
     if owner_uid is not None:
         await notification_bus.publish(
             owner_uid,
             kind="turn_started",
-            payload={"session_id": session_id, "turn_id": turn_id},
+            payload={"session_id": session_id, "turn_id": turn_id, "source": source},
         )
     spawn_tracked(
         _produce(

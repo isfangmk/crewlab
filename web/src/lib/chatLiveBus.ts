@@ -30,7 +30,9 @@ export type ChatLiveDetail =
   // 清掉流式残留 pending，放开「猜你想问」等只在收口后可点的入口。
   | { type: 'turn_done' }
   // 另一标签/带外入口发起了新回合：已打开该会话的标签据此立即 attach 续流。
-  | { type: 'turn_started'; sessionId: string };
+  // 带 turnId/source：source="queue" 是插话/排队触发的新回合，发起页无自己的 SSE 流，
+  // 必须按 turnId attach；其余 source 维持原逻辑（发起页自己消费，不重复 attach）。
+  | { type: 'turn_started'; sessionId: string; turnId: string; source: string };
 
 export function emitChatLive(detail: ChatLiveDetail): void {
   window.dispatchEvent(new CustomEvent<ChatLiveDetail>(CHAT_LIVE_EVENT, { detail }));

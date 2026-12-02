@@ -26,7 +26,7 @@ flowchart TD
 | 能力 | Redis 结构 | key 约定 | 主要模块 |
 |---|---|---|---|
 | 对话帧分发 | Stream | `chat:turn:{turn_id}` / `chat:active:{sid}` | `services/chat/chat_stream_bus.py` |
-| 对话排队消息 | Stream + 2 Hash | `chat:queue:{sid}`（保序）/ `chat:queue:data:{sid}`（可变内容）/ `chat:queue:int:{sid}`（插话标记） | `services/chat/chat_queue.py` |
+| 对话排队消息 | Stream + 2 Hash | `chat:queue:{sid}`（保序）/ `chat:queue:data:{sid}`（可变内容）/ `chat:queue:int:{sid}`（插话标记） | `services/chat/turn_input_queue.py` |
 | 工作流事件 | Stream | 每 run 一个 Stream | `services/workflow/workflow_events.py` |
 | 全局通知 | Stream | `notify:{uid}` | `services/platform/notification_bus.py`、`api/events.py` |
 | 分布式锁 | String（SET NX PX） | `lock:{name}` | `services/platform/redis_distributed.py` |
@@ -66,16 +66,17 @@ flowchart LR
 
 回答进行中用户再发的消息默认排队、当前回合结束后依次消费；队列项可**插话**（标记优先 + 真打断当前回合立即执行自己）、**修改**（原地改正文位置不变）、**删除**。这是**临时缓冲**，权威数据仍是落库消息；队列只存「起一个新回合所需参数」。相关中断/落库语义见《对话与智能体架构》。
 
-- **三层 key**（`chat_queue.py`）：
+- **三层 key**（`turn_input_queue.py`）：
   - `chat:queue:{sid}` —— Stream，**只存 iid**（字段 `iid`=UUID hex），保序权威；Stream ID 单调、删后不可复用，不存可变内容。
   - `chat:queue:data:{sid}` —— Hash，iid → JSON（正文/provider/model/开关/附件 id/mentions/owner_uid/created_at/interrupt）；改正文只改这里，位置不变。
   - `chat:queue:int:{sid}` —— Hash，iid → "1"（仅插话项）；Lua 出队用 `HGET` 判断优先，不解析 JSON。
   - 每次操作续 `QUEUE_TTL=24h`，长期不活跃自动回收；`_decode_item` 容错缺失/损坏字段，脏数据不中断消费链。
-- **操作**（`chat_queue.py`）：`enqueue`（pipe 同时 HSET data + XADD order，返回 iid+position）、`list_items`（XRANGE 取 iid 顺序 + HMGET data）、`update_content`（原地 HSET data 改正文）、`mark_interrupt`（改 data 内字段 + HSET/HDEL int 索引）、`delete`（XDEL + HDEL 两 Hash）、`total`（XLEN）；都续 TTL。
+- **所有写操作 Lua 原子**（重写根因：旧 `delete` 扫描+pipeline 与出队竞态、`update_content`/`mark_interrupt` 在 Python 侧手抄 payload 会丢新增字段）：`enqueue`（Lua 一步 HSET data + XADD order + 续 TTL，不留孤儿 Hash，返回 iid+position）、`delete`（Lua XRANGE 找 id + XDEL + 两 Hash HDEL + 续 TTL）、`update_content`/`mark_interrupt`（Lua `cjson` 只改目标字段，其余字段原样保留）、`list_items`（XRANGE 取 iid 顺序 + HMGET data）、`total`（XLEN + 续 TTL）。
 - **原子出队**：Lua 一次完成 `XRANGE` 全扫 → 优先取带 `interrupt=1` 的项（否则第一条）→ `XDEL` + 两个 Hash `HDEL` + 续 TTL + 返回 `{stream_id, remaining, iid, 'json', raw_json}`。必须原子，否则多 worker 会重复消费。注意 Lua 返回 1-based 扁平数组，redis-py 转 0-based 后正文在 `raw[4]`（`raw[3]` 是标记串 `'json'`）。空队列返回 nil。
+- **单一权威 busy 判定**：`chat_stream_orchestrator.is_turn_busy(sid)` 读 `chat_stream_bus.active_turn`（`status=running`）；`POST /queue` 据此回 `busy` 给前端，不再依赖前端 `submitting`。旧 `turn_control.has_active_turn` → `task_control.StopSignal.has_active` → `redis_distributed.has_active` 三层死代码已删。
 - **链式消费**（`chat_stream_orchestrator._drain_one_queued_turn`）：当前回合 `_produce` 的 finally 在 `chat_refetch` 通知之后调用；先清 `chat-interrupt:{sid}` 标志 → 原子取一条（插话优先）→ 发 `queue_changed(dequeued)` → `_spawn(begin_streamed_turn)` 起新回合；新回合 finally 再 drain，直到队列空。空正文脏项出队后跳过继续取（不死循环）。每次只起一个新回合。
-- **插话真打断**：`POST .../interject` 先 `mark_interrupt`，再 `request_interrupt(session_id)`——本进程置位该会话所有活跃 `abort_event` + `set_flag("chat-interrupt:{sid}")` 经 `flag:signal` 广播，其他 worker 的 `_listen_stops` hook 置位本地 event；`run_async(abort_signal=...)` 真中止当前回合，半句按 `interrupted` 标记落库。
-- **端点**：`POST .../queue`（入队，审计 `session.queue_enqueue`）、`GET .../queue`（列表，返回含 `interrupt` 字段）、`PATCH .../queue/{item_id}`（改正文，审计 `session.queue_update`）、`POST .../queue/{item_id}/interject`（插话，审计 `session.queue_interject`）、`DELETE .../queue/{item_id}`（审计 `session.queue_delete`）；同为 `require_not_viewer` + 会话属主校验，写操作都发 `queue_changed`（payload 带 `action`/`total`）。
+- **插话真打断**：`POST .../interject` 先 `mark_interrupt`，再 `request_interrupt(session_id)`——本进程置位该会话所有活跃 `abort_event` + `set_flag("chat-interrupt:{sid}")` 经 `flag:signal` 广播，其他 worker 的 `_listen_stops` hook 置位本地 event；`run_async(abort_signal=...)` 真中止当前回合，半句按 `interrupted` 标记落库（interrupted 判定见《对话与智能体架构》的 `is_interject` 单一口径）。
+- **端点**：`POST .../queue`（入队，返回 `busy`，审计 `session.queue_enqueue`）、`GET .../queue`（列表，返回含 `interrupt`）、`PATCH .../queue/{item_id}`（改正文，审计 `session.queue_update`）、`POST .../queue/{item_id}/interject`（插话，审计 `session.queue_interject`）、`DELETE .../queue/{item_id}`（审计 `session.queue_delete`）；同为 `require_not_viewer` + 会话属主校验，写操作都发 `queue_changed`（payload 带 `action`/`total`）。
 
 ## 事件总线跨进程化（阶段2）
 
@@ -152,7 +153,7 @@ flowchart LR
 |---|---|
 | 连接/配置/生命周期 | `app/redis/`、`config.py`（redis_url）、`main.py` lifespan |
 | 对话帧语义/key/TTL | `services/chat/chat_stream_bus.py` + `web/src/api/sse.ts` |
-| 对话排队消息/插话中断 | `services/chat/chat_queue.py`（三层存储+优先出队）、`api/chat.py`（五个 queue 端点）、`chat_stream_orchestrator._drain_one_queued_turn / request_interrupt`、`redis_distributed.register_interrupt_hook`（flag:signal 跨 worker） |
+| 对话排队消息/插话中断 | `services/chat/turn_input_queue.py`（三层存储+优先出队）、`api/chat.py`（五个 queue 端点）、`chat_stream_orchestrator._drain_one_queued_turn / request_interrupt`、`redis_distributed.register_interrupt_hook`（flag:signal 跨 worker） |
 | 事件总线保留策略 | `services/workflow/workflow_events.py` |
 | 锁/租约/停止/共享状态 | `services/platform/redis_distributed.py` 及调用方 |
 | 通知种类/续传 | `services/platform/notification_bus.py`、`api/events.py`、`web/src/lib/useNotifications.ts` |

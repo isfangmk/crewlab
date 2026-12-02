@@ -1564,6 +1564,15 @@ async def stream_session_message(
     abort_signal: asyncio.Event | None = None,
     include_followups: bool = True,
 ) -> AsyncIterator[SseFrame]:
+    # 插话判定单一口径：abort_signal 置位且不是 stop（stop 也置 abort，但语义是 stopped）。
+    # persister 落库标记与 done 帧注入都用它，避免两处口径漂移。
+    def is_interject() -> bool:
+        return (
+            abort_signal is not None
+            and abort_signal.is_set()
+            and not turn_control.is_stopped(session_id)
+        )
+
     session = await get_session(db, session_id)
     use_provider = provider if provider is not None else session.provider
     use_model = model if model is not None else session.model
@@ -1731,9 +1740,7 @@ async def stream_session_message(
         session_id,
         trace_id=obs.trace_id,
         # 「已打断」只标插话：stop 也置 abort_signal，但语义是 stopped，不是插话。
-        is_interject=lambda: abort_signal is not None
-        and abort_signal.is_set()
-        and not turn_control.is_stopped(session_id),
+        is_interject=is_interject,
         # 记录本回合实际使用的模型上下文；审批恢复必须沿用同一模型与超时
         turn_context={
             "provider": llm.provider_id,
@@ -1811,8 +1818,6 @@ async def stream_session_message(
             builtin_tools=resolved_agent.builtin_tools,
             include_followups=include_followups,
             abort_signal=abort_signal,
-            # abort 发生时才判断：停止不 rewind（保留上下文供重新生成），插话 rewind。
-            should_rewind=lambda: not turn_control.is_stopped(session_id),
         ):
             if turn_control.is_stopped(session_id):
                 logger.info("回合被停止 session_id=%s", session_id)
@@ -1837,9 +1842,8 @@ async def stream_session_message(
                     raw_error = frame.data.get("error")
                     error_message = str(raw_error) if raw_error else "回合执行失败"
             if frame.event == "done" and isinstance(frame.data, dict):
-                # 插话打断：abort_signal 被置位说明本回合是被中断收尾的，
-                # 给 done 帧打 interrupted=True，persister 据此把半句标记为 interrupted 落库。
-                if abort_signal is not None and abort_signal.is_set():
+                # 插话打断：用与 persister 相同的 is_interject 口径（stop 不标打断）。
+                if is_interject():
                     out = SseFrame(
                         event=frame.event,
                         data={**frame.data, "interrupted": True},

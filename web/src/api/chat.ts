@@ -403,9 +403,9 @@ export type QueueAddInput = {
   mentions?: Mention[];
 };
 
-/** 回答中把一条消息排进会话队列，不打断当前回合。 */
+/** 回答中把一条消息排进会话队列，不打断当前回合。busy 由后端回合登记权威判定。 */
 export function addQueueItem(sessionId: string | number, input: QueueAddInput) {
-  return request<{ session_id: string; item_id: string; position: number }>(
+  return request<{ session_id: string; item_id: string; position: number; busy: boolean }>(
     'POST',
     `/chat/sessions/${encodeURIComponent(String(sessionId))}/queue`,
     input,

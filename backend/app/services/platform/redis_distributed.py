@@ -143,12 +143,6 @@ def is_stopped(task_id: str) -> bool:
     return task_id in _local_stopped
 
 
-def has_active(task_id: str) -> bool:
-    """同步读（仅本地，热路径用）；跨 worker 权威判定走 request_stop 的 Redis 读。"""
-
-    return task_id in _local_active
-
-
 async def end(task_id: str) -> None:
     """任务结束：清本地与 Redis。"""
 
