@@ -184,6 +184,16 @@ export function CapabilityBinding({
       </li>,
     );
   }
+  if (preview.unknownBuiltinTools.length > 0) {
+    warningItems.push(
+      <li key="unknown-builtin-tools">
+        {tr(
+          `勾选的内置工具已删除：${preview.unknownBuiltinTools.join('、')}；保存时会自动移除`,
+          `Selected built-in tools no longer exist: ${preview.unknownBuiltinTools.join(', ')}; they will be removed on save`,
+        )}
+      </li>,
+    );
+  }
   if (preview.unknownWhitelist.length > 0) {
     warningItems.push(
       <li key="unknown-tools">
@@ -474,7 +484,7 @@ export function CapabilityBinding({
           </ul>
         </div>
 
-        <div className="min-h-0">
+        <div className="shrink-0">
           <div className="text-[10px] text-zinc-500">{tr('已选能力', 'Selected')}</div>
           <div className="mt-1 space-y-0.5">
             <AssignedRow
@@ -497,7 +507,7 @@ export function CapabilityBinding({
         </div>
 
         {warningItems.length > 0 && (
-          <ul className="space-y-1 rounded-lg border border-warn/25 bg-warn/[0.06] px-2.5 py-2 text-[9.5px] leading-4 text-warn">
+          <ul className="shrink-0 space-y-1 rounded-lg border border-warn/25 bg-warn/[0.06] px-2.5 py-2 text-[9.5px] leading-4 text-warn">
             {warningItems}
           </ul>
         )}

@@ -57,6 +57,8 @@ export type CapabilityPreview = {
   skills: number;
   /** 勾选了但目录里已不存在的技能 */
   unknownSkills: string[];
+  /** 勾选了但目录里已不存在的内置工具（工具删除后历史配置残留，保存时会被剔除） */
+  unknownBuiltinTools: string[];
   blockedTools: number;
   whitelistHasMcp: boolean;
   mountedServers: string[];
@@ -100,6 +102,9 @@ export function previewCapabilities(
   // selectedBuiltinTools 为 null（目录未加载）时按全部勾选展示
   const chosen = selectedBuiltinTools ?? alwaysTools.map((tool) => tool.name);
   const chosenSet = new Set(chosen);
+  // 历史配置残留的已删除工具：勾选了但不在当前目录，保存时会被剔除。
+  const knownBuiltin = new Set(catalog.builtin.map((tool) => tool.name));
+  const unknownBuiltinTools = chosen.filter((name) => !knownBuiltin.has(name));
   const builtinAlways = alwaysTools.filter((tool) => chosenSet.has(tool.name));
   const perTurn = catalog.builtin.filter((tool) => tool.mount === 'per_turn');
 
@@ -157,6 +162,7 @@ export function previewCapabilities(
     perTurnTools: perTurn.length,
     skills: mountedSkills.length,
     unknownSkills,
+    unknownBuiltinTools,
     blockedTools,
     whitelistHasMcp,
     mountedServers,

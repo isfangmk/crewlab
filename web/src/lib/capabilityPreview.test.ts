@@ -132,6 +132,14 @@ describe('previewCapabilities', () => {
     expect(preview.unknownSkills).toEqual(['gone-skill']);
   });
 
+  it('勾选了已删除的内置工具时单独暴露，供页面提醒并在保存时剔除', () => {
+    const preview = previewCapabilities(
+      catalog(), [], [], [], ['query_knowledge', 'submit_task_graph', 'get_task_graph'],
+    );
+    expect(preview.builtinTools).toBe(1);
+    expect(preview.unknownBuiltinTools).toEqual(['submit_task_graph', 'get_task_graph']);
+  });
+
   it('白名单里残留的失效工具单独暴露', () => {
     const preview = previewCapabilities(
       catalog(),

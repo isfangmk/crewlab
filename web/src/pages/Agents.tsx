@@ -1013,7 +1013,14 @@ function AgentEditor({
     output_format: outputFormat,
     knowledge_scope: scopeSelectionToWire(scope),
     skills: selectedSkills,
-    builtin_tools: selectedBuiltinTools ?? (catalog?.builtin ?? []).filter((t) => t.mount === 'always').map((t) => t.name),
+    // 工具删除后历史配置会残留旧名字；保存时按当前目录剔除，避免后端写入校验报错。
+    // catalog 未加载时不猜（保留原值），待目录到达后再由用户保存清理。
+    builtin_tools: (() => {
+      const chosen = selectedBuiltinTools ?? (catalog?.builtin ?? []).filter((t) => t.mount === 'always').map((t) => t.name);
+      if (!catalog) return chosen;
+      const valid = new Set(catalog.builtin.map((t) => t.name));
+      return chosen.filter((name) => valid.has(name));
+    })(),
   });
 
   const submit = async () => {
