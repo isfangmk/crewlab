@@ -21,6 +21,7 @@ from google.adk.runners import InMemoryRunner, Runner
 from google.adk.sessions import BaseSessionService
 
 from app.adk_runtime.context_compaction import build_events_compaction_config
+from app.adk_runtime.repeat_tool_guard import RepeatToolGuardPlugin
 from app.adk_runtime.tool_result_budget import build_after_tool_callback
 from app.adk_runtime.usage import usage_from_event
 from google.adk.plugins import BasePlugin
@@ -187,6 +188,7 @@ def build_runner_with_plugins(
         plugins=[
             ToolErrorPlugin(),
             ToolResultBudgetPlugin(max_tool_result_chars),
+            RepeatToolGuardPlugin(threshold=3),
             UsageTimingPlugin(metrics),
         ],
         events_compaction_config=build_events_compaction_config(
