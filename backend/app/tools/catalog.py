@@ -314,6 +314,8 @@ BUILTIN_TOOL_GROUPS: dict[str, dict[str, str]] = {
     "interaction": {"title": "澄清交互", "title_en": "User input"},
     "config": {"title": "技能管理", "title_en": "Skill management"},
     "platform": {"title": "平台操作", "title_en": "Platform operations"},
+    "plan": {"title": "任务列表", "title_en": "Task list"},
+    "collaboration": {"title": "多智能体协作", "title_en": "Multi-agent collaboration"},
 }
 
 
