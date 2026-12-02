@@ -1563,6 +1563,7 @@ async def stream_session_message(
     channel: str = "",
     abort_signal: asyncio.Event | None = None,
     include_followups: bool = True,
+    builtin_tools_override: list[str] | None = None,
 ) -> AsyncIterator[SseFrame]:
     # 插话判定单一口径：abort_signal 置位且不是 stop（stop 也置 abort，但语义是 stopped）。
     # persister 落库标记与 done 帧注入都用它，避免两处口径漂移。
@@ -1815,7 +1816,11 @@ async def stream_session_message(
             context_compaction_threshold=effective_context_compaction_threshold,
             knowledge_scope=resolved_agent.knowledge_scope,
             skills=runtime_skills,
-            builtin_tools=resolved_agent.builtin_tools,
+            builtin_tools=(
+                resolved_agent.builtin_tools
+                if builtin_tools_override is None
+                else builtin_tools_override
+            ),
             include_followups=include_followups,
             abort_signal=abort_signal,
         ):

@@ -22,6 +22,31 @@ logger = logging.getLogger(__name__)
 
 _VALID_MODES = frozenset({"parallel", "serial"})
 
+# 统筹类内置工具：只属于主助理（拆解、派发、记录推进）。
+# 子代理拿到它们就会自我定位成统筹者，衍生递归委派与任务列表互相覆盖。
+_COORDINATION_TOOLS = frozenset(
+    {"delegate_task", "update_plan", "mark_plan_item", "clear_plan"}
+)
+
+
+async def _member_builtin_tools(agent_id: str | None) -> list[str] | None:
+    """子代理的内置工具名单：继承父助理，剔除统筹类工具。
+
+    返回 None 表示不覆盖（沿用父助理名单）；父助理没配内置工具时同样是 None。
+    """
+
+    if not agent_id:
+        return None
+    from app.services.agent import agent_service
+
+    async with SessionLocal() as db:
+        try:
+            agent = await agent_service.get_agent(db, agent_id)
+        except LookupError:
+            return None
+    return [name for name in agent.builtin_tools if name not in _COORDINATION_TOOLS]
+
+
 
 def _session_id(tool_context: Any) -> str:
     session = getattr(tool_context, "session", None) if tool_context is not None else None
@@ -122,6 +147,7 @@ async def _run_member(
     owner_user_id: int | None,
     adk_user_id: str,
     agent_id: str | None,
+    builtin_tools_override: list[str] | None = None,
     on_session_created: Any = None,
 ) -> dict[str, Any]:
     """建子会话 + 起后台回合 + 等终态，返回 {role, session_id, answer, status}。"""
@@ -173,7 +199,9 @@ async def _run_member(
         locale=None,
         mentions=None,
         owner_uid=owner_user_id,
-        # 子代理是无人值守的一次性任务：不带建议问题块（否则会流到右侧面板）。
+        # 子代理是无人值守的一次性任务：不带建议问题块（否则会流到右侧面板），
+        # 也不带统筹类工具（只做本路取证）。
+        builtin_tools_override=builtin_tools_override,
         include_followups=False,
     )
     answer = ""
@@ -240,6 +268,10 @@ async def delegate_task(
         adk_user_id = parent.adk_user_id
         agent_id = parent.agent_id
 
+    # 子代理只做本路取证：剔除统筹类工具，结构上杜绝子代理再派子代理或另建任务列表
+    # （子代理继承父助理的提示词与工具白名单，不隔离就会自我定位成统筹者）。
+    member_builtin_tools = await _member_builtin_tools(agent_id)
+
     rows: list[CollaborationMember] = []
     async with SessionLocal() as db:
         for member in members:
@@ -296,6 +328,7 @@ async def delegate_task(
             owner_user_id=owner_user_id,
             adk_user_id=adk_user_id,
             agent_id=agent_id,
+            builtin_tools_override=member_builtin_tools,
             on_session_created=on_session_created,
         )
         async with SessionLocal() as db:
