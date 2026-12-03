@@ -14,7 +14,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app.db import SessionLocal
 from app.models.chat import ChatSession
@@ -152,24 +152,33 @@ async def stop_subagent(
         child_sid = row.member_session_id
         if not child_sid:
             # 子会话还没创建：直接把成员标记 stopped，没有回合可停。
+            # 条件更新：窗口内成员可能已完成，不能把 done 覆盖成 stopped。
             async with SessionLocal() as db:
-                fresh = await db.get(CollaborationMember, row.id)
-                if fresh is not None:
-                    fresh.status = "stopped"
-                    fresh.stop_reason = "model"
-                    # 停止即丢弃待执行的补充指令：已停止的成员不能被重新拉起。
-                    fresh.pending_instruction = None
-                    await db.commit()
+                marked = await db.execute(
+                    update(CollaborationMember)
+                    .where(CollaborationMember.id == row.id)
+                    .where(CollaborationMember.status == "running")
+                    .values(status="stopped", stop_reason="model", pending_instruction=None)
+                )
+                await db.commit()
+                changed = marked.rowcount or 0
+            if not changed:
+                continue  # 已完成，交给完成方的状态
             stopped.append({"role": row.role, "session_id": "", "result": "pending"})
             continue
         outcome = await chat_service.stop_session(child_sid)
         async with SessionLocal() as db:
-            fresh = await db.get(CollaborationMember, row.id)
-            if fresh is not None:
-                fresh.status = "stopped"
-                fresh.stop_reason = "model"
-                fresh.pending_instruction = None
-                await db.commit()
+            # 条件更新同理：只停真正还在 running 的成员。
+            marked = await db.execute(
+                update(CollaborationMember)
+                .where(CollaborationMember.id == row.id)
+                .where(CollaborationMember.status == "running")
+                .values(status="stopped", stop_reason="model", pending_instruction=None)
+            )
+            await db.commit()
+            changed = marked.rowcount or 0
+        if not changed:
+            continue
         stopped.append(
             {"role": row.role, "session_id": child_sid, "result": "stopped" if outcome.get("stopped") else "no_active_turn"}
         )

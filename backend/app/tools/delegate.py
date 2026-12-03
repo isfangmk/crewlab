@@ -226,18 +226,27 @@ async def _current_members(parent_session_id: str) -> list[dict[str, Any]]:
 
 
 async def _final_answer_from_done(data: dict[str, Any]) -> str:
-    """从 done 帧的权威消息快照取成员交付物。
+    """从 done 帧的权威消息快照取**本回合**的成员交付物。
 
-    取最后一条**成篇**的 assistant 正文，而不是字面最后一条：子代理在过程中
-    会发短说明（"修正后重新实测"），那是过程不是交付物，采纳它会让汇总拿到
-    一句没有内容的话。过短的说明跳过，继续往前找完整交付物。
+    两个要点：
+    1. 快照是子会话的全部历史消息，不只本回合。补充指令回合若产出太短，
+       往前找会捞到上一轮的旧交付物，把新产出覆盖掉。回合边界用「最后一条
+       user 消息」定位——本回合的 user 消息（派发指令或补充指令）之后全是
+       本回合产出。
+    2. 一个回合可能有多个 assistant 气泡（工具调用会切气泡）。交付契约的
+       四段可能跨气泡，所以要把本回合的正文气泡都拼起来，不能只取最后一条。
     """
 
     messages = data.get("messages")
     if not isinstance(messages, list):
         return ""
-    fallback = ""
-    for message in reversed(messages):
+    # 定位本回合起点：最后一条 user 消息。
+    start = 0
+    for index, message in enumerate(messages):
+        if isinstance(message, dict) and message.get("role") == "user":
+            start = index + 1
+    parts: list[str] = []
+    for message in messages[start:]:
         if not isinstance(message, dict):
             continue
         if message.get("role") != "assistant" or message.get("kind") not in (None, "message"):
@@ -248,11 +257,11 @@ async def _final_answer_from_done(data: dict[str, Any]) -> str:
         text = content.strip()
         if not text:
             continue
-        if len(text) >= _DELIVERABLE_MIN_CHARS:
-            return text
-        if not fallback:
-            fallback = text
-    return fallback
+        parts.append(text)
+    if not parts:
+        return ""
+    # 多气泡拼接；单气泡就是它本身。
+    return "\n\n".join(parts)
 
 
 async def _append_result(row_id: int, text: str) -> None:
@@ -280,11 +289,12 @@ async def _replace_result(row_id: int, text: str) -> None:
         await db.commit()
 
 
-async def _await_turn_slot_free(child_session_id: str, *, timeout: float = 15.0) -> None:
-    """等子会话的回合登记释放，再起新回合。
+async def _await_turn_slot_free(child_session_id: str, *, timeout: float = 15.0) -> bool:
+    """等子会话的回合登记释放，再起新回合。释放返回 True，超时返回 False。
 
     done 帧是在 orchestrator 的 finally（finish_turn）之前发出的：收到 done 就
     立刻起新回合会撞上「会话已有进行中的回合」。这里等到登记释放再起。
+    超时必须放弃（调用方不硬闯），否则起回合失败会连带丢掉上一轮交付物。
     """
 
     from app.services.chat import chat_stream_bus
@@ -293,9 +303,10 @@ async def _await_turn_slot_free(child_session_id: str, *, timeout: float = 15.0)
     while time.monotonic() < deadline:
         turn = await chat_stream_bus.active_turn(child_session_id)
         if turn is None:
-            return
+            return True
         await asyncio.sleep(0.1)
     logger.warning("等待子会话回合槽位释放超时 session_id=%s", child_session_id)
+    return False
 
 
 async def _clear_result(row_id: int) -> None:
@@ -534,31 +545,55 @@ async def _run_member_async(
                 role,
             )
             # 上一回合的 done 帧早于 orchestrator 释放回合登记：等槽位空出来再起，
-            # 否则会撞上「会话已有进行中的回合」。
-            await _await_turn_slot_free(child_session_id)
+            # 否则会撞上「会话已有进行中的回合」。等不到就放弃这一轮补充指令：
+            # 硬闯会因占用失败，丢掉上一轮已完成的交付物。
+            if not await _await_turn_slot_free(child_session_id):
+                logger.warning(
+                    "子代理回合槽位未释放，放弃本轮补充指令 parent=%s member=%s role=%s",
+                    parent_session_id,
+                    child_session_id,
+                    role,
+                )
+                await _restore_prev_result(row_id, prev_result)
+                await _set_member_final(row_id, status="done")
+                break
             # 记住上一轮结论：新回合若失败/停止且没有产出，就把它还回去。
             async with SessionLocal() as db:
                 row = await db.get(CollaborationMember, row_id)
                 prev_result = (row.result or "") if row is not None else ""
+            # 先起新回合，成功后才清旧结果：起回合失败（会话被占用等）时，
+            # 旧交付物还在，不会因为「先清后起」而丢失。
+            try:
+                current_turn_id = await chat_stream_orchestrator.begin_streamed_turn(
+                    session_id=child_session_id,
+                    content=f"【补充指令】{followup}\n\n{_DELIVERY_CONTRACT}",
+                    provider=provider,
+                    model=model,
+                    client_message_id=None,
+                    thinking_enabled=thinking_enabled,
+                    web_search_enabled=web_search_enabled,
+                    attachment_ids=[],
+                    locale=None,
+                    mentions=None,
+                    owner_uid=owner_user_id,
+                    # 补充指令回合沿用子代理的受限工具，不给统筹类。
+                    builtin_tools_override=builtin_tools_override,
+                    include_followups=False,
+                )
+            except Exception as exc:  # noqa: BLE001 - 起回合失败不能丢上一轮交付物
+                logger.exception(
+                    "补充指令回合启动失败 parent=%s member=%s role=%s",
+                    parent_session_id,
+                    child_session_id,
+                    role,
+                )
+                await _restore_prev_result(row_id, prev_result)
+                await _set_member_final(row_id, status="failed", error=str(exc))
+                failed = str(exc)
+                break
             # 新回合的产出是成员的最新结论：清掉上一轮结论，避免拼接出
             # 「旧稿+新稿」的重复内容（历史全文仍在子会话里可查）。
             await _clear_result(row_id)
-            current_turn_id = await chat_stream_orchestrator.begin_streamed_turn(
-                session_id=child_session_id,
-                content=f"【补充指令】{followup}\n\n{_DELIVERY_CONTRACT}",
-                provider=provider,
-                model=model,
-                client_message_id=None,
-                thinking_enabled=thinking_enabled,
-                web_search_enabled=web_search_enabled,
-                attachment_ids=[],
-                locale=None,
-                mentions=None,
-                owner_uid=owner_user_id,
-                # 补充指令回合沿用子代理的受限工具，不给统筹类。
-                builtin_tools_override=builtin_tools_override,
-                include_followups=False,
-            )
             # 状态回到 running：补充指令回合期间成员仍在推进。
             await _set_member_final(row_id, status="running")
             await _publish_members(
@@ -621,7 +656,10 @@ async def _pending_summary_batches(parent_session_id: str) -> list[str]:
 
     不能只看最后一批：用户可能在第一批还在跑时就派了第二批，第一批先完成时
     若被当作「旧批次」跳过，它的交付物就永远送不到主助理。
+    已汇总过的批次靠 Redis 完成标记排除（跨 worker 可见）。
     """
+
+    from app.services.platform import redis_distributed
 
     async with SessionLocal() as db:
         rows = (
@@ -637,6 +675,8 @@ async def _pending_summary_batches(parent_session_id: str) -> list[str]:
     pending: list[str] = []
     for dispatch_id, batch in batches.items():
         if not batch or any(row.status not in _TERMINAL_STATUSES for row in batch):
+            continue
+        if await redis_distributed.sync_flag(f"collab-summary-done:{dispatch_id}"):
             continue
         pending.append(dispatch_id)
     return pending
@@ -655,13 +695,22 @@ async def _maybe_trigger_summary(parent_session_id: str) -> None:
 
 
 async def _trigger_one_summary(parent_session_id: str, dispatch_id: str) -> None:
-    """为单个批次起汇总回合。已汇总过的批次直接返回（跨 worker 靠 Redis 原子领取）。"""
+    """为单个批次起汇总回合。
+
+    跨 worker 去重分两步：
+    - 「进行中」短 TTL 标记：防并发，只有拿到它的 worker 才去汇总；
+    - 「已完成」标记：汇总动作**成功之后**才写。
+    不能在动作前就写完成标记：中间任何失败（Redis 抖动、父会话不存在、
+    起回合抛异常）都会把标记消耗掉，该批次就永远不会再汇总。
+    """
 
     from app.services.chat import chat_stream_orchestrator, turn_input_queue
     from app.services.platform import redis_distributed
 
-    # 跨 worker 原子领取：Redis SETNX 语义保证同一批次只被一个 worker 汇总。
-    if not await redis_distributed.claim_flag(f"collab-summary:{dispatch_id}"):
+    # 进行中标记：短 TTL，worker 崩了也不会永久卡住这个批次。
+    if not await redis_distributed.claim_flag(
+        f"collab-summary-running:{dispatch_id}", ttl=60
+    ):
         logger.info("协作汇总已被其他 worker 领取 parent=%s dispatch=%s", parent_session_id, dispatch_id)
         return
 
@@ -723,6 +772,7 @@ async def _trigger_one_summary(parent_session_id: str, dispatch_id: str) -> None
                 dispatch_id,
                 len(batch),
             )
+            await redis_distributed.claim_flag(f"collab-summary-done:{dispatch_id}")
             return
         except ValueError:
             logger.info(
@@ -744,6 +794,8 @@ async def _trigger_one_summary(parent_session_id: str, dispatch_id: str) -> None
         message_kind="collab_summary",
         source="collab_summary",
     )
+    # 动作成功后才写完成标记：入队失败会抛异常，完成标记不写，批次可重试。
+    await redis_distributed.claim_flag(f"collab-summary-done:{dispatch_id}")
     logger.info(
         "协作汇总已入队 parent=%s dispatch=%s members=%s",
         parent_session_id,

@@ -222,6 +222,8 @@ async def claim_flag(name: str, *, ttl: int = _FLAG_TTL) -> bool:
     redis = get_redis()
     key = _flag_key(name)
     claimed = await redis.set(key, "1", ex=ttl, nx=True)
+    # 本地镜像同步：get_flag 是同步读本地镜像，不写镜像会读到 False。
+    _set_local_flag(key, bool(claimed))
     return bool(claimed)
 
 

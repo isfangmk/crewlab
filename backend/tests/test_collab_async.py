@@ -173,3 +173,69 @@ async def test_finish_member_if_idle_defers_when_instruction_pending() -> None:
     async with SessionLocal() as db:
         row = await db.get(CollaborationMember, member_id)
         assert row is not None and row.status == "done"
+
+
+@pytest.mark.asyncio
+async def test_stop_subagent_does_not_overwrite_completed_member() -> None:
+    """停止不能覆盖已完成成员的状态（TOCTOU）。
+
+    目标列表是停止前的快照；窗口内成员完成（done）后，停止的无条件写会把
+    done 改成 stopped——交付物还在，但状态错了。
+    """
+
+    parent_sid, member_id = await _make_parent_with_member(
+        dispatch_id=uuid.uuid4().hex, status="running"
+    )
+    # 模拟窗口：成员先完成
+    await _finish_member_if_idle(member_id)
+
+    outcome = await stop_subagent(all=True, tool_context=_ctx(parent_sid))
+    assert outcome["stopped"] == []
+    async with SessionLocal() as db:
+        row = await db.get(CollaborationMember, member_id)
+        assert row is not None and row.status == "done"
+
+
+@pytest.mark.asyncio
+async def test_final_answer_uses_only_current_turn_messages() -> None:
+    """交付物只取本回合的正文，不能捞到上一轮的旧交付物。
+
+    done 帧的 messages 是子会话全部历史。补充指令回合产出短答复时，
+    往前找会拿到上一轮的长交付物，把新产出覆盖掉。
+    """
+
+    from app.tools.delegate import _final_answer_from_done
+
+    data = {
+        "messages": [
+            {"role": "user", "kind": "message", "content": "派发指令"},
+            {"role": "assistant", "kind": "message", "content": "上一轮的完整交付物，" * 20},
+            {"role": "user", "kind": "message", "content": "【补充指令】补一条"},
+            {"role": "assistant", "kind": "message", "content": "补的一条：新的结论"},
+        ]
+    }
+    result = await _final_answer_from_done(data)
+    assert "上一轮" not in result
+    assert "补的一条" in result
+
+
+@pytest.mark.asyncio
+async def test_final_answer_joins_multiple_bubbles_of_current_turn() -> None:
+    """一个回合可能有多个 assistant 气泡（工具调用会切气泡），要拼起来。
+
+    只取最后一个气泡会丢掉前面气泡里的结论与证据。
+    """
+
+    from app.tools.delegate import _final_answer_from_done
+
+    data = {
+        "messages": [
+            {"role": "user", "kind": "message", "content": "派发指令"},
+            {"role": "assistant", "kind": "message", "content": "【结论】结论在这里"},
+            {"role": "assistant", "kind": "message", "content": "【已验证】证据在这里"},
+        ]
+    }
+    result = await _final_answer_from_done(data)
+    assert "【结论】结论在这里" in result
+    assert "【已验证】证据在这里" in result
+
