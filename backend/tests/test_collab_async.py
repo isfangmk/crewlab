@@ -1,4 +1,5 @@
-"""协作成员异步编排的核心语义：终止态粘性、状态/结果查询、停止无活跃成员。
+"""协作成员异步编排的核心语义：终止态粘性、状态/结果查询、停止无活跃成员、
+补充指令的投递与竞态收口。
 
 真 DB（conftest 自动清理新增行），不 mock；不依赖 LLM。
 """
@@ -13,8 +14,18 @@ import pytest
 from app.db import SessionLocal
 from app.models.chat import ChatSession
 from app.models.collaboration import CollaborationMember
-from app.tools.delegate import _set_member_final, _wire
-from app.tools.subagent_management import get_subagent_result, get_subagent_status, stop_subagent
+from app.tools.delegate import (
+    _finish_member_if_idle,
+    _set_member_final,
+    _take_pending_instruction,
+    _wire,
+)
+from app.tools.subagent_management import (
+    get_subagent_result,
+    get_subagent_status,
+    send_subagent_instruction,
+    stop_subagent,
+)
 
 
 def _ctx(session_id: str) -> SimpleNamespace:
@@ -93,6 +104,72 @@ async def test_stop_without_running_members_is_noop() -> None:
     outcome = await stop_subagent(all=True, tool_context=_ctx(parent_sid))
     assert outcome["status"] == "ok"
     assert outcome["stopped"] == []
+    async with SessionLocal() as db:
+        row = await db.get(CollaborationMember, member_id)
+        assert row is not None and row.status == "done"
+
+
+@pytest.mark.asyncio
+async def test_supplement_instruction_is_recorded_and_taken_once() -> None:
+    """补充指令挂到成员行上，取用一次即清空（不重复执行）。"""
+
+    parent_sid, member_id = await _make_parent_with_member(dispatch_id=uuid.uuid4().hex)
+    ctx = _ctx(parent_sid)
+
+    outcome = await send_subagent_instruction(
+        instruction="顺便把最近一小时的日志也看了",
+        role="指标取证",
+        tool_context=ctx,
+    )
+    # 子会话还没建时无法打断，但指令已落库，成员协程取得到。
+    assert outcome["status"] == "sent"
+    async with SessionLocal() as db:
+        row = await db.get(CollaborationMember, member_id)
+        assert row is not None
+        assert row.pending_instruction == "顺便把最近一小时的日志也看了"
+
+    assert await _take_pending_instruction(member_id) == "顺便把最近一小时的日志也看了"
+    assert await _take_pending_instruction(member_id) == ""
+
+
+@pytest.mark.asyncio
+async def test_supplement_instruction_rejected_after_member_finished() -> None:
+    """成员已结束就不要再接受补充指令（否则会被重新拉起）。"""
+
+    parent_sid, member_id = await _make_parent_with_member(
+        dispatch_id=uuid.uuid4().hex, status="done"
+    )
+    outcome = await send_subagent_instruction(
+        instruction="再查一次",
+        role="指标取证",
+        tool_context=_ctx(parent_sid),
+    )
+    assert outcome["status"] == "not_running"
+    async with SessionLocal() as db:
+        row = await db.get(CollaborationMember, member_id)
+        assert row is not None and row.pending_instruction is None
+
+
+@pytest.mark.asyncio
+async def test_finish_member_if_idle_defers_when_instruction_pending() -> None:
+    """收口与投递互斥：指令已落库时不收口，避免补充指令被丢掉。"""
+
+    parent_sid, member_id = await _make_parent_with_member(dispatch_id=uuid.uuid4().hex)
+    await send_subagent_instruction(
+        instruction="换个口径再查",
+        role="指标取证",
+        tool_context=_ctx(parent_sid),
+    )
+
+    # 有待执行指令 → 不收口
+    assert await _finish_member_if_idle(member_id) is False
+    async with SessionLocal() as db:
+        row = await db.get(CollaborationMember, member_id)
+        assert row is not None and row.status == "running"
+
+    # 取走指令后 → 可收口
+    await _take_pending_instruction(member_id)
+    assert await _finish_member_if_idle(member_id) is True
     async with SessionLocal() as db:
         row = await db.get(CollaborationMember, member_id)
         assert row is not None and row.status == "done"

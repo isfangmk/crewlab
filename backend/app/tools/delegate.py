@@ -21,7 +21,7 @@ import time
 import uuid
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app.common.async_util import spawn_tracked
 from app.db import SessionLocal
@@ -43,6 +43,7 @@ _COORDINATION_TOOLS = frozenset(
         "stop_subagent",
         "get_subagent_status",
         "get_subagent_result",
+        "send_subagent_instruction",
     }
 )
 
@@ -51,9 +52,54 @@ _TERMINAL_STATUSES = frozenset({"done", "failed", "stopped", "superseded"})
 
 # 内部汇总消息的用户侧展示文案（落库为 kind=collab_summary，前端不渲染成用户气泡）。
 _SUMMARY_PROMPT = (
-    "【协作完成通知】你先前派发的子任务已全部结束。以下是各路结论，请交叉核对、"
+    "【协作完成通知】你先前派发的子任务已全部结束。以下是各路交付物，请交叉核对、"
     "指出分歧与未覆盖范围，给出综合结论；不要再派发同样的子任务。\n\n"
 )
+
+_SUMMARY_RULES = """\
+汇总要求：
+- 交叉核对各路交付物：不同来源结论矛盾时指出矛盾与各自证据，不要擅自抹平；找不到矛盾的也要说明两路是否真的独立。
+- 区分「已验证」与「未确认」：status=unconfirmed 的发现保留并标注，不能当作已确认的事实陈述；各路的【未覆盖】范围要合并进你的结论里。
+- 关键结论必须能追溯到某一路的具体证据（位置、命令、输出）；没有证据支撑的部分明确标注为未验证。
+- 你的回复就是用户看到的最终答复，按下面四段输出，不要写各路的排查过程：
+  【综合结论】2~3 句回答用户最初的问题；
+  【发现与证据】逐条列出结论，标明来自哪一路、证据是什么、是否已验证；
+  【已验证】实际做过哪些检查与复核；
+  【未覆盖】哪些没查、为什么。
+- 不要重复派发同样的子任务。"""
+
+# 交付契约：子代理的最终消息就是主助理汇总时拿到的唯一素材，对齐 ZCode 的
+# WorkflowReport 四段式（conclusion/findings/verified/notCovered）：
+#   结论    2~3 句回答被问到的问题
+#   发现    逐条事实，每条带证据（where/what/evidence）与验证状态
+#   已验证  实际跑了哪些检查、读了哪些证据
+#   未覆盖  没查什么、为什么（区分「没发现问题」与「根本没看」）
+# 排查步骤、工具调用过程、试错与中间产物一律不写——那些留在子会话里供人回看。
+# 补充指令回合同样按此契约输出完整交付物（不只回增量），主助理据此整体替换
+# 本路结论，不会把新旧两稿拼在一起。
+_DELIVERY_CONTRACT = """\
+交付要求：你的最终回复就是主助理汇总时拿到的唯一素材，严格按下面四段输出，不要写排查步骤、工具调用过程、试错过程或中间产物：
+
+【结论】
+2~3 句直接回答本路被问到的问题。
+
+【发现】
+逐条列出本路查到的事实，每条包含：
+- 位置/对象：文件路径（带行号，如 src/a.ts:42）、接口名、指标名、记录 id
+- 事实：一句话说清是什么
+- 证据：支撑这条事实的具体内容（读到的原文、命令与输出）
+- 状态：verified（已被独立检查或确定性命令确认）/ unconfirmed（无法确认或未尝试）
+- 影响：low / medium / high（数据丢失、崩溃、错误结论才算 high）
+
+【已验证】
+本路实际做了什么检查：跑过的命令、读过的文件或数据源。
+
+【未覆盖】
+本路没看什么、查不了什么、为什么（缺工具、缺权限、需要只有用户才有信息）。
+never 用于「有检查但嫌慢没做」这种情况——那种要么去做，要么在结论里说明结论未经核实。
+
+若中途收到补充要求：按新要求重新给出完整的四段交付物，不要只回增量部分。
+用用户本轮对话所用的语言书写。"""
 
 
 async def _member_builtin_tools(agent_id: str | None) -> list[str] | None:
@@ -204,6 +250,110 @@ async def _append_result(row_id: int, text: str) -> None:
         await db.commit()
 
 
+async def _replace_result(row_id: int, text: str) -> None:
+    """用权威全文覆盖成员结论（终态帧口径，避免增量拼接重复或遗漏）。"""
+
+    if not text:
+        return
+    async with SessionLocal() as db:
+        row = await db.get(CollaborationMember, row_id)
+        if row is None:
+            return
+        row.result = text
+        await db.commit()
+
+
+async def _await_turn_slot_free(child_session_id: str, *, timeout: float = 15.0) -> None:
+    """等子会话的回合登记释放，再起新回合。
+
+    done 帧是在 orchestrator 的 finally（finish_turn）之前发出的：收到 done 就
+    立刻起新回合会撞上「会话已有进行中的回合」。这里等到登记释放再起。
+    """
+
+    from app.services.chat import chat_stream_bus
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        turn = await chat_stream_bus.active_turn(child_session_id)
+        if turn is None:
+            return
+        await asyncio.sleep(0.1)
+    logger.warning("等待子会话回合槽位释放超时 session_id=%s", child_session_id)
+
+
+async def _clear_result(row_id: int) -> None:
+    """清空成员结论：新一轮开始时用。
+
+    补充指令回合产出的是成员的最新结论（要求改了，产出也跟着改），不是增量：
+    与上一轮拼接会得到「旧稿+新稿」的重复内容。历史全文仍在子会话里可查。
+    """
+
+    async with SessionLocal() as db:
+        row = await db.get(CollaborationMember, row_id)
+        if row is None:
+            return
+        row.result = None
+        await db.commit()
+
+
+async def _restore_prev_result(row_id: int, text: str) -> None:
+    """补充指令回合没产出时，把上一轮结论还回去（不丢已完成的成果）。"""
+
+    if not text:
+        return
+    async with SessionLocal() as db:
+        row = await db.get(CollaborationMember, row_id)
+        if row is None:
+            return
+        if row.result:
+            return  # 新回合已产出，以新结论为准
+        row.result = text
+        await db.commit()
+
+
+async def _take_pending_instruction(row_id: int) -> str:
+    """原子取走成员行上待执行的补充指令（取走即清空，避免重复执行）。
+
+    行锁串行化「读+清空」：写入方是条件 UPDATE，会等锁释放后才落库，
+    因此不会出现刚写的指令被这里清掉。
+    """
+
+    async with SessionLocal() as db:
+        row = (
+            await db.execute(
+                select(CollaborationMember)
+                .where(CollaborationMember.id == row_id)
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if row is None or not row.pending_instruction:
+            await db.rollback()
+            return ""
+        text = row.pending_instruction
+        row.pending_instruction = None
+        await db.commit()
+        return text
+
+
+async def _finish_member_if_idle(row_id: int) -> bool:
+    """没有待执行补充指令时把成员收口为 done；返回是否真的收口了。
+
+    条件更新与「写入补充指令」互斥：指令先落库则此处不收口（成员会再取一次），
+    收口先发生则写入方看到 status 已非 running 而拒绝。
+    """
+
+    async with SessionLocal() as db:
+        result = await db.execute(
+            update(CollaborationMember)
+            .where(CollaborationMember.id == row_id)
+            .where(CollaborationMember.status == "running")
+            .where(CollaborationMember.pending_instruction.is_(None))
+            .values(status="done")
+        )
+        await db.commit()
+        return bool(result.rowcount)
+
+
 async def _set_member_final(
     row_id: int,
     *,
@@ -255,7 +405,8 @@ async def _run_member_async(
     dispatch_prompt = (
         f"你是协作团队的一员，负责「{role}」角色。\n\n"
         f"职责与要求：{instruction}\n\n"
-        f"本路任务：{member_task}"
+        f"本路任务：{member_task}\n\n"
+        f"{_DELIVERY_CONTRACT}"
     )
     try:
         async with SessionLocal() as db:
@@ -306,6 +457,9 @@ async def _run_member_async(
         # 攒够约 1.5s 或 300 字再落一次；终态用 done 帧权威全文覆盖。
         pending: list[str] = []
         last_flush = time.monotonic()
+        # 补充指令会打断当前回合并起新回合：一个回合 done 不等于成员完成，
+        # 要取走待执行的补充指令接着做（见 _take_pending_instruction）。
+        current_turn_id = turn_id
 
         async def flush_result(force: bool = False) -> None:
             nonlocal last_flush
@@ -318,41 +472,107 @@ async def _run_member_async(
             last_flush = time.monotonic()
             await _append_result(row_id, joined)
 
-        async for stream_id, event, data in chat_stream_bus.subscribe(turn_id, last_id="0-0"):
-            if event == "assistant_delta":
-                pending.append(str(data.get("delta", "") or ""))
-                await flush_result()
-            elif event == "done":
-                await flush_result(force=True)
-                stopped = bool(data.get("stopped"))
-                done_answer = await _final_answer_from_done(data)
-                # done 帧是权威全文，用它覆盖增量拼接（避免 partial/终包重复或遗漏）。
-                if done_answer:
-                    async with SessionLocal() as db:
-                        row = await db.get(CollaborationMember, row_id)
-                        if row is not None:
-                            row.result = done_answer
-                            await db.commit()
-                if stopped:
-                    # 子会话被停止（UI 停止或外部中断）：done 帧带 stopped=True，
-                    # 成员必须记为 stopped 而不是正常完成；停止前的部分结论保留。
-                    await _set_member_final(
-                        row_id, status="stopped", stop_reason="user"
+        stopped = False
+        failed = ""
+        # 上一轮结论：补充指令回合失败/停止且无产出时还回来，不丢已完成的成果。
+        prev_result = ""
+        while True:
+            async for stream_id, event, data in chat_stream_bus.subscribe(
+                current_turn_id, last_id="0-0"
+            ):
+                if event == "assistant_delta":
+                    pending.append(str(data.get("delta", "") or ""))
+                    await flush_result()
+                elif event == "done":
+                    await flush_result(force=True)
+                    stopped = bool(data.get("stopped"))
+                    done_answer = await _final_answer_from_done(data)
+                    # done 帧是权威全文：直接覆盖（避免增量拼接重复或遗漏）。
+                    # 补充指令回合按提示词约定输出的是完整交付物，故整体替换。
+                    if done_answer:
+                        await _replace_result(row_id, done_answer)
+                    break
+                elif event == "error":
+                    await flush_result(force=True)
+                    failed = str(data.get("error", "未知错误"))
+                    break
+            if stopped or failed:
+                break
+            # 本回合结束：取走待执行的补充指令，有则起新回合接着做；否则成员完成。
+            followup = await _take_pending_instruction(row_id)
+            if not followup:
+                # 没有待执行指令才收口：条件更新与「写入补充指令」互斥，
+                # 指令不会在收口竞态窗口里丢失。
+                if await _finish_member_if_idle(row_id):
+                    break
+                # 竞态：有补充指令刚落库，再取一次接着做。
+                followup = await _take_pending_instruction(row_id)
+                if not followup:
+                    break
+            logger.info(
+                "子代理收到补充指令，起新回合 parent=%s member=%s role=%s",
+                parent_session_id,
+                child_session_id,
+                role,
+            )
+            # 上一回合的 done 帧早于 orchestrator 释放回合登记：等槽位空出来再起，
+            # 否则会撞上「会话已有进行中的回合」。
+            await _await_turn_slot_free(child_session_id)
+            # 记住上一轮结论：新回合若失败/停止且没有产出，就把它还回去。
+            async with SessionLocal() as db:
+                row = await db.get(CollaborationMember, row_id)
+                prev_result = (row.result or "") if row is not None else ""
+            # 新回合的产出是成员的最新结论：清掉上一轮结论，避免拼接出
+            # 「旧稿+新稿」的重复内容（历史全文仍在子会话里可查）。
+            await _clear_result(row_id)
+            current_turn_id = await chat_stream_orchestrator.begin_streamed_turn(
+                session_id=child_session_id,
+                content=f"【补充指令】{followup}\n\n{_DELIVERY_CONTRACT}",
+                provider=provider,
+                model=model,
+                client_message_id=None,
+                thinking_enabled=thinking_enabled,
+                web_search_enabled=web_search_enabled,
+                attachment_ids=[],
+                locale=None,
+                mentions=None,
+                owner_uid=owner_user_id,
+                # 补充指令回合沿用子代理的受限工具，不给统筹类。
+                builtin_tools_override=builtin_tools_override,
+                include_followups=False,
+            )
+            # 状态回到 running：补充指令回合期间成员仍在推进。
+            await _set_member_final(row_id, status="running")
+            await _publish_members(
+                parent_session_id, await _current_members(parent_session_id), owner_user_id
+            )
+        if stopped:
+            # 子会话被停止（UI 停止或外部中断）：done 帧带 stopped=True，
+            # 成员必须记为 stopped 而不是正常完成；停止前的部分结论保留。
+            # 待执行的补充指令一并丢弃：成员已停止，不能被重新拉起。
+            async with SessionLocal() as db:
+                row = await db.get(CollaborationMember, row_id)
+                if row is not None and row.pending_instruction:
+                    logger.info(
+                        "子代理已停止，丢弃待执行补充指令 parent=%s role=%s",
+                        parent_session_id,
+                        role,
                     )
-                else:
-                    await _set_member_final(row_id, status="done")
-                break
-            elif event == "error":
-                await flush_result(force=True)
-                await _set_member_final(
-                    row_id, status="failed", error=str(data.get("error", "未知错误"))
-                )
-                break
+                    row.pending_instruction = None
+                    await db.commit()
+            await _restore_prev_result(row_id, prev_result)
+            await _set_member_final(
+                row_id, status="stopped", stop_reason="user"
+            )
+        elif failed:
+            await _restore_prev_result(row_id, prev_result)
+            await _set_member_final(row_id, status="failed", error=failed)
         logger.info(
-            "子代理回合结束 parent=%s member=%s role=%s status=done",
+            "子代理回合结束 parent=%s member=%s role=%s status=%s",
             parent_session_id,
             child_session_id,
             role,
+            "stopped" if stopped else ("failed" if failed else "done"),
         )
     except asyncio.CancelledError:
         # 后台任务被取消（如服务停止）：记 stopped，保留已落的部分结论。
@@ -409,11 +629,20 @@ async def _maybe_trigger_summary(parent_session_id: str) -> None:
             _SUMMARIZED_DISPATCHES.clear()
         _SUMMARIZED_DISPATCHES.add(dispatch_id)
         task_hint = next((row.task for row in batch if row.task), "")
+        # 各路交付物按 ZCode 的报告结构原样带上：结论/发现/已验证/未覆盖四段，
+        # 主助理据此交叉核对，并保住 verified 与 notCovered 的区分。
         lines = [
-            f"- 【{row.role}】{row.status}：{row.result or row.error or '（无结论）'}"
+            f"### 【{row.role}】{row.status}\n"
+            f"{row.result or row.error or '（无结论）'}"
             for row in batch
         ]
-        summary_content = _SUMMARY_PROMPT + f"整体任务：{task_hint}\n" + "\n".join(lines)
+        summary_content = (
+            _SUMMARY_PROMPT
+            + f"整体任务：{task_hint}\n\n"
+            + "\n\n".join(lines)
+            + "\n\n"
+            + _SUMMARY_RULES
+        )
         parent = await db.get(ChatSession, parent_session_id)
         if parent is None:
             return

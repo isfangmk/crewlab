@@ -74,6 +74,10 @@ class CollaborationMember(TenantScopedMixin, Base):
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     # user | model | interrupted | provider（对齐 ZCode 的 stop 原因）
     stop_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # 待执行的补充指令：主助理/用户在子代理运行中追加的要求。
+    # 不走子会话队列：队列由 orchestrator 无条件消费，停止子代理后仍会把项取出
+    # 把已停止的成员重新拉起。由成员协程自己取用，停止语义才成立。
+    pending_instruction: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         AwareDateTime(), server_default=func.now(), nullable=False
     )

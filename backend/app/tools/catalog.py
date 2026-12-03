@@ -27,6 +27,7 @@ from app.tools.plan import clear_plan, mark_plan_item, update_plan
 from app.tools.subagent_management import (
     get_subagent_result,
     get_subagent_status,
+    send_subagent_instruction,
     stop_subagent,
 )
 from app.tools.user_input import ASK_USER_TOOL_NAME, ask_user
@@ -174,6 +175,13 @@ BUILTIN_TOOL_SPECS: list[dict[str, str]] = [
         "risk": "safe",
         "mount": "always",
     },
+    {
+        "name": "send_subagent_instruction",
+        "group": "collaboration",
+        "description": "给正在跑的子代理补充指令：打断其当前回合，带着已有上下文接着做",
+        "risk": "safe",
+        "mount": "always",
+    },
 ]
 
 
@@ -243,6 +251,7 @@ _BUILTIN_TOOL_REGISTRY: dict[str, Any] = {
     "get_subagent_status": get_subagent_status,
     "get_subagent_result": get_subagent_result,
     "stop_subagent": stop_subagent,
+    "send_subagent_instruction": send_subagent_instruction,
 }
 
 
