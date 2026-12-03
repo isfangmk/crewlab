@@ -53,12 +53,39 @@ from app.config import get_settings
 from app.db import SessionLocal, engine
 from app.logging_setup import setup_logging
 from app.middleware_request_id import RequestIdMiddleware
-from app.models import Base
 from app.services.platform.app_settings_service import ensure_default_settings
 from app.services.platform.auth_service import ensure_bootstrap_admin
 from app.services.platform.llm_config import ensure_seed_provider
 
 logger = logging.getLogger(__name__)
+
+# 启动迁移用的 advisory lock key：多 worker 同时启动时只有一个跑 upgrade，
+# 其余等待其提交后再继续（alembic 版本表本身不保证并发 upgrade 安全）。
+_MIGRATION_LOCK_KEY = 0x414C454D42494331  # "ALEMBIC1"
+
+
+async def _run_migrations() -> None:
+    """启动时把 ORM 表结构升级到 head；多 worker 用 advisory lock 串行化。"""
+    import asyncio
+    from pathlib import Path
+
+    from alembic import command
+    from alembic.config import Config
+
+    ini_path = Path(__file__).resolve().parents[1] / "alembic.ini"
+
+    def _upgrade() -> None:
+        command.upgrade(Config(str(ini_path)), "head")
+
+    # 同一连接持有 session 级 advisory lock：lock -> upgrade -> unlock，
+    # 保证其它 worker 在锁释放前拿不到锁，且升级期间连接不被池回收。
+    async with engine.connect() as conn:
+        await conn.execute(text("SELECT pg_advisory_lock(:key)"), {"key": _MIGRATION_LOCK_KEY})
+        try:
+            await asyncio.to_thread(_upgrade)
+            logger.info("数据库迁移完成 target=head")
+        finally:
+            await conn.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": _MIGRATION_LOCK_KEY})
 
 
 def _openai_error_type(status_code: int) -> tuple[str, str | None]:
@@ -147,19 +174,49 @@ async def lifespan(_app: FastAPI):
 
     async with engine.begin() as conn:
         await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
-        await conn.run_sync(Base.metadata.create_all)
+    await _run_migrations()
 
     # 多租户：全空库时建 id=1 默认租户，供启动期 seed 与请求上下文使用。
-    # 不做存量回填（项目不保留前后迁移），默认租户之外由租户管理页创建。
+    # 固定测试租户：测试统一在它下面造数据，与真实租户隔离（不靠测试各自随机建租户）。
     from app.request_context import set_tenant_id
     from app.db import bypass_tenant_filter
     from app.models.tenant import Tenant
+    from app.models.user import User
+    from app.services.platform.auth_service import hash_password
+    from app.services.platform.app_settings_service import ensure_default_settings
 
+    TEST_TENANT_ID = 90000001
+    TEST_ADMIN_EMAIL = "test-seed@local"
     async with SessionLocal() as db:
         with bypass_tenant_filter():
             if await db.scalar(select(Tenant).where(Tenant.id == 1)) is None:
                 db.add(Tenant(id=1, name="默认租户", slug="default", status="active"))
+            if await db.scalar(select(Tenant).where(Tenant.id == TEST_TENANT_ID)) is None:
+                db.add(Tenant(id=TEST_TENANT_ID, name="测试租户", slug="test-seed", status="active"))
+            if await db.scalar(select(User).where(User.email == TEST_ADMIN_EMAIL)) is None:
+                db.add(User(
+                    email=TEST_ADMIN_EMAIL,
+                    display_name="Test Admin",
+                    password_hash=hash_password(settings.auth_token),
+                    role="admin",
+                    status="active",
+                    tenant_id=TEST_TENANT_ID,
+                    is_platform_admin=False,
+                ))
         await db.commit()
+
+    # 测试租户也要有默认配置：ensure_default_settings 按当前租户 ContextVar 写，
+    # 启动期上面的 seed 只覆盖 id=1，测试租户此前从未 seed，导致审批/知识库/设置
+    # 等接口因缺 key 返回 400。这里切到测试租户补一次，幂等。
+    test_token = set_tenant_id(TEST_TENANT_ID)
+    try:
+        async with SessionLocal() as db:
+            await ensure_default_settings(db)
+    finally:
+        from app.request_context import tenant_id_var
+
+        tenant_id_var.reset(test_token)
+
     set_tenant_id(1)
 
     # 上次进程退出时可能留下 syncing 状态；启动后统一标为可重试的失败

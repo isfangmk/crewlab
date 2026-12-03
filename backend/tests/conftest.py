@@ -13,30 +13,22 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 async def with_isolated_tenant(fn):
-    """在一次性独立租户里跑测试体，隔离真 PG 业务库的存量数据。
+    """在固定测试租户里跑测试体，与真实业务租户隔离。
 
-    写入的租户行与业务行都由 _cleanup_test_data 快照夹具统一删除；不碰真实数据。
-    返回测试体的结果。
+    测试租户由应用启动时 seed（TEST_TENANT_ID=90000001），这里只切换上下文，
+    不再每次动态建租户。
     """
-
-    import uuid
 
     from sqlalchemy.ext.asyncio import async_sessionmaker
 
     from app.config import get_settings
     from app.db import create_db_engine
-    from app.models.tenant import Tenant
     from app.request_context import set_tenant_id, tenant_id_var
 
     engine = create_db_engine(get_settings().database_url)
     sm = async_sessionmaker(engine, expire_on_commit=False)
     try:
-        suffix = uuid.uuid4().hex[:8]
-        tenant_id = 9_000_000 + int(uuid.uuid4().hex[:6], 16) % 1_000_000
-        async with sm() as db:
-            db.add(Tenant(id=tenant_id, name=f"test-{suffix}", slug=f"test-{suffix}"))
-            await db.commit()
-        token = set_tenant_id(tenant_id)
+        token = set_tenant_id(90000001)
         try:
             async with sm() as db:
                 return await fn(db)
@@ -107,15 +99,16 @@ async def collect_turn_events(
 
 @pytest.fixture(autouse=True)
 def _test_tenant_context() -> Generator[None, None, None]:
-    """直连 DB 的测试不在 HTTP 请求里，显式设置默认租户上下文。
+    """直连 DB 的测试统一在固定测试租户下跑，与真实租户隔离。
 
     与 require_auth 中间件对每个请求做的事一致；测试需要写 TenantScopedMixin 表，
     tenant_id 列默认值 require_tenant_id() 在无上下文时会显式失败。
+    测试租户由应用启动时 seed（TEST_TENANT_ID）。
     """
 
     from app.request_context import set_tenant_id, tenant_id_var
 
-    token = set_tenant_id(1)
+    token = set_tenant_id(90000001)
     try:
         yield
     finally:
@@ -123,42 +116,11 @@ def _test_tenant_context() -> Generator[None, None, None]:
 
 
 @pytest.fixture(autouse=True)
-async def _cleanup_test_data() -> AsyncGenerator[None, None]:
-    """每个测试结束后删除它新增的数据库行，避免测试数据遗留。
-
-    通用做法：测试前快照各表主键，测试后按差集删除新增行。不依赖测试打标记，
-    只删本次测试新增的行，测试前已存在的数据（seed、真实数据）一律不动。
-    清理失败只记日志，不掩盖测试本身的失败。
-    """
-
-    from app.db import SessionLocal
-    from tests._data_cleanup import cleanup_new_rows, snapshot
-
-    before = None
-    async with SessionLocal() as db:
-        try:
-            before = await snapshot(db)
-        except Exception:  # noqa: BLE001 - 快照失败不能阻断测试
-            pass
-    try:
-        yield
-    finally:
-        if before is not None:
-            async with SessionLocal() as db:
-                try:
-                    deleted = await cleanup_new_rows(db, before)
-                    if deleted:
-                        print(f"\n[测试数据清理] 删除本次测试新增 {deleted} 行")
-                except Exception as exc:  # noqa: BLE001 - 清理失败不能掩盖测试失败
-                    print(f"\n[测试数据清理] 清理失败: {exc}")
-
-
-@pytest.fixture(autouse=True)
 async def _redis_connection() -> AsyncGenerator[None, None]:
-    """直连服务的测试不经过 lifespan：这里显式连接真 Redis，结束关闭。
+    """直连服务的测试不经过 lifespan：这里显式连接 Redis，结束关闭。
 
     强依赖约束不变——业务代码仍要求先 connect 才能 get_redis；只是测试夹具
-    代替 lifespan 完成初始化。用的是真 Redis（禁 mock）。
+    代替 lifespan 完成初始化。
     """
 
     from app.redis import close, connect
@@ -174,8 +136,8 @@ async def _redis_connection() -> AsyncGenerator[None, None]:
 def _stub_summary_llm(monkeypatch: pytest.MonkeyPatch) -> None:
     """自动汇总的 LLM 调用打桩（沿用执行缝打桩口径），返回拼接降级文本。
 
-    消息落库、幂等、终态事件照常走真实实现；只有模型调用被替换成
-    compose_summary_fallback 的确定性输出，测试不打真模型。
+    消息落库、幂等、终态事件照常走实现；只有模型调用被替换成
+    compose_summary_fallback 的确定性输出。
     """
 
     from app.services.chat import auto_summary
@@ -220,10 +182,9 @@ def api_base(env: dict[str, str]) -> str:
 
 
 async def login_access_token(client: httpx.AsyncClient, env: dict[str, str]) -> str:
-    email = env.get("AUTH_ADMIN_EMAIL")
+    """用固定测试账号登录：HTTP 测试的数据落在测试租户，不碰真实管理员数据。"""
+    email = "test-seed@local"
     password = env.get("AUTH_TOKEN")
-    if not email:
-        pytest.skip("缺少 AUTH_ADMIN_EMAIL")
     if not password:
         pytest.skip("缺少 AUTH_TOKEN")
     resp = await client.post(

@@ -1,7 +1,7 @@
 """联网搜索凭证：从环境变量读取，与设置页 LLM provider 解耦。
 
 用 monkeypatch.setenv 改配置后清缓存（与 test_embedding_client.py 同范式），
-验证凭证来源、缺省失败分支；不 mock HTTP、不伪造模型输出。
+验证凭证来源、缺省失败分支。
 """
 
 from __future__ import annotations

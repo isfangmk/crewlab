@@ -1,4 +1,4 @@
-"""嵌入客户端：真实服务连通 + 真实失败分支（错误 URL），不使用 mock。"""
+"""嵌入客户端：服务连通 + 失败分支（错误 URL）。"""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from app.services.platform.embedding_client import EmbeddingServiceUnavailable, 
 
 
 async def test_embed_texts_against_real_service(env: dict[str, str]) -> None:
-    """真实嵌入服务连通：返回条数与维度必须与配置一致（消耗极少量额度）。"""
+    """嵌入服务连通：返回条数与维度必须与配置一致（消耗极少量额度）。"""
 
     settings = get_settings()
     vectors = await embed_texts(["向量客户端连通性验证"])
@@ -18,7 +18,7 @@ async def test_embed_texts_against_real_service(env: dict[str, str]) -> None:
 
 
 async def test_embed_texts_unreachable_url(monkeypatch) -> None:
-    """服务地址不可达时归型为 EmbeddingServiceUnavailable（连接层真实失败）。"""
+    """服务地址不可达时归型为 EmbeddingServiceUnavailable（连接层失败）。"""
 
     monkeypatch.setenv("EMBEDDING_BASE_URL", "http://127.0.0.1:9")
     get_settings.cache_clear()

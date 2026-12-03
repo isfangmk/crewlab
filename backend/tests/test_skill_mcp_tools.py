@@ -124,6 +124,66 @@ async def test_search_spans_all_servers_with_qualified_names() -> None:
         tool_search_index._VECTOR_CACHE.pop(wire_b, None)  # noqa: SLF001
 
 
+async def test_search_and_load_use_full_wire_names() -> None:
+    """search_tools 返回的候选名与各 server 的 wire 名一致，load_tool 按该名加载。
+
+    覆盖统一检索的核心契约：namespace 中性（不带 server 段），但结果/加载
+    保留 mcp__<server>__<tool>，模型据此区分来源 server。
+    """
+
+    from google.adk.agents.invocation_context import InvocationContext
+    from google.adk.sessions import InMemorySessionService, Session
+
+    from app.services.mcp import tool_search_index
+
+    srv_a = _server(name="wire-a", tools=["get_alpha"])
+    srv_b = _server(name="wire-b", tools=["get_beta"])
+    wire_a = mcp_tool_wire_name("wire-a", "get_alpha")
+    wire_b = mcp_tool_wire_name("wire-b", "get_beta")
+    tool_search_index._VECTOR_CACHE[wire_a] = [1.0, 0.0]  # noqa: SLF001
+    tool_search_index._VECTOR_CACHE[wire_b] = [0.0, 1.0]  # noqa: SLF001
+    query = "get_alpha"
+    tool_search_index._QUERY_VECTOR_CACHE[  # noqa: SLF001
+        tool_search_index.content_hash(query)
+    ] = [1.0, 0.0]
+    session = Session(id="s", app_name="a", user_id="u", state={})
+    ctx = InvocationContext(
+        session_service=InMemorySessionService(), invocation_id="i", session=session
+    )
+    from google.adk.tools.tool_context import ToolContext
+
+    tool_context = ToolContext(ctx)
+    async with SessionLocal() as db:
+        toolsets = await build_searchable_mcp_toolsets(db, [srv_a, srv_b])
+    assert len(toolsets) == 1
+    toolset = toolsets[0]
+    try:
+        hits = await toolset.search_tools(query, tool_context)
+        hit_names = {hit["name"] for hit in hits}
+        assert wire_a in hit_names
+        assert wire_b in hit_names
+        assert all(name.startswith("mcp__") for name in hit_names)
+        assert toolset.namespace == "mcp"
+        # search_tools 会自动激活 top-N：候选 wire 名即 state 中的已加载名
+        loaded_state = tool_context.state.get("adk_tool_search.loaded_tools.mcp", [])
+        assert wire_a in loaded_state and wire_b in loaded_state
+        # load_tool 对已加载的 wire 名返回 already_loaded（证明按完整 wire 名索引）
+        assert await toolset.load_tool(wire_a, tool_context) == {
+            "status": "already_loaded",
+            "tool_name": wire_a,
+        }
+        active = {t.name for t in await toolset.get_tools(tool_context)}
+        assert wire_a in active
+        assert wire_b in active
+    finally:
+        await toolset.close()
+        tool_search_index._VECTOR_CACHE.pop(wire_a, None)  # noqa: SLF001
+        tool_search_index._VECTOR_CACHE.pop(wire_b, None)  # noqa: SLF001
+        tool_search_index._QUERY_VECTOR_CACHE.pop(  # noqa: SLF001
+            tool_search_index.content_hash(query), None
+        )
+
+
 async def test_empty_whitelist_mounts_no_mcp() -> None:
     """空白名单不挂任何 MCP：Server 与工具都不进检索目录。"""
 

@@ -1,7 +1,7 @@
 """协作成员异步编排的核心语义：终止态粘性、状态/结果查询、停止无活跃成员、
 补充指令的投递与竞态收口。
 
-真 DB（conftest 自动清理新增行），不 mock；不依赖 LLM。
+不依赖 LLM。
 """
 
 from __future__ import annotations

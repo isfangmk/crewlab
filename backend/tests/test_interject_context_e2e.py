@@ -2,7 +2,7 @@
 
 回归测试：旧实现插话时 rewind 撤销 ADK 事件，DB 却已落库半句，两轨不一致，
 模型后续看不到被中断的问答（"接着第一个任务"答"看不到"）。
-本测试用真 HTTP + 真 LLM 复现该场景，断言修复后模型能正确回答。
+本测试用 HTTP + LLM 复现该场景，断言修复后模型能正确回答。
 """
 
 from __future__ import annotations
@@ -62,6 +62,8 @@ async def _wait_interject_turn(
 ) -> str:
     """订阅全局通知，抓插话后新回合的 turn_id（比轮询 active-turn 精确，不吃竞态）。"""
 
+    # last_id=0-0 从头回放：用 session_id 精确锁定本测试会话的两条
+    # turn_started（首回合、插话回合），历史通知属于别的会话不会命中。
     async with client.stream("GET", "/api/v1/events", params={"last_id": "0-0"}) as events:
         events.raise_for_status()
         deadline = time.monotonic() + timeout_s
@@ -112,6 +114,8 @@ async def test_interject_keeps_context() -> None:
             pytest.skip(str(exc))
 
         sid = await _new_session(client, provider, model)
+        # 后台任务在断言失败时也要收掉，否则 stream 连接悬挂、client 无法关闭。
+        bg_tasks: list[asyncio.Task] = []
         try:
             # 长问题占住回合
             first = asyncio.create_task(
@@ -120,6 +124,7 @@ async def test_interject_keeps_context() -> None:
                     {"content": "请详细列举太阳系的八大行星，并逐一说明每颗行星的轨道周期、直径和主要特征，越详细越好。", "thinking_enabled": False, "web_search_enabled": False, "attachment_ids": []},
                 )
             )
+            bg_tasks.append(first)
             deadline = time.monotonic() + 10
             while time.monotonic() < deadline:
                 if (await client.get(f"/api/v1/chat/sessions/{sid}/active-turn")).json().get("turn_id"):
@@ -130,6 +135,7 @@ async def test_interject_keeps_context() -> None:
 
             # 入队 + 插话打断（先挂通知订阅，避免错过 turn_started）
             wait_task = asyncio.create_task(_wait_interject_turn(client, sid))
+            bg_tasks.append(wait_task)
             r = await client.post(
                 f"/api/v1/chat/sessions/{sid}/queue",
                 json={"content": "记住数字 42"},
@@ -149,6 +155,7 @@ async def test_interject_keeps_context() -> None:
             collect_task = asyncio.create_task(
                 _collect_turn_by_id(client, sid, interject_turn_id)
             )
+            bg_tasks.append(collect_task)
 
             # 等插话回合完成
             deadline = time.monotonic() + 120
@@ -190,5 +197,11 @@ async def test_interject_keeps_context() -> None:
                 f"模型看不到被中断的问答，回答={answer[:200]}"
             )
         finally:
-            # 只删测试自己造的会话，不碰正式数据
-            await client.delete(f"/api/v1/chat/sessions/{sid}")
+            for task in bg_tasks:
+                if not task.done():
+                    task.cancel()
+            for task in bg_tasks:
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass

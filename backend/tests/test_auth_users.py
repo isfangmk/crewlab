@@ -1,4 +1,4 @@
-"""真实 PG：登录、建用户、角色拒绝。"""
+"""登录、建用户、角色拒绝。"""
 
 from __future__ import annotations
 
@@ -194,17 +194,14 @@ async def test_user_management_guardrails(env: dict[str, str], api_base: str) ->
         )
         assert created.status_code == 200, created.text
         user_id = created.json()["id"]
-        try:
-            bad_role = await client.patch(
-                f"/api/v1/users/{user_id}/role", headers=headers, json={"role": "owner"}
-            )
-            assert bad_role.status_code == 400
-            empty_password = await client.post(
-                f"/api/v1/users/{user_id}/password", headers=headers, json={"password": ""}
-            )
-            assert empty_password.status_code == 422
-        finally:
-            await client.delete(f"/api/v1/users/{user_id}", headers=headers)
+        bad_role = await client.patch(
+            f"/api/v1/users/{user_id}/role", headers=headers, json={"role": "owner"}
+        )
+        assert bad_role.status_code == 400
+        empty_password = await client.post(
+            f"/api/v1/users/{user_id}/password", headers=headers, json={"password": ""}
+        )
+        assert empty_password.status_code == 422
 
 
 @pytest.mark.asyncio
@@ -217,101 +214,97 @@ async def test_user_list_filters_and_paginates(env: dict[str, str], api_base: st
         token = await login_access_token(client, env)
         headers = {"Authorization": f"Bearer {token}"}
 
-        # 建 3 个可辨识的账号，筛选结果必须只含目标账号
-        created_ids: list[int] = []
-        try:
-            for idx in range(3):
-                email = f"page_{idx}_{uuid.uuid4().hex[:8]}@local"
-                created = await client.post(
-                    "/api/v1/users",
-                    headers=headers,
-                    json={
-                        "email": email,
-                        "display_name": f"Page Target {idx}",
-                        "password": "page-pass-123",
-                        "role": "viewer",
-                    },
-                )
-                assert created.status_code == 200, created.text
-                created_ids.append(created.json()["id"])
-
-            # 关键字筛选：命中邮箱或显示名
-            by_keyword = await client.get(
-                "/api/v1/users", headers=headers, params={"q": "Page Target 1"}
-            )
-            assert by_keyword.status_code == 200, by_keyword.text
-            body = by_keyword.json()
-            assert body["total"] == 1, body
-            assert body["items"][0]["display_name"] == "Page Target 1"
-
-            # 角色筛选：只返回 viewer
-            by_role = await client.get(
-                "/api/v1/users", headers=headers, params={"role": "viewer", "limit": 100}
-            )
-            assert by_role.status_code == 200, by_role.text
-            role_body = by_role.json()
-            assert role_body["total"] >= 3, role_body
-            assert all(item["role"] == "viewer" for item in role_body["items"])
-
-            # 状态筛选与分页：limit 截断、offset 翻页，total 是命中总数而非本页条数
-            first_page = await client.get(
-                "/api/v1/users", headers=headers, params={"limit": 2, "offset": 0}
-            )
-            assert first_page.status_code == 200, first_page.text
-            first_body = first_page.json()
-            assert len(first_body["items"]) == 2, first_body
-            assert first_body["total"] >= 2, first_body
-
-            second_page = await client.get(
-                "/api/v1/users", headers=headers, params={"limit": 2, "offset": 2}
-            )
-            assert second_page.status_code == 200, second_page.text
-            second_body = second_page.json()
-            assert len(second_body["items"]) == 2, second_body
-            first_ids = {item["id"] for item in first_body["items"]}
-            second_ids = {item["id"] for item in second_body["items"]}
-            assert first_ids.isdisjoint(second_ids), (first_body, second_body)
-
-            # 创建时间排序：默认最新在前，asc 切到最早在前
-            by_time_asc = await client.get(
+        # 建 3 个可辨识的账号，筛选结果必须只含目标账号；名字带本次唯一前缀，
+        # 避免历史测试遗留的同名账号干扰总数断言。
+        tag = uuid.uuid4().hex[:8]
+        for idx in range(3):
+            email = f"page_{idx}_{tag}@local"
+            created = await client.post(
                 "/api/v1/users",
                 headers=headers,
-                params={"q": "Page Target", "sort_dir": "asc", "limit": 100},
+                json={
+                    "email": email,
+                    "display_name": f"PageTarget{tag}-{idx}",
+                    "password": "page-pass-123",
+                    "role": "viewer",
+                },
             )
-            assert by_time_asc.status_code == 200, by_time_asc.text
-            asc_names = [item["display_name"] for item in by_time_asc.json()["items"]]
-            assert asc_names == ["Page Target 0", "Page Target 1", "Page Target 2"], asc_names
-            assert all(item["created_at"] for item in by_time_asc.json()["items"])
+            assert created.status_code == 200, created.text
 
-            by_time_desc = await client.get(
-                "/api/v1/users",
-                headers=headers,
-                params={"q": "Page Target", "sort_dir": "desc", "limit": 100},
-            )
-            assert by_time_desc.status_code == 200, by_time_desc.text
-            desc_names = [item["display_name"] for item in by_time_desc.json()["items"]]
-            assert desc_names == ["Page Target 2", "Page Target 1", "Page Target 0"], desc_names
+        # 关键字筛选：命中邮箱或显示名（用本次唯一前缀）
+        by_keyword = await client.get(
+            "/api/v1/users", headers=headers, params={"q": f"PageTarget{tag}-1"}
+        )
+        assert by_keyword.status_code == 200, by_keyword.text
+        body = by_keyword.json()
+        assert body["total"] == 1, body
+        assert body["items"][0]["display_name"] == f"PageTarget{tag}-1"
 
-            # 非法筛选值显式拒绝
-            bad_role = await client.get(
-                "/api/v1/users", headers=headers, params={"role": "owner"}
-            )
-            assert bad_role.status_code == 400, bad_role.text
-            bad_status = await client.get(
-                "/api/v1/users", headers=headers, params={"status": "paused"}
-            )
-            assert bad_status.status_code == 400, bad_status.text
-            bad_sort = await client.get(
-                "/api/v1/users", headers=headers, params={"sort_dir": "sideways"}
-            )
-            assert bad_sort.status_code == 400, bad_sort.text
+        # 角色筛选：只返回 viewer
+        by_role = await client.get(
+            "/api/v1/users", headers=headers, params={"role": "viewer", "limit": 100}
+        )
+        assert by_role.status_code == 200, by_role.text
+        role_body = by_role.json()
+        assert role_body["total"] >= 3, role_body
+        assert all(item["role"] == "viewer" for item in role_body["items"])
 
-            # 下拉选项：只返回 id 与邮箱
-            options = await client.get("/api/v1/users/options", headers=headers)
-            assert options.status_code == 200, options.text
-            option_rows = options.json()
-            assert option_rows, options.text
-            assert set(option_rows[0].keys()) == {"id", "email"}, option_rows
-        finally:
-            for user_id in created_ids:
-                await client.delete(f"/api/v1/users/{user_id}", headers=headers)
+        # 状态筛选与分页：limit 截断、offset 翻页，total 是命中总数而非本页条数
+        first_page = await client.get(
+            "/api/v1/users", headers=headers, params={"limit": 2, "offset": 0}
+        )
+        assert first_page.status_code == 200, first_page.text
+        first_body = first_page.json()
+        assert len(first_body["items"]) == 2, first_body
+        assert first_body["total"] >= 2, first_body
+
+        second_page = await client.get(
+            "/api/v1/users", headers=headers, params={"limit": 2, "offset": 2}
+        )
+        assert second_page.status_code == 200, second_page.text
+        second_body = second_page.json()
+        assert len(second_body["items"]) == 2, second_body
+        first_ids = {item["id"] for item in first_body["items"]}
+        second_ids = {item["id"] for item in second_body["items"]}
+        assert first_ids.isdisjoint(second_ids), (first_body, second_body)
+
+        # 创建时间排序：默认最新在前，asc 切到最早在前
+        by_time_asc = await client.get(
+            "/api/v1/users",
+            headers=headers,
+            params={"q": f"PageTarget{tag}", "sort_dir": "asc", "limit": 100},
+        )
+        assert by_time_asc.status_code == 200, by_time_asc.text
+        asc_names = [item["display_name"] for item in by_time_asc.json()["items"]]
+        assert asc_names == [f"PageTarget{tag}-{i}" for i in range(3)], asc_names
+        assert all(item["created_at"] for item in by_time_asc.json()["items"])
+
+        by_time_desc = await client.get(
+            "/api/v1/users",
+            headers=headers,
+            params={"q": f"PageTarget{tag}", "sort_dir": "desc", "limit": 100},
+        )
+        assert by_time_desc.status_code == 200, by_time_desc.text
+        desc_names = [item["display_name"] for item in by_time_desc.json()["items"]]
+        assert desc_names == [f"PageTarget{tag}-{i}" for i in (2, 1, 0)], desc_names
+
+        # 非法筛选值显式拒绝
+        bad_role = await client.get(
+            "/api/v1/users", headers=headers, params={"role": "owner"}
+        )
+        assert bad_role.status_code == 400, bad_role.text
+        bad_status = await client.get(
+            "/api/v1/users", headers=headers, params={"status": "paused"}
+        )
+        assert bad_status.status_code == 400, bad_status.text
+        bad_sort = await client.get(
+            "/api/v1/users", headers=headers, params={"sort_dir": "sideways"}
+        )
+        assert bad_sort.status_code == 400, bad_sort.text
+
+        # 下拉选项：只返回 id 与邮箱
+        options = await client.get("/api/v1/users/options", headers=headers)
+        assert options.status_code == 200, options.text
+        option_rows = options.json()
+        assert option_rows, options.text
+        assert set(option_rows[0].keys()) == {"id", "email"}, option_rows

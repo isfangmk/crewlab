@@ -278,5 +278,10 @@ async def fire_webhook(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
+    # 公开端点无登录态：token 解析出 rule 后确立租户上下文，
+    # 否则 fire_rule 写触发记录/审计时 require_tenant_id() 抛错。
+    from app.request_context import set_tenant_id
+
+    set_tenant_id(rule.tenant_id)
     run = await trigger_executor.fire_rule(db, rule)
     return run_to_wire(run)

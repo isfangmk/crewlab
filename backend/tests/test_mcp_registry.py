@@ -1,4 +1,4 @@
-"""MCP Registry：条目映射单测 + 真实搜索（不可达 skip）。"""
+"""MCP Registry：条目映射单测 + 搜索（不可达 skip）。"""
 
 from __future__ import annotations
 
@@ -91,11 +91,11 @@ def test_wrapped_entry_unwrapped() -> None:
 
 
 async def test_search_registry_real_call() -> None:
-    """真实打官方注册表；网络不可达显式 skip，不做 mock。"""
+    """打官方注册表；仅网络不可达 skip（TypeError 等映射 bug 必须暴露）。"""
 
     try:
         result = await mcp_registry_service.search_registry(query="filesystem", limit=5)
-    except (httpx.HTTPError, TypeError) as exc:
+    except httpx.HTTPError as exc:
         pytest.skip(f"Registry 不可达: {exc}")
     assert isinstance(result["items"], list)
     for item in result["items"]:

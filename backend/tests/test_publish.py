@@ -1,4 +1,4 @@
-"""对外发布：渠道 CRUD/Key 鉴权 + OpenAI 兼容端点（真实模型调用）。
+"""对外发布：渠道 CRUD/Key 鉴权 + OpenAI 兼容端点（模型调用）。
 
 渠道会话复用同一 ChatSession，观测按渠道名记账；流式/非流式各消耗一轮对话。
 """
@@ -154,7 +154,7 @@ async def test_expired_channel_rejected(env, api_base) -> None:
 
 
 async def test_openai_compatible_calls_and_usage(env, api_base) -> None:
-    """非流式/流式各一轮真实对话，并验证 /v1/models 与按渠道用量。"""
+    """非流式/流式各一轮对话，并验证 /v1/models 与按渠道用量。"""
 
     async with httpx.AsyncClient(base_url=api_base, timeout=180.0) as client:
         if (await client.get("/healthz")).status_code != 200:

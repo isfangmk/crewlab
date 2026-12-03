@@ -13,3 +13,9 @@ def test_error_text_marks_failure() -> None:
 
 def test_non_dict_response_is_success() -> None:
     assert tool_response_status("ok") == "success"
+
+
+def test_missing_or_none_error_is_success() -> None:
+    """没有 error 字段或值为 None 都算成功（与空串同义）。"""
+    assert tool_response_status({}) == "success"
+    assert tool_response_status({"error": None}) == "success"

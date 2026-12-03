@@ -1,8 +1,8 @@
-"""headless SSE 流式：真实 LLM 验证逐字增量与终包去重。
+"""headless SSE 流式：验证逐字增量与终包去重。
 
 流式汇总要逐字推正文，必须验证两件事：真能拿到多个 partial 增量，
 且 ADK 终包对整段的回放被跳过（否则正文翻倍）。用系统默认 LLM 跑一个
-最小回合，不写库、不 mock；断言 delta 拼接与最终结论一致。
+最小回合，不写库；断言 delta 拼接与最终结论一致。
 """
 
 from __future__ import annotations

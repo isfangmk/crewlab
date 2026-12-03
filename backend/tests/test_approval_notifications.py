@@ -29,7 +29,6 @@ async def test_create_pending_approval_publishes_notification() -> None:
     engine, sessionmaker = _new_sessionmaker()
     owner = 910001
     session_id = f"s-appr-notify-{uuid.uuid4().hex[:8]}"
-    created_ids: list[str] = []
     try:
         async with sessionmaker() as db:
             db.add(
@@ -47,8 +46,6 @@ async def test_create_pending_approval_publishes_notification() -> None:
 
         redis = get_redis()
         stream_key = notification_bus._key(str(owner))
-        # 隔离本用例：清掉该测试 uid 的历史帧，之后 xrange 看到的都是本次新增。
-        await redis.delete(stream_key)
 
         async with sessionmaker() as db:
             row = await approval_service.create_pending_approval(
@@ -61,17 +58,17 @@ async def test_create_pending_approval_publishes_notification() -> None:
                 arguments={},
                 trace_id="trace-notify",
             )
-            created_ids.append(row.id)
 
         added = await redis.xrange(stream_key, min="-", max="+")
+        # 流是累积的：只认本轮 approval_id 的那条通知，不数全流总数
         created = [
             (sid, fields)
             for sid, fields in added
             if fields.get("kind") == "approval_created"
+            and row.id in fields.get("payload", "")
         ]
-        assert len(created) == 1
+        assert len(created) == 1, added
         sid, fields = created[0]
-        assert row.id in fields.get("payload", "")
         assert session_id in fields.get("payload", "")
 
         # 去重早退：同 confirmation_fc_id 再调一次不应新增审批，也不应再发通知。
@@ -93,10 +90,9 @@ async def test_create_pending_approval_publishes_notification() -> None:
             (sid, fields)
             for sid, fields in added2
             if fields.get("kind") == "approval_created"
+            and row.id in fields.get("payload", "")
         ]
-        assert len(created2) == 1
-
-        # 清理测试通知帧，不污染长期 notify 流；业务行由 conftest 快照夹具清理。
-        await redis.delete(stream_key)
+        # 去重早退不应为同一 approval 再发一条
+        assert len(created2) == 1, added2
     finally:
         await engine.dispose()

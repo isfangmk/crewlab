@@ -3,7 +3,7 @@
 先复现缺陷：_maybe_trigger_summary 只认「最近一个 dispatch_id」，
 第一批先完成时会被判为旧批次而永久跳过汇总。
 
-真 DB，不 mock；不依赖 LLM（用 _maybe_trigger_summary 的判定逻辑做纯函数级验证）。
+不依赖 LLM（用 _maybe_trigger_summary 的判定逻辑做纯函数级验证）。
 """
 
 from __future__ import annotations
@@ -23,6 +23,9 @@ async def test_two_dispatch_batches_each_get_summarized() -> None:
 
     async with SessionLocal() as db:
         sid = str(uuid.uuid4())
+        # 批次 id 派生随机前缀：汇总完成标记按 dispatch_id 全局存 Redis，
+        # 固定值会跨运行命中上一次的 done 标记导致本批被误判已汇总。
+        d1, d2 = f"D1-{uuid.uuid4().hex[:8]}", f"D2-{uuid.uuid4().hex[:8]}"
         db.add(
             ChatSession(
                 id=sid,
@@ -41,7 +44,7 @@ async def test_two_dispatch_batches_each_get_summarized() -> None:
                     parent_session_id=sid,
                     role=role,
                     task="第一批",
-                    dispatch_id="D1",
+                    dispatch_id=d1,
                     status="done",
                     result="第一批结论",
                 )
@@ -51,7 +54,7 @@ async def test_two_dispatch_batches_each_get_summarized() -> None:
                 parent_session_id=sid,
                 role="B1",
                 task="第二批",
-                dispatch_id="D2",
+                dispatch_id=d2,
                 status="running",
             )
         )
@@ -60,7 +63,7 @@ async def test_two_dispatch_batches_each_get_summarized() -> None:
     from app.tools.delegate import _pending_summary_batches
 
     pending = await _pending_summary_batches(sid)
-    assert pending == ["D1"], (
+    assert pending == [d1], (
         "第一批已全部终态，应当有自己的汇总；只认最后一批会丢掉第一批的交付物"
     )
 

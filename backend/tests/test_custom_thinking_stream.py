@@ -1,10 +1,9 @@
 
-"""真实 custom 模型：开/关思考时 SSE 与上游 thinking 字段是否对齐。"""
+"""custom 模型：开/关思考时 SSE 与上游 thinking 字段是否对齐。"""
 
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 import httpx
 import pytest
@@ -13,26 +12,14 @@ from app.adk_runtime.agent_factory import apply_thinking_extra
 from app.db import create_db_engine
 from tests.conftest import collect_turn_events
 
-ROOT = Path(__file__).resolve().parents[1]
 PROMPT = (
     "逐步推理：水池 A 管 6 小时装满，B 管 8 小时装满，出水管 12 小时放空。"
     "三管同开多少小时装满？只给最终小时数。不要调用工具。"
 )
 
 
-def _load_env() -> dict[str, str]:
-    path = ROOT / ".env"
-    out: dict[str, str] = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if line == "" or line.startswith("#") or "=" not in line:
-            continue
-        k, v = line.split("=", 1)
-        out[k.strip()] = v.strip()
-    return out
-
-
 async def _custom_model() -> str:
-    """从真实配置读 custom 默认模型，不写死（白名单变更时测试自动跟随）。"""
+    """从配置读 custom 默认模型，不写死（白名单变更时测试自动跟随）。"""
 
     from sqlalchemy import select
     from sqlalchemy.ext.asyncio import async_sessionmaker

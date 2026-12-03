@@ -1,6 +1,6 @@
 """SSE 文本帧 elapsed_ms 测试：验证首帧归零、后续帧按流入时间递增。
 
-纯函数调用真实 _answer_delta_frame / _thought_delta_frame，不 mock、不打桩执行缝。
+纯函数调用 _answer_delta_frame / _thought_delta_frame。
 """
 from app.adk_runtime.stream_bridge import (
     _TurnBuffer,

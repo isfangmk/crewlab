@@ -22,5 +22,4 @@ async def test_skills_reload_ok(env: dict[str, str], api_base: str) -> None:
         keys = [i["key"] for i in body["items"]]
         assert "knowledge-search" in keys
         item = next(i for i in body["items"] if i["key"] == "knowledge-search")
-        # 工具能力已收口到助理层，reload 列表不再回吐 tools
         assert item["class"] == "safe"

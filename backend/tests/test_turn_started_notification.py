@@ -1,8 +1,8 @@
-"""回合开始广播 turn_started：其它标签据此立即 attach 续流（真 Redis 通知总线）。
+"""回合开始广播 turn_started：其它标签据此立即 attach 续流。
 
 根因回归：此前回合开始只在 Redis 登记，不通知同会话其它标签；它们只能等回合
 结束的 chat_refetch 才看到输出（"等结束了才出来"）。这里只把后台生产替换成
-立即收口（避免真 LLM 慢），通知机制本身走真 notification_bus/Redis，无 mock。
+立即收口（避免慢），通知机制本身走 notification_bus/Redis。
 """
 
 from __future__ import annotations
@@ -26,11 +26,13 @@ async def test_begin_streamed_turn_broadcasts_turn_started(monkeypatch) -> None:
     sid = str(uuid.uuid4())
     seen_turn_ids: list[str] = []
 
-    async def fake_produce(**kwargs) -> None:  # 只验证通知，不让真 LLM 跑完整回合
+    async def fake_produce(**kwargs) -> None:  # 只验证通知，不跑完整回合
         seen_turn_ids.append(kwargs["turn_id"])
 
-    # 后台生产替换为立即结束；通知/登记/帧总线仍是真实现。
+    # 后台生产替换为立即结束；通知/登记/帧总线仍是原实现。
     monkeypatch.setattr(chat_stream_orchestrator, "_produce", fake_produce)
+
+    from sqlalchemy import delete
 
     async with SessionLocal() as db:
         db.add(
@@ -60,7 +62,6 @@ async def test_begin_streamed_turn_broadcasts_turn_started(monkeypatch) -> None:
             mentions=None,
             owner_uid=_TURN_START_UID,
         )
-        await asyncio.sleep(0.1)  # 让后台协程出发通知
 
         payloads: list[dict] = []
         async for _sid, kind, payload in notification_bus.subscribe(_TURN_START_UID, last_id="0-0"):
@@ -70,9 +71,13 @@ async def test_begin_streamed_turn_broadcasts_turn_started(monkeypatch) -> None:
 
         assert payloads, "未收到 turn_started 通知"
         assert payloads[0].get("turn_id") == turn_id
+        # turn_started 在 begin_streamed_turn 内 await 发布，返回即已发出；
+        # 这里只等后台被调度起来，用轮询而非固定 sleep。
+        deadline = asyncio.get_running_loop().time() + 2
+        while not seen_turn_ids and asyncio.get_running_loop().time() < deadline:
+            await asyncio.sleep(0.01)
         assert seen_turn_ids, "后台生产未被触发"
     finally:
-        # 清理专属 uid 的通知流 + 活跃登记（conftest 按差集清 DB 行）。
-        from app.services.platform.redis_distributed import get_redis
-
-        await get_redis().delete(f"notify:{_TURN_START_UID}")
+        async with SessionLocal() as db:
+            await db.execute(delete(ChatSession).where(ChatSession.id == sid))
+            await db.commit()

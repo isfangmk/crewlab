@@ -1,4 +1,4 @@
-"""助理知识范围：检索在 SQL 层按目录/文档收口（真实嵌入 + 真实 PG）。"""
+"""助理知识范围：检索在 SQL 层按目录/文档收口。"""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ async def _upload(
         files={"file": (f"{title}.txt", content.encode("utf-8"), "text/plain")},
         data={"path": path, "title": title},
     )
-    if resp.status_code >= 500:
+    if resp.status_code == 503:
         pytest.skip(f"嵌入服务不可用: {resp.text}")
     assert resp.status_code == 200, resp.text
     return resp.json()
@@ -45,7 +45,7 @@ async def _search(
         headers=headers,
         params={"q": q, "limit": 10, **params},
     )
-    if resp.status_code >= 500:
+    if resp.status_code == 503:
         pytest.skip(f"检索不可用: {resp.text}")
     assert resp.status_code == 200, resp.text
     return [item["doc"]["id"] for item in resp.json()["items"]]

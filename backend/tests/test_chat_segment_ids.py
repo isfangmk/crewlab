@@ -3,7 +3,6 @@
 根因回归：persist 此前丢弃 _buffer_delta 的分段 key（~N），下发帧始终带
 无后缀原始 id，导致前端实时按 msg:A 合并、历史 seed 按 msg:A~2 补进 →
 轨迹账本重复事件 + 乱序。此处验证下发帧 id 与落库行 id 逐段相等。
-纯函数/真 PG 回放真实 persister，不 mock、不打桩执行缝。
 """
 
 from __future__ import annotations
@@ -22,16 +21,31 @@ from app.models.observation import ObservationTurn
 from app.services.chat.chat_service import AdkFramePersister
 
 
-async def _replay(frames: list[SseFrame], tag: str):
-    """真库回放帧序列，返回 (落库行, persist 后的下发帧列表)。
+def _prefix_frame(frame: SseFrame, prefix: str) -> SseFrame:
+    """给帧内 message_id / tool_call_id 加本轮唯一前缀。
 
-    工具帧的观测记录走独立 DB 会话，必须用真库（与 test_message_stats 同口径）；
-    新增行由 conftest 的 _cleanup_test_data 按主键快照清理。
+    ChatMessage.id 是全局主键，写死 "m1"/"c1" 会在历史数据累积下二次运行撞主键。
+    """
+    data = dict(frame.data)
+    for key in ("message_id", "tool_call_id"):
+        if isinstance(data.get(key), str):
+            data[key] = prefix + data[key]
+    return SseFrame(event=frame.event, data=data)
+
+
+async def _replay(frames: list[SseFrame], tag: str):
+    """回放帧序列，返回 (落库行, persist 后的下发帧列表, id 前缀)。
+
+    工具帧的观测记录走独立 DB 会话；会话/观测/message id 均按 tag + 随机派生，
+    保证在共享测试租户的历史数据下反复运行互不干扰。
     """
     engine = create_db_engine(get_settings().database_url)
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
-    sid = f"s_seg_{tag}_{uuid.uuid4().hex[:8]}"
-    trace_id = f"trace-seg-{tag}-{uuid.uuid4().hex[:8]}"
+    uniq = f"{tag}_{uuid.uuid4().hex[:8]}"
+    sid = f"s_seg_{uniq}"
+    trace_id = f"trace-seg-{uniq}"
+    prefix = f"{uniq}_"
+    frames = [_prefix_frame(f, prefix) for f in frames]
     try:
         async with session_factory() as db:
             db.add(ChatSession(
@@ -55,7 +69,7 @@ async def _replay(frames: list[SseFrame], tag: str):
                     .order_by(ChatMessage.seq.asc())
                 )
             ).scalars().all())
-            return rows, out_frames
+            return rows, out_frames, prefix
     finally:
         await engine.dispose()
 
@@ -101,13 +115,13 @@ async def test_thinking_delta_frame_id_matches_persisted_segment() -> None:
         _think("t1", "后想"),
         SseFrame(event="done", data={}),
     ]
-    rows, out = await _replay(frames, "think")
+    rows, out, p = await _replay(frames, "think")
 
     thinking_rows = [r for r in rows if r.kind == "thinking"]
-    assert [r.id for r in thinking_rows] == ["t1", "t1~2"]
+    assert [r.id for r in thinking_rows] == [p + "t1", p + "t1~2"]
     # 两段思考下发帧的 message_id 必须与各自落库行 id 一致
     think_frames = [f for f in out if f.event == "thinking_delta"]
-    assert [f.data["message_id"] for f in think_frames] == ["t1", "t1~2"]
+    assert [f.data["message_id"] for f in think_frames] == [p + "t1", p + "t1~2"]
 
 
 @pytest.mark.asyncio
@@ -119,12 +133,12 @@ async def test_assistant_delta_frame_id_matches_persisted_segment() -> None:
         _delta("m1", "段二"),
         SseFrame(event="done", data={}),
     ]
-    rows, out = await _replay(frames, "answer")
+    rows, out, p = await _replay(frames, "answer")
 
     msg_rows = [r for r in rows if r.kind == "message"]
-    assert [r.id for r in msg_rows] == ["m1", "m1~2"]
+    assert [r.id for r in msg_rows] == [p + "m1", p + "m1~2"]
     delta_frames = [f for f in out if f.event == "assistant_delta"]
-    assert [f.data["message_id"] for f in delta_frames] == ["m1", "m1~2"]
+    assert [f.data["message_id"] for f in delta_frames] == [p + "m1", p + "m1~2"]
 
 
 @pytest.mark.asyncio
@@ -140,13 +154,13 @@ async def test_done_assistant_id_matches_last_persisted_segment() -> None:
         _delta("m1", "段二"),
         done,
     ]
-    rows, out = await _replay(frames, "done")
+    rows, out, p = await _replay(frames, "done")
 
     done_out = [f for f in out if f.event == "done"]
     assert len(done_out) == 1
-    assert done_out[0].data["assistant_message"]["id"] == "m1~2"
+    assert done_out[0].data["assistant_message"]["id"] == p + "m1~2"
     # 该 id 确实存在对应落库行
-    assert any(r.id == "m1~2" and r.kind == "message" for r in rows)
+    assert any(r.id == p + "m1~2" and r.kind == "message" for r in rows)
 
 
 @pytest.mark.asyncio
@@ -157,13 +171,13 @@ async def test_same_segment_deltas_share_one_key() -> None:
         _delta("m1", "好"),
         SseFrame(event="done", data={}),
     ]
-    rows, out = await _replay(frames, "same")
+    rows, out, p = await _replay(frames, "same")
 
     msg_rows = [r for r in rows if r.kind == "message"]
-    assert [r.id for r in msg_rows] == ["m1"]
+    assert [r.id for r in msg_rows] == [p + "m1"]
     assert msg_rows[0].content == "你好"
     delta_frames = [f for f in out if f.event == "assistant_delta"]
-    assert [f.data["message_id"] for f in delta_frames] == ["m1", "m1"]
+    assert [f.data["message_id"] for f in delta_frames] == [p + "m1", p + "m1"]
 
 
 @pytest.mark.asyncio
@@ -181,28 +195,26 @@ async def test_thinking_elapsed_ms_persisted_per_segment() -> None:
         _delta("m1", "答案"),
         SseFrame(event="done", data={"duration_ms": 500, "usage": {"total_tokens": 5}}),
     ]
-    rows, _ = await _replay(frames, "thinkms")
+    rows, _, p = await _replay(frames, "thinkms")
 
     by_id = {r.id: r for r in rows}
-    assert json.loads(by_id["t1"].stats_json or "{}") == {"thinking_duration_ms": 120}
-    assert json.loads(by_id["t1~2"].stats_json or "{}") == {"thinking_duration_ms": 250}
+    assert json.loads(by_id[p + "t1"].stats_json or "{}") == {"thinking_duration_ms": 120}
+    assert json.loads(by_id[p + "t1~2"].stats_json or "{}") == {"thinking_duration_ms": 250}
     # 正文段仍只挂回答统计，不含思考 key
-    answer_stats = json.loads(by_id["m1"].stats_json or "{}")
+    answer_stats = json.loads(by_id[p + "m1"].stats_json or "{}")
     assert answer_stats == {"duration_ms": 500, "total_tokens": 5}
     # wire 原样透传思考耗时
-    assert message_to_wire(by_id["t1~2"])["stats"] == {"thinking_duration_ms": 250}
+    assert message_to_wire(by_id[p + "t1~2"])["stats"] == {"thinking_duration_ms": 250}
 
 
 @pytest.mark.asyncio
 async def test_thinking_without_elapsed_ms_keeps_null_stats() -> None:
     """帧不带 elapsed_ms（旧客户端/回放）时思考段 stats 保持 NULL，不造假。"""
-    import json
-
     frames = [
         _think("t1", "先想"),              # 无 elapsed_ms
         SseFrame(event="done", data={}),
     ]
-    rows, _ = await _replay(frames, "thinknone")
+    rows, _, _p = await _replay(frames, "thinknone")
 
     t1 = next(r for r in rows if r.kind == "thinking")
     assert t1.stats_json is None
@@ -217,7 +229,7 @@ async def test_thinking_elapsed_ms_zero_is_persisted_not_dropped() -> None:
         _think("t1", "秒回", 0),
         SseFrame(event="done", data={}),
     ]
-    rows, _ = await _replay(frames, "thinkzero")
+    rows, _, _p = await _replay(frames, "thinkzero")
 
     t1 = next(r for r in rows if r.kind == "thinking")
     assert json.loads(t1.stats_json or "{}") == {"thinking_duration_ms": 0}
@@ -238,7 +250,7 @@ async def test_done_frame_carries_authoritative_message_snapshot() -> None:
         _delta("m1", "答案"),
         SseFrame(event="done", data={"duration_ms": 500, "usage": {"total_tokens": 5}}),
     ]
-    rows, out = await _replay(frames, "snapshot")
+    rows, out, p = await _replay(frames, "snapshot")
 
     done_frames = [f for f in out if f.event == "done"]
     assert len(done_frames) == 1
@@ -251,9 +263,9 @@ async def test_done_frame_carries_authoritative_message_snapshot() -> None:
         assert {"id", "role", "kind", "content", "stats", "created_at"} <= set(wire)
     # 思考段快照带 thinking_duration_ms，工具卡带终态 result/status
     by_id = {m["id"]: m for m in snapshot}
-    assert by_id["t1"]["stats"] == {"thinking_duration_ms": 2453}
-    assert by_id["tool-card-c1"]["tool_call"]["status"] == "success"
-    assert by_id["m1"]["content"] == "答案"
+    assert by_id[p + "t1"]["stats"] == {"thinking_duration_ms": 2453}
+    assert by_id["tool-card-" + p + "c1"]["tool_call"]["status"] == "success"
+    assert by_id[p + "m1"]["content"] == "答案"
 
 
 @pytest.mark.asyncio
@@ -263,7 +275,7 @@ async def test_error_frame_also_carries_snapshot() -> None:
         _delta("m1", "半句"),
         SseFrame(event="error", data={"error": "boom"}),
     ]
-    rows, out = await _replay(frames, "errsnap")
+    rows, out, _p = await _replay(frames, "errsnap")
 
     err_frames = [f for f in out if f.event == "error"]
     assert len(err_frames) == 1
@@ -291,7 +303,7 @@ async def test_segment_end_frame_keeps_terminal_stats_and_no_empty_row() -> None
             "duration_ms": 6000, "usage": {"total_tokens": 42},
         }),
     ]
-    rows, out = await _replay(frames, "segfinal")
+    rows, out, p = await _replay(frames, "segfinal")
 
     by_kind = {r.kind: r for r in rows}
     # 无空行：思考段与正文各一条，内容完整
@@ -307,7 +319,7 @@ async def test_segment_end_frame_keeps_terminal_stats_and_no_empty_row() -> None
     # 段结束帧回写权威分段 key（此处无重名，即原 id）
     finals = [f for f in out if f.event in ("thinking_delta", "assistant_delta")
               and f.data.get("final") is True]
-    assert [f.data["message_id"] for f in finals] == ["t1", "m1"]
+    assert [f.data["message_id"] for f in finals] == [p + "t1", p + "m1"]
 
 
 @pytest.mark.asyncio
@@ -320,10 +332,9 @@ async def test_segment_end_frame_rewrites_suffixed_segment_key() -> None:
         _final("m1", "assistant_delta", 3000),
         SseFrame(event="done", data={"duration_ms": 3000}),
     ]
-    rows, out = await _replay(frames, "segsuffix")
+    rows, out, p = await _replay(frames, "segsuffix")
 
-    assert {r.id for r in rows if r.kind == "message"} == {"m1", "m1~2"}
+    assert {r.id for r in rows if r.kind == "message"} == {p + "m1", p + "m1~2"}
     finals = [f for f in out if f.event == "assistant_delta" and f.data.get("final")]
     assert len(finals) == 1
-    assert finals[0].data["message_id"] == "m1~2"
-
+    assert finals[0].data["message_id"] == p + "m1~2"

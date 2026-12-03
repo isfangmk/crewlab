@@ -1,38 +1,30 @@
-"""MCP stdio 传输：连接参数构造 + 真实 codebase-memory-mcp 全链路探测。
+"""MCP stdio 传输：连接参数构造 + codebase-memory-mcp 全链路探测。
 
-测试全部使用真实依赖（真 ADK 参数类、真 PG 业务库、真二进制），不 mock。
-测试产生的临时 server 行在 finally 中删除，不污染用户数据。
+写入行用随机 tag 派生唯一名，不依赖固定名清理，可反复跑。
 """
 
 from __future__ import annotations
 
 import os
+import uuid
 from pathlib import Path
 
 import pytest
-from sqlalchemy import select
 
 from app.db import SessionLocal
 from app.models.mcp import McpServer
-from app.services.mcp.mcp_service import (
-    connection_params_for_server,
-    create_server,
-    delete_server,
-)
+from app.services.mcp.mcp_service import connection_params_for_server, create_server
 from app.services.mcp.mcp_service import (
     test_server as probe_mcp_server,
 )
 
-# 进程内装的真实二进制；缺失时相关用例 skip（CI 未必装过）
+# 进程内安装的二进制；缺失时相关用例 skip（CI 未必装过）
 CBM_EXE = Path(
     os.environ.get(
         "CBM_BIN",
         r"C:/Users/admin/AppData/Roaming/npm/node_modules/codebase-memory-mcp/bin/codebase-memory-mcp.exe",
     )
 )
-TEST_SERVER_NAME = "codebase-memory-stdio-test"
-
-
 def _stdio_row(**overrides: object) -> McpServer:
     values: dict[str, object] = dict(
         id=999999,
@@ -99,45 +91,29 @@ async def test_stdio_rejects_bad_json() -> None:
 
 @pytest.mark.asyncio
 async def test_stdio_real_binary_probe_and_tools() -> None:
-    """用真实二进制跑一次探测：应拿到 17 个工具并标记 status=ok。"""
+    """用二进制跑一次探测：应拿到 17 个工具并标记 status=ok。"""
 
     if not CBM_EXE.is_file():
         pytest.skip(f"未找到 codebase-memory-mcp 二进制: {CBM_EXE}")
 
-    created = False
+    name = f"codebase-memory-stdio-{uuid.uuid4().hex[:8]}"
     async with SessionLocal() as db:
-        try:
-            # 先清掉可能的上次遗留（同名唯一约束）
-            stale = await db.scalar(
-                select(McpServer).where(McpServer.name == TEST_SERVER_NAME)
-            )
-            if stale is not None:
-                await delete_server(db, stale.id)
-
-            row = await create_server(
-                db,
-                name=TEST_SERVER_NAME,
-                transport="stdio",
-                endpoint="",
-                command=str(CBM_EXE),
-                args_json="[]",
-                cwd="",
-                env_json="{}",
-                credential="",
-                header_template_json="{}",
-                enabled=True,
-            )
-            created = True
-            assert row.status == "ok", row.last_error
-            items = await probe_mcp_server(db, row.id)
-            names = {item["name"] for item in items}
-            assert len(items) >= 17, f"工具数不足: {sorted(names)}"
-            for expected in ("index_repository", "search_graph", "get_architecture", "trace_path"):
-                assert expected in names, f"缺少工具 {expected}"
-        finally:
-            if created:
-                leftover = await db.scalar(
-                    select(McpServer).where(McpServer.name == TEST_SERVER_NAME)
-                )
-                if leftover is not None:
-                    await delete_server(db, leftover.id)
+        row = await create_server(
+            db,
+            name=name,
+            transport="stdio",
+            endpoint="",
+            command=str(CBM_EXE),
+            args_json="[]",
+            cwd="",
+            env_json="{}",
+            credential="",
+            header_template_json="{}",
+            enabled=True,
+        )
+        assert row.status == "ok", row.last_error
+        items = await probe_mcp_server(db, row.id)
+        names = {item["name"] for item in items}
+        assert len(items) >= 17, f"工具数不足: {sorted(names)}"
+        for expected in ("index_repository", "search_graph", "get_architecture", "trace_path"):
+            assert expected in names, f"缺少工具 {expected}"

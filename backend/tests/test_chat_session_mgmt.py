@@ -1,8 +1,9 @@
 
-"""真实会话：搜索/置顶/fork/导出/分页筛选。"""
+"""会话：搜索/置顶/fork/导出/分页筛选。"""
 
 from __future__ import annotations
 
+import uuid
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -45,11 +46,13 @@ async def test_session_pin_fork_export(env: dict[str, str], api_base: str) -> No
         except LookupError as exc:
             pytest.skip(str(exc))
 
+        # 每次运行派生唯一前缀：历史数据累积下固定 keyword 会命中旧会话
+        tag = f"mgmt-test-{uuid.uuid4().hex[:8]}"
         cr = await client.post(
             "/api/v1/chat/sessions",
             headers=headers,
             json={
-                "title": "mgmt-test-session",
+                "title": f"{tag}-session",
                 "provider": provider,
                 "model": model,
                 "agent_id": "default",
@@ -69,7 +72,7 @@ async def test_session_pin_fork_export(env: dict[str, str], api_base: str) -> No
         listed = await client.get(
             "/api/v1/chat/sessions",
             headers=headers,
-            params={"q": "mgmt-test"},
+            params={"q": tag},
         )
         assert listed.status_code == 200, listed.text
         ids = [i["id"] for i in listed.json()["items"]]
@@ -80,7 +83,7 @@ async def test_session_pin_fork_export(env: dict[str, str], api_base: str) -> No
             headers=headers,
         )
         assert exported.status_code == 200, exported.text
-        assert "mgmt-test-session" in exported.text
+        assert tag in exported.text
 
 
 @pytest.mark.asyncio
@@ -101,14 +104,15 @@ async def test_session_list_filters_pagination_and_get(
         except LookupError as exc:
             pytest.skip(str(exc))
 
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+        # 唯一前缀：固定 keyword + total==N 会在历史数据累积下失败
+        tag = f"page-filter-{uuid.uuid4().hex[:8]}"
         created_ids: list[str] = []
         for i in range(3):
             cr = await client.post(
                 "/api/v1/chat/sessions",
                 headers=headers,
                 json={
-                    "title": f"page-filter-{stamp}-{i}",
+                    "title": f"{tag}-{i}",
                     "provider": provider,
                     "model": model,
                     "agent_id": "default",
@@ -123,7 +127,7 @@ async def test_session_list_filters_pagination_and_get(
         )
         assert got.status_code == 200, got.text
         assert got.json()["id"] == created_ids[0]
-        assert got.json()["title"] == f"page-filter-{stamp}-0"
+        assert got.json()["title"] == f"{tag}-0"
 
         missing = await client.get(
             "/api/v1/chat/sessions/00000000-0000-0000-0000-000000000000",
@@ -134,7 +138,7 @@ async def test_session_list_filters_pagination_and_get(
         by_agent = await client.get(
             "/api/v1/chat/sessions",
             headers=headers,
-            params={"q": f"page-filter-{stamp}", "agent_id": "default", "limit": 2, "offset": 0},
+            params={"q": tag, "agent_id": "default", "limit": 2, "offset": 0},
         )
         assert by_agent.status_code == 200, by_agent.text
         body = by_agent.json()
@@ -145,7 +149,7 @@ async def test_session_list_filters_pagination_and_get(
         page2 = await client.get(
             "/api/v1/chat/sessions",
             headers=headers,
-            params={"q": f"page-filter-{stamp}", "limit": 2, "offset": 2},
+            params={"q": tag, "limit": 2, "offset": 2},
         )
         assert page2.status_code == 200, page2.text
         assert page2.json()["total"] == body["total"]
@@ -156,7 +160,7 @@ async def test_session_list_filters_pagination_and_get(
             "/api/v1/chat/sessions",
             headers=headers,
             params={
-                "q": f"page-filter-{stamp}",
+                "q": tag,
                 "updated_from": (now - timedelta(hours=1)).isoformat(),
                 "updated_to": (now + timedelta(hours=1)).isoformat(),
                 "limit": 20,
@@ -170,7 +174,7 @@ async def test_session_list_filters_pagination_and_get(
             "/api/v1/chat/sessions",
             headers=headers,
             params={
-                "q": f"page-filter-{stamp}",
+                "q": tag,
                 "updated_from": (now - timedelta(days=30)).isoformat(),
                 "updated_to": (now - timedelta(days=29)).isoformat(),
                 "limit": 20,
@@ -207,8 +211,8 @@ async def test_session_sort_and_batch_delete(env: dict[str, str], api_base: str)
         except LookupError as exc:
             pytest.skip(str(exc))
 
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
-        titles = [f"sort-batch-{stamp}-c", f"sort-batch-{stamp}-a", f"sort-batch-{stamp}-b"]
+        tag = f"sort-batch-{uuid.uuid4().hex[:8]}"
+        titles = [f"{tag}-c", f"{tag}-a", f"{tag}-b"]
         created_ids: list[str] = []
         for title in titles:
             cr = await client.post(
@@ -228,7 +232,7 @@ async def test_session_sort_and_batch_delete(env: dict[str, str], api_base: str)
             "/api/v1/chat/sessions",
             headers=headers,
             params={
-                "q": f"sort-batch-{stamp}",
+                "q": tag,
                 "sort_by": "title",
                 "sort_dir": "asc",
                 "limit": 20,
@@ -243,7 +247,7 @@ async def test_session_sort_and_batch_delete(env: dict[str, str], api_base: str)
             "/api/v1/chat/sessions",
             headers=headers,
             params={
-                "q": f"sort-batch-{stamp}",
+                "q": tag,
                 "sort_by": "title",
                 "sort_dir": "desc",
                 "limit": 20,
@@ -259,7 +263,7 @@ async def test_session_sort_and_batch_delete(env: dict[str, str], api_base: str)
             "/api/v1/chat/sessions",
             headers=headers,
             params={
-                "q": f"sort-batch-{stamp}",
+                "q": tag,
                 "sort_by": "last_message_at",
                 "sort_dir": "desc",
                 "limit": 20,
@@ -325,14 +329,14 @@ async def test_session_batch_delete_many_keeps_audit_in_range(
         except LookupError as exc:
             pytest.skip(str(exc))
 
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+        tag = f"batch-many-{uuid.uuid4().hex[:8]}"
         ids: list[str] = []
         for i in range(6):
             cr = await client.post(
                 "/api/v1/chat/sessions",
                 headers=headers,
                 json={
-                    "title": f"batch-many-{stamp}-{i}",
+                    "title": f"{tag}-{i}",
                     "provider": provider,
                     "model": model,
                     "agent_id": "default",
@@ -370,8 +374,8 @@ async def test_session_model_filter_and_summary_stats(
 ) -> None:
     """模型精确筛选 + 列表摘要（消息条数 / 工具调用 / 最近活动）。
 
-    消息直接写库而不是跑一轮真实对话：这里验的是列表聚合口径，
-    不是模型输出；用真实对话会让断言依赖上游。
+    消息直接写库而不是跑一轮对话：这里验的是列表聚合口径，
+    不是模型输出；用对话会让断言依赖上游。
     """
 
     from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -398,12 +402,12 @@ async def test_session_model_filter_and_summary_stats(
         except LookupError as exc:
             pytest.skip(str(exc))
 
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S%f")
+        tag = f"stats-{uuid.uuid4().hex[:8]}"
         cr = await client.post(
             "/api/v1/chat/sessions",
             headers=headers,
             json={
-                "title": f"stats-{stamp}",
+                "title": tag,
                 "provider": provider,
                 "model": model,
                 "agent_id": "default",
@@ -501,7 +505,7 @@ async def test_session_model_filter_and_summary_stats(
         listed = await client.get(
             "/api/v1/chat/sessions",
             headers=headers,
-            params={"q": f"stats-{stamp}"},
+            params={"q": tag},
         )
         assert listed.status_code == 200, listed.text
         items = listed.json()["items"]
@@ -525,7 +529,7 @@ async def test_session_model_filter_and_summary_stats(
         by_model = await client.get(
             "/api/v1/chat/sessions",
             headers=headers,
-            params={"q": f"stats-{stamp}", "model": model},
+            params={"q": tag, "model": model},
         )
         assert by_model.status_code == 200, by_model.text
         assert [i["id"] for i in by_model.json()["items"]] == [sid]
@@ -533,7 +537,7 @@ async def test_session_model_filter_and_summary_stats(
         other_model = await client.get(
             "/api/v1/chat/sessions",
             headers=headers,
-            params={"q": f"stats-{stamp}", "model": f"{model}-not-exist"},
+            params={"q": tag, "model": f"{model}-not-exist"},
         )
         assert other_model.status_code == 200, other_model.text
         assert other_model.json()["total"] == 0

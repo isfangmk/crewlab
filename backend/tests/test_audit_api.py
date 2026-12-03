@@ -1,4 +1,4 @@
-"""真实 PG：审计日志查询与权限。"""
+"""审计日志查询与权限。"""
 
 from __future__ import annotations
 
@@ -17,6 +17,8 @@ async def test_audit_list_filters_and_permissions(env: dict[str, str], api_base:
             pytest.skip("后端未就绪")
         token = await login_access_token(client, env)
         headers = {"Authorization": f"Bearer {token}"}
+        me = await client.get("/api/v1/me", headers=headers)
+        assert me.status_code == 200, me.text
 
         email = f"audit_{uuid.uuid4().hex[:8]}@local"
         created = await client.post(
@@ -43,7 +45,8 @@ async def test_audit_list_filters_and_permissions(env: dict[str, str], api_base:
         assert len(hits) == 1, body
         hit = hits[0]
         assert hit["resource_type"] == "user"
-        assert hit["actor_email"] == env.get("AUTH_ADMIN_EMAIL")
+        # 审计的 actor 是登录账号本身（固定测试账号），不写死 AUTH_ADMIN_EMAIL
+        assert hit["actor_email"] == me.json()["email"]
         assert hit["detail"]["email"] == email
         assert hit["detail"]["role"] == "developer"
         assert isinstance(hit["request_id"], str)

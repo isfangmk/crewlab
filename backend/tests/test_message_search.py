@@ -1,4 +1,4 @@
-"""消息正文搜索：ilike 转义、按会话聚合、跨用户隔离（真库，专属 tag）。"""
+"""消息正文搜索：ilike 转义、按会话聚合、跨用户隔离（专属 tag）。"""
 
 from __future__ import annotations
 
@@ -86,13 +86,16 @@ async def test_search_messages_scoped_and_aggregated() -> None:
         assert hits[0]["message_id"] in mids
         assert hits[0]["role"] == "assistant"
 
-        # 通配符按字面量转义：查 100% 只命中含 100% 的那条，不因 % 匹配全部。
-        pct = await search_messages(db, q="100%", limit=10, owner_user_id=owner)
+        # 通配符按字面量转义：查 TAG+100% 只命中含字面量 100% 的那条，
+        # 不因 % 匹配全部；断言限定本次专属会话，不受历史累积数据影响。
+        pct = await search_messages(db, q=f"{TAG} 第一条包含 100%", limit=10, owner_user_id=owner)
         assert len(pct) == 1
+        assert pct[0]["session_id"] == sid
         assert "100%" in pct[0]["snippet"]
 
-        under = await search_messages(db, q="a_b", limit=10, owner_user_id=owner)
+        under = await search_messages(db, q=f"{TAG} 第二条包含 a_b", limit=10, owner_user_id=owner)
         assert len(under) == 1
+        assert under[0]["session_id"] == sid
         assert "a_b" in under[0]["snippet"]
 
         # 他人身份只看到自己的会话。

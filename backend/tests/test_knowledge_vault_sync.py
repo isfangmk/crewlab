@@ -1,4 +1,4 @@
-"""内置知识库文件同步：文件为准的增改删与哈希跳过（真库真嵌入，自清理）。"""
+"""内置知识库文件同步：文件为准的增改删与哈希跳过。"""
 
 from __future__ import annotations
 
@@ -43,20 +43,11 @@ async def _chunk_count(doc_id: str) -> int:
 
 @pytest.fixture
 def vault_root(tmp_path: Path):
-    """独占的临时语料目录；用完连同其 vault 文档一并清掉。"""
+    """独占的临时语料目录，由 pytest 的 tmp_path 负责回收。"""
 
     root = tmp_path / f"vault-{uuid.uuid4().hex[:8]}"
     root.mkdir()
     yield root
-    shutil.rmtree(root, ignore_errors=True)
-
-    async def _cleanup() -> None:
-        async with SessionLocal() as db:
-            await sync_vault_once(db, root, fresh_grace_seconds=0)
-
-    import asyncio
-
-    asyncio.run(_cleanup())
 
 
 async def test_file_lifecycle_create_update_delete(vault_root: Path) -> None:
@@ -135,3 +126,18 @@ async def test_non_text_files_ignored(vault_root: Path) -> None:
     assert stats["created"] == 1
     rows = await _vault_rows(vault_root)
     assert [r.title for r in rows] == ["笔记"]
+
+
+async def test_missing_root_does_not_purge_docs(vault_root: Path) -> None:
+    """语料目录暂时不可见时整轮跳过，不能把已有文档误判为文件删除而清空。"""
+
+    (vault_root / "笔记.md").write_text("# 笔记\n\n正文。", encoding="utf-8")
+    async with SessionLocal() as db:
+        await sync_vault_once(db, vault_root, fresh_grace_seconds=0)
+    assert await _vault_rows(vault_root)
+
+    shutil.rmtree(vault_root)
+    async with SessionLocal() as db:
+        stats = await sync_vault_once(db, vault_root, fresh_grace_seconds=0)
+    assert stats == {"created": 0, "updated": 0, "unchanged": 0, "deleted": 0}
+    assert await _vault_rows(vault_root)

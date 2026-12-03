@@ -1,7 +1,7 @@
 """外部知识源：URL / Git 接入、增量同步、只读约束与删除清理。
 
-测试打真实后端（启动中的服务）与真实依赖：本地 HTTP 服务、临时 Git 仓库、
-真实切块与嵌入。所有创建的来源都在 finally 中删除，文档与向量随之清理。
+测试打启动中的服务：本地 HTTP 服务、临时 Git 仓库、
+切块与嵌入。删除来源时，文档与向量随之清理。
 """
 
 from __future__ import annotations
@@ -177,49 +177,46 @@ async def test_url_source_sync_incremental_and_cleanup(
             knowledge_path=f"外部源/{marker}",
         )
         source_id = source["id"]
-        try:
-            row = await _sync(client, headers, source_id, marker)
-            assert row["document_count"] == 1
-            assert row["last_synced_at"] is not None
+        row = await _sync(client, headers, source_id, marker)
+        assert row["document_count"] == 1
+        assert row["last_synced_at"] is not None
 
-            docs = await _docs_of(client, headers, source_id)
-            assert len(docs) == 1
-            doc = docs[0]
-            assert doc["source_type"] == "url"
-            assert doc["external_source_id"] == source_id
-            assert doc["external_key"] == location
-            assert doc["path"] == f"外部源/{marker}"
-            assert doc["chunk_count"] >= 1
-            assert doc["title"] == "部署说明"
+        docs = await _docs_of(client, headers, source_id)
+        assert len(docs) == 1
+        doc = docs[0]
+        assert doc["source_type"] == "url"
+        assert doc["external_source_id"] == source_id
+        assert doc["external_key"] == location
+        assert doc["path"] == f"外部源/{marker}"
+        assert doc["chunk_count"] >= 1
+        assert doc["title"] == "部署说明"
 
-            # 外部源文档随同步刷新，禁止直接修改
-            rejected = await client.patch(
-                f"{DOCS_URL}/{doc['id']}",
-                headers=headers,
-                json={"title": "改名", "content": "改正文"},
-            )
-            assert rejected.status_code == 403, rejected.text
+        # 外部源文档随同步刷新，禁止直接修改
+        rejected = await client.patch(
+            f"{DOCS_URL}/{doc['id']}",
+            headers=headers,
+            json={"title": "改名", "content": "改正文"},
+        )
+        assert rejected.status_code == 403, rejected.text
 
-            # 内容未变时走 If-None-Match → 304，不重复入库
-            before_requests = state["requests"]
-            row = await _sync(client, headers, source_id, marker)
-            assert row["document_count"] == 1
-            assert state["requests"] > before_requests
-            assert state["not_modified"] >= 1
+        # 内容未变时走 If-None-Match → 304，不重复入库
+        before_requests = state["requests"]
+        row = await _sync(client, headers, source_id, marker)
+        assert row["document_count"] == 1
+        assert state["requests"] > before_requests
+        assert state["not_modified"] >= 1
 
-            # 内容更新后哈希变化，正文与标题刷新
-            state["content"] = "# 部署说明\n\n第二版正文，新增回滚步骤。"
-            state["etag"] = '"v2"'
-            await _sync(client, headers, source_id, marker)
-            detail = await client.get(f"{DOCS_URL}/{doc['id']}", headers=headers)
-            assert detail.status_code == 200, detail.text
-            assert "第二版正文" in detail.json()["content"]
+        # 内容更新后哈希变化，正文与标题刷新
+        state["content"] = "# 部署说明\n\n第二版正文，新增回滚步骤。"
+        state["etag"] = '"v2"'
+        await _sync(client, headers, source_id, marker)
+        detail = await client.get(f"{DOCS_URL}/{doc['id']}", headers=headers)
+        assert detail.status_code == 200, detail.text
+        assert "第二版正文" in detail.json()["content"]
 
-            deleted = await client.delete(f"{SOURCES_URL}/{source_id}", headers=headers)
-            assert deleted.status_code == 200, deleted.text
-            assert await _docs_of(client, headers, source_id) == []
-        finally:
-            await client.delete(f"{SOURCES_URL}/{source_id}", headers=headers)
+        deleted = await client.delete(f"{SOURCES_URL}/{source_id}", headers=headers)
+        assert deleted.status_code == 200, deleted.text
+        assert await _docs_of(client, headers, source_id) == []
 
 
 @pytest.mark.asyncio
@@ -252,51 +249,48 @@ async def test_git_source_sync_path_prefix_and_stale_removal(
             knowledge_path=f"外部源/{marker}",
         )
         source_id = source["id"]
-        try:
-            row = await _sync(client, headers, source_id, marker)
-            assert row["document_count"] == 2
-            docs = await _docs_of(client, headers, source_id)
-            assert {d["external_key"] for d in docs} == {"docs/alpha.md", "docs/beta.md"}
-            assert all(d["source_type"] == "git" for d in docs)
-            assert all(d["path"] == f"外部源/{marker}" for d in docs)
-            alpha = next(d for d in docs if d["external_key"] == "docs/alpha.md")
-            assert alpha["title"] == "Alpha"
+        row = await _sync(client, headers, source_id, marker)
+        assert row["document_count"] == 2
+        docs = await _docs_of(client, headers, source_id)
+        assert {d["external_key"] for d in docs} == {"docs/alpha.md", "docs/beta.md"}
+        assert all(d["source_type"] == "git" for d in docs)
+        assert all(d["path"] == f"外部源/{marker}" for d in docs)
+        alpha = next(d for d in docs if d["external_key"] == "docs/alpha.md")
+        assert alpha["title"] == "Alpha"
 
-            # 修改一份、删除一份、新增一份，再同步
-            (docs_dir / "alpha.md").write_text(
-                "# Alpha\n\n第二版内容，补充告警阈值。", encoding="utf-8"
-            )
-            (docs_dir / "beta.md").unlink()
-            (docs_dir / "gamma.md").write_text("# Gamma\n\n新增文档。", encoding="utf-8")
-            _commit(repo, "update docs")
+        # 修改一份、删除一份、新增一份，再同步
+        (docs_dir / "alpha.md").write_text(
+            "# Alpha\n\n第二版内容，补充告警阈值。", encoding="utf-8"
+        )
+        (docs_dir / "beta.md").unlink()
+        (docs_dir / "gamma.md").write_text("# Gamma\n\n新增文档。", encoding="utf-8")
+        _commit(repo, "update docs")
 
-            row = await _sync(client, headers, source_id, marker)
-            assert row["document_count"] == 2
-            docs = await _docs_of(client, headers, source_id)
-            assert {d["external_key"] for d in docs} == {
-                "docs/alpha.md",
-                "docs/gamma.md",
-            }
-            alpha = next(d for d in docs if d["external_key"] == "docs/alpha.md")
-            detail = await client.get(f"{DOCS_URL}/{alpha['id']}", headers=headers)
-            assert detail.status_code == 200, detail.text
-            assert "第二版内容" in detail.json()["content"]
+        row = await _sync(client, headers, source_id, marker)
+        assert row["document_count"] == 2
+        docs = await _docs_of(client, headers, source_id)
+        assert {d["external_key"] for d in docs} == {
+            "docs/alpha.md",
+            "docs/gamma.md",
+        }
+        alpha = next(d for d in docs if d["external_key"] == "docs/alpha.md")
+        detail = await client.get(f"{DOCS_URL}/{alpha['id']}", headers=headers)
+        assert detail.status_code == 200, detail.text
+        assert "第二版内容" in detail.json()["content"]
 
-            # 来源停用立即作用于已同步文档；重新启用同步恢复
-            disabled = await client.patch(
-                f"{SOURCES_URL}/{source_id}", headers=headers, json={"enabled": False}
-            )
-            assert disabled.status_code == 200, disabled.text
-            assert disabled.json()["enabled"] is False
-            assert all(not d["enabled"] for d in await _docs_of(client, headers, source_id))
+        # 来源停用立即作用于已同步文档；重新启用同步恢复
+        disabled = await client.patch(
+            f"{SOURCES_URL}/{source_id}", headers=headers, json={"enabled": False}
+        )
+        assert disabled.status_code == 200, disabled.text
+        assert disabled.json()["enabled"] is False
+        assert all(not d["enabled"] for d in await _docs_of(client, headers, source_id))
 
-            enabled = await client.patch(
-                f"{SOURCES_URL}/{source_id}", headers=headers, json={"enabled": True}
-            )
-            assert enabled.status_code == 200, enabled.text
-            assert all(d["enabled"] for d in await _docs_of(client, headers, source_id))
-        finally:
-            await client.delete(f"{SOURCES_URL}/{source_id}", headers=headers)
+        enabled = await client.patch(
+            f"{SOURCES_URL}/{source_id}", headers=headers, json={"enabled": True}
+        )
+        assert enabled.status_code == 200, enabled.text
+        assert all(d["enabled"] for d in await _docs_of(client, headers, source_id))
 
 
 @pytest.mark.asyncio
@@ -316,15 +310,12 @@ async def test_url_source_sync_failure_records_error(
             location="http://127.0.0.1:9/unreachable.md",
         )
         source_id = source["id"]
-        try:
-            resp = await client.post(f"{SOURCES_URL}/{source_id}/sync", headers=headers)
-            assert resp.status_code == 200, resp.text
-            row = await _wait_sync(client, headers, source_id, marker)
-            assert row["sync_status"] == "error"
-            assert "抓取 URL 失败" in row["last_error"]
-            assert row["document_count"] == 0
-        finally:
-            await client.delete(f"{SOURCES_URL}/{source_id}", headers=headers)
+        resp = await client.post(f"{SOURCES_URL}/{source_id}/sync", headers=headers)
+        assert resp.status_code == 200, resp.text
+        row = await _wait_sync(client, headers, source_id, marker)
+        assert row["sync_status"] == "error"
+        assert "抓取 URL 失败" in row["last_error"]
+        assert row["document_count"] == 0
 
 
 @pytest.mark.asyncio
@@ -359,39 +350,35 @@ async def test_source_validation_list_filters_and_delete_cleanup(
             kind="git",
             location="https://git.example.com/ops/repo.git",
         )
-        try:
-            duplicate = await client.post(
-                SOURCES_URL,
-                headers=headers,
-                json={"name": marker, "kind": "url", "location": location},
-            )
-            assert duplicate.status_code == 400, duplicate.text
+        duplicate = await client.post(
+            SOURCES_URL,
+            headers=headers,
+            json={"name": marker, "kind": "url", "location": location},
+        )
+        assert duplicate.status_code == 400, duplicate.text
 
-            changed_kind = await client.patch(
-                f"{SOURCES_URL}/{first['id']}", headers=headers, json={"kind": "git"}
-            )
-            assert changed_kind.status_code == 400, changed_kind.text
+        changed_kind = await client.patch(
+            f"{SOURCES_URL}/{first['id']}", headers=headers, json={"kind": "git"}
+        )
+        assert changed_kind.status_code == 400, changed_kind.text
 
-            url_only = await client.get(
-                SOURCES_URL, headers=headers, params={"q": marker, "kind": "url"}
-            )
-            assert url_only.status_code == 200, url_only.text
-            ids = {item["id"] for item in url_only.json()["items"]}
-            assert ids == {first["id"]}
+        url_only = await client.get(
+            SOURCES_URL, headers=headers, params={"q": marker, "kind": "url"}
+        )
+        assert url_only.status_code == 200, url_only.text
+        ids = {item["id"] for item in url_only.json()["items"]}
+        assert ids == {first["id"]}
 
-            hit = await client.get(SOURCES_URL, headers=headers, params={"q": f"{marker}备份"})
-            assert hit.status_code == 200, hit.text
-            assert [item["id"] for item in hit.json()["items"]] == [second["id"]]
+        hit = await client.get(SOURCES_URL, headers=headers, params={"q": f"{marker}备份"})
+        assert hit.status_code == 200, hit.text
+        assert [item["id"] for item in hit.json()["items"]] == [second["id"]]
 
-            await _sync(client, headers, first["id"], marker)
-            assert len(await _docs_of(client, headers, first["id"])) == 1
+        await _sync(client, headers, first["id"], marker)
+        assert len(await _docs_of(client, headers, first["id"])) == 1
 
-            deleted = await client.delete(f"{SOURCES_URL}/{first['id']}", headers=headers)
-            assert deleted.status_code == 200, deleted.text
-            assert await _docs_of(client, headers, first["id"]) == []
-            remaining = await client.get(SOURCES_URL, headers=headers, params={"q": marker})
-            assert remaining.status_code == 200, remaining.text
-            assert [item["id"] for item in remaining.json()["items"]] == [second["id"]]
-        finally:
-            await client.delete(f"{SOURCES_URL}/{first['id']}", headers=headers)
-            await client.delete(f"{SOURCES_URL}/{second['id']}", headers=headers)
+        deleted = await client.delete(f"{SOURCES_URL}/{first['id']}", headers=headers)
+        assert deleted.status_code == 200, deleted.text
+        assert await _docs_of(client, headers, first["id"]) == []
+        remaining = await client.get(SOURCES_URL, headers=headers, params={"q": marker})
+        assert remaining.status_code == 200, remaining.text
+        assert [item["id"] for item in remaining.json()["items"]] == [second["id"]]

@@ -1,7 +1,8 @@
-"""ask_user 澄清交互：参数校验、暂停/恢复骨架与真实会话往返。"""
+"""ask_user 澄清交互：参数校验、暂停/恢复骨架与会话往返。"""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from types import SimpleNamespace
@@ -186,7 +187,7 @@ def test_tool_confirmation_wire_accepts_payload() -> None:
     assert parsed.payload == {"selected": "周三"}
 
 
-# --- 决策端校验（真实 DB，仿 test_approval_claim 的自建自弃） ---
+# --- 决策端校验（仿 test_approval_claim 的自建自弃） ---
 
 
 def _new_sessionmaker():
@@ -261,7 +262,7 @@ async def test_stream_decide_validates_answer_before_claim() -> None:
         await engine.dispose()
 
 
-# --- 真实会话往返：提问 → 答案 → 助理续答（依赖运行中的后端与真实模型） ---
+# --- 会话往返：提问 → 答案 → 助理续答（依赖运行中的后端与模型） ---
 
 
 async def _collect_frames(
@@ -286,14 +287,12 @@ async def _collect_frames(
 
 @pytest.mark.asyncio
 async def test_ask_user_round_trip_in_live_chat() -> None:
-    from tests.conftest import collect_turn_events, load_env, login_access_token
+    from tests.conftest import collect_turn_events, default_llm, load_env, login_access_token
 
     env = load_env()
     host = env.get("HOST", "127.0.0.1")
     port = env.get("PORT", "18080")
     base = f"http://{host}:{port}"
-    session_id = ""
-    engine, sessionmaker = _new_sessionmaker()
     try:
         async with httpx.AsyncClient(base_url=base, timeout=180.0) as client:
             health = await client.get("/healthz")
@@ -302,27 +301,20 @@ async def test_ask_user_round_trip_in_live_chat() -> None:
             token = await login_access_token(client, env)
             client.headers["Authorization"] = f"Bearer {token}"
 
-            # 各环境启用的对话模型不同，按候选逐个试探第一个能建会话的组合
-            session_id = ""
-            last_error = ""
-            for provider, model in (
-                ("deepseek", "deepseek-flash"),
-                ("custom", "workbuddy/glm-5.3-flash"),
-            ):
-                cr = await client.post(
-                    "/api/v1/chat/sessions",
-                    json={
-                        "title": f"ask-user-test-{uuid.uuid4().hex[:6]}",
-                        "provider": provider,
-                        "model": model,
-                        "agent_id": "default",
-                    },
-                )
-                if cr.status_code == 200:
-                    session_id = cr.json()["id"]
-                    break
-                last_error = cr.text
-            assert session_id != "", f"没有可用的对话模型组合: {last_error}"
+            # 与建会话/列表页同源的默认模型：真调 LLM，不写死 provider/model
+            provider, model = await default_llm()
+
+            cr = await client.post(
+                "/api/v1/chat/sessions",
+                json={
+                    "title": f"ask-user-test-{uuid.uuid4().hex[:6]}",
+                    "provider": provider,
+                    "model": model,
+                    "agent_id": "default",
+                },
+            )
+            cr.raise_for_status()
+            session_id = cr.json()["id"]
 
             prompt = (
                 "这是一次工具调用测试：请立刻调用 ask_user 工具向我提问，"
@@ -333,6 +325,13 @@ async def test_ask_user_round_trip_in_live_chat() -> None:
             # POST /messages/stream 只返回 turn_id，帧走 GET /events（helper 按新契约消费）
             pending: dict | None = None
             for _ in range(3):
+                # done 帧先于后台 finish_turn 发出；等 active-turn 释放再发下一条，
+                # 否则重试会撞 409（已有进行中回合）。
+                for _wait in range(30):
+                    active = await client.get(f"/api/v1/chat/sessions/{session_id}/active-turn")
+                    if not active.json().get("turn_id"):
+                        break
+                    await asyncio.sleep(0.2)
                 frames = await collect_turn_events(
                     client,
                     session_id,
@@ -390,6 +389,3 @@ async def test_ask_user_round_trip_in_live_chat() -> None:
             assert payload["answer"]["selected"] == "周三"
     except httpx.ConnectError as exc:
         pytest.skip(f"无法连接后端 {base}: {exc}")
-    finally:
-        # 新增行的清理由 conftest 的 _cleanup_test_data fixture 统一负责
-        await engine.dispose()

@@ -14,18 +14,19 @@ from app.models.artifact import Artifact
 from app.services.chat import artifact_service, chat_service, share_service
 from app.services.chat.chat_service import create_session
 from app.tools.code_interpreter import remember_pending
-from tests.conftest import login_access_token
+from tests.conftest import default_llm, login_access_token
 
 
 async def test_artifacts_list_and_download(env: dict[str, str], api_base: str) -> None:
-    """进程内落库真实会话的 artifact，走 HTTP 验证列表与下载。"""
+    """进程内落库会话的 artifact，走 HTTP 验证列表与下载。"""
 
     async with SessionLocal() as db:
+        provider, model = await default_llm()
         session = await create_session(
             db,
             title="artifact-api-test",
-            provider="deepseek",
-            model="deepseek-flash",
+            provider=provider,
+            model=model,
             agent_id="default",
             user_id="1",
         )
@@ -118,11 +119,12 @@ async def test_session_delete_cascades_artifacts(env: dict[str, str], api_base: 
     """会话删除后 artifacts 级联清零（FK ondelete=CASCADE）。"""
 
     async with SessionLocal() as db:
+        provider, model = await default_llm()
         session = await create_session(
             db,
             title="artifact-cascade-test",
-            provider="deepseek",
-            model="deepseek-flash",
+            provider=provider,
+            model=model,
             agent_id="default",
             user_id="1",
         )
@@ -211,11 +213,12 @@ async def test_truncate_deletes_artifacts(env: dict[str, str], api_base: str) ->
 
     tool_call_id = f"artifact-trunc-{uuid.uuid4().hex[:8]}"
     async with SessionLocal() as db:
+        provider, model = await default_llm()
         session = await create_session(
             db,
             title="artifact-truncate-test",
-            provider="deepseek",
-            model="deepseek-flash",
+            provider=provider,
+            model=model,
             agent_id="default",
             user_id="1",
         )
@@ -234,26 +237,18 @@ async def test_truncate_deletes_artifacts(env: dict[str, str], api_base: str) ->
         )
         assert count == 0
 
-    async with httpx.AsyncClient(base_url=api_base, timeout=60.0) as client:
-        if (await client.get("/healthz")).status_code != 200:
-            pytest.skip("后端未就绪")
-        token = await login_access_token(client, env)
-        await client.delete(
-            f"/api/v1/chat/sessions/{session_id}",
-            headers={"Authorization": f"Bearer {token}"},
-        )
-
 
 async def test_fork_copies_artifacts(env: dict[str, str], api_base: str) -> None:
     """分叉前缀内的 Artifact 复制到新会话，并挂到新工具卡消息上。"""
 
     tool_call_id = f"artifact-fork-{uuid.uuid4().hex[:8]}"
     async with SessionLocal() as db:
+        provider, model = await default_llm()
         session = await create_session(
             db,
             title="artifact-fork-test",
-            provider="deepseek",
-            model="deepseek-flash",
+            provider=provider,
+            model=model,
             agent_id="default",
             user_id="1",
         )
@@ -261,7 +256,6 @@ async def test_fork_copies_artifacts(env: dict[str, str], api_base: str) -> None
         await db.commit()
     _user_message_id, card_id = await _seed_tool_card_artifact(session_id, tool_call_id)
 
-    forked_id = ""
     async with SessionLocal() as db:
         forked = await chat_service.fork_session(
             db,
@@ -270,7 +264,6 @@ async def test_fork_copies_artifacts(env: dict[str, str], api_base: str) -> None
             owner_user_id=1,
             adk_user_id=f"fork-user-{uuid.uuid4().hex[:8]}",
         )
-        forked_id = forked.id
         rows = list(
             (
                 await db.scalars(
@@ -288,11 +281,3 @@ async def test_fork_copies_artifacts(env: dict[str, str], api_base: str) -> None
         assert rows[0].payload_json == json.dumps(
             {"series": [{"type": "bar", "data": [1, 2]}]}, ensure_ascii=False
         )
-
-    async with httpx.AsyncClient(base_url=api_base, timeout=60.0) as client:
-        if (await client.get("/healthz")).status_code != 200:
-            pytest.skip("后端未就绪")
-        token = await login_access_token(client, env)
-        headers = {"Authorization": f"Bearer {token}"}
-        for sid in (forked_id, session_id):
-            await client.delete(f"/api/v1/chat/sessions/{sid}", headers=headers)

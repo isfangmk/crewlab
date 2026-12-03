@@ -1,10 +1,10 @@
 """工作流画布校验、变量插值与 ADK 图执行。
 
 覆盖范围：
-  - 画布结构校验走真实 Pydantic 校验；
-  - ADK 图可执行性走 google.adk.workflow.Workflow 的真实 validate_graph；
-  - 运行路径用真实 SQLAlchemy 会话 + 真实 ADK Runner 跑通分支、循环、人工节点。
-不覆盖：LLM 节点与 MCP 节点的外部调用（需要真实模型服务 / MCP Server）。
+  - 画布结构校验走 Pydantic 校验；
+  - ADK 图可执行性走 google.adk.workflow.Workflow 的 validate_graph；
+  - 运行路径用 SQLAlchemy 会话 + ADK Runner 跑通分支、循环、人工节点。
+不覆盖：LLM 节点与 MCP 节点的外部调用（需要模型服务 / MCP Server）。
 """
 
 from __future__ import annotations
@@ -418,7 +418,7 @@ def test_conditional_operators() -> None:
 def _built_node(
     node_payload: dict, definition: WorkflowDefinition, tools: dict | None = None
 ) -> object:
-    """按 kind 构造真实节点实例：输入快照必须由节点自己给出，不能靠猜配置。"""
+    """按 kind 构造节点实例：输入快照必须由节点自己给出，不能靠猜配置。"""
 
     from app.adk_runtime.workflow_node_impl import NODE_BUILDERS
     from app.adk_runtime.workflow_nodes import RunContext
@@ -728,7 +728,7 @@ async def test_code_node_reports_reads_through_key_lookups() -> None:
     assert set(reads) == {"kb", "web"}
 
 
-# ---------------- 真实执行 ----------------
+# ---------------- 执行 ----------------
 
 
 async def _run(definition_payload: dict, values: dict) -> tuple[object, list, object]:
@@ -1135,11 +1135,11 @@ async def _probe(definition_payload: dict, node_id: str, values: dict) -> dict:
 
 @pytest.mark.asyncio
 async def test_probe_runs_upstream_and_stops_there() -> None:
-    """试跑 prep：上游 start 真实执行，下游 end 不执行。"""
+    """试跑 prep：上游 start 执行，下游 end 不执行。"""
 
     result = await _probe(_simple_flow(), "prep", {"topic": "巡检"})
     assert result["status"] == "succeeded", result["error"]
-    # assign 节点的结果按 output_key 写回，输出里必须是渲染后的真实变量值
+    # assign 节点的结果按 output_key 写回，输出里必须是渲染后的变量值
     assert "巡检" in result["output"]
 
 

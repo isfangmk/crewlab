@@ -2,7 +2,7 @@
 
 按 (invocation_id, 工具名+参数) 计数；参数不同或不同 invocation 互不干扰。
 计数在 before 阶段累加（ADK 的 plugin after 回调会被前一个 plugin 的返回值短路）。
-用真实 plugin 回调驱动，不 mock 计数逻辑。
+用 plugin 回调驱动，验证计数逻辑。
 """
 
 from __future__ import annotations

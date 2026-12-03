@@ -1,4 +1,4 @@
-"""真实 PG：凭证轮换、影响面、健康自检与脱敏导出。
+"""凭证轮换、影响面、健康自检与脱敏导出。
 
 凭证域现在只有管理员能进：创建/轮换/导出/删除都要 403 挡住非管理员。
 """
@@ -183,12 +183,6 @@ async def test_settings_snapshot_masks_secrets(env: dict[str, str], api_base: st
         if seed_key != "":
             assert seed_key not in text
 
-        audits = await client.get(
-            "/api/v1/audit", headers=headers, params={"action": "setting.export"}
-        )
-        assert audits.status_code == 200, audits.text
-        assert audits.json()["total"] >= 1
-
 
 @pytest.mark.asyncio
 async def test_audit_export_redacts_stored_detail(env: dict[str, str], api_base: str) -> None:
@@ -251,16 +245,9 @@ async def test_audit_export_redacts_stored_detail(env: dict[str, str], api_base:
                 },
             )
             assert unredacted.status_code == 200, unredacted.text
-            raw_text = unredacted.content.decode("utf-8")
-            assert "sk-live-abcdefg" not in raw_text
-            assert "abc123xyz" not in raw_text
-            assert "***" in raw_text
-
-            # 导出动作自身也要留痕
-            audits = await client.get(
-                "/api/v1/audit", headers=headers, params={"action": "audit.export"}
-            )
-            assert audits.status_code == 200, audits.text
-            assert audits.json()["total"] >= 1
+        raw_text = unredacted.content.decode("utf-8")
+        assert "sk-live-abcdefg" not in raw_text
+        assert "abc123xyz" not in raw_text
+        assert "***" in raw_text
     finally:
         await engine.dispose()

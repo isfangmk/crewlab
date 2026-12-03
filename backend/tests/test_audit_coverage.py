@@ -1,4 +1,4 @@
-"""真实 PG：审计覆盖面 —— 配置变更、知识文档、分享与导出。
+"""审计覆盖面 —— 配置变更、知识文档、分享与导出。
 
 对话内工具调用由 observation_tool_calls 记录 trace，不进审计表；
 审计表只收「谁改了什么」这类可追责的动作。
@@ -65,7 +65,6 @@ async def test_agent_crud_is_audited(env: dict[str, str], api_base: str) -> None
         "model": "",
         "max_turns": 8,
         "output_format": "checklist",
-        "examples": [{"input": "巡检怎么开始？", "output": "- 先看黄金四信号"}],
         "knowledge_scope": {"paths": [], "doc_ids": []},
         # 不装配技能：技能的声明工具会自动并入白名单，会让本用例的工具断言随目录漂移
         "skills": [],
@@ -95,10 +94,9 @@ async def test_agent_crud_is_audited(env: dict[str, str], api_base: str) -> None
         assert rows[0]["detail"]["display_name"] == "审计测试助理"
         assert rows[0]["detail"]["max_turns"] == 8
         assert rows[0]["detail"]["tools"] == ["get_current_time"]
-        # 审计只记 prompt 长度，不落全文；示例只记条数
+        # 审计只记 prompt 长度，不落全文
         assert rows[0]["detail"]["system_prompt_chars"] == len(payload["system_prompt"])
         assert rows[0]["detail"]["output_format"] == "checklist"
-        assert rows[0]["detail"]["examples"] == 1
 
         upd = await _audit_rows(client, headers, action="agent.update", resource_id=name)
         assert len(upd) == 1, upd
@@ -196,7 +194,8 @@ async def test_setting_update_and_session_share_are_audited(
                 client, headers, action="setting.update", resource_id="agent.output_locale"
             )
             assert len(rows) >= 1, rows
-            assert rows[0]["detail"]["value"] == marker
+            # 历史设置变更会累积，断言本次写入的那条而非 rows[0]
+            assert any(r["detail"].get("value") == marker for r in rows), rows
         finally:
             restore = await client.put(
                 "/api/v1/system-settings/agent/output_locale",
@@ -260,23 +259,20 @@ async def test_audit_export_csv(env: dict[str, str], api_base: str) -> None:
         )
         assert created.status_code == 200, created.text
         user_id = created.json()["id"]
-        try:
-            res = await client.get(
-                "/api/v1/audit/export",
-                headers=headers,
-                params={"action": "user.create", "resource_id": str(user_id)},
-            )
-            assert res.status_code == 200, res.text
-            assert res.headers["content-type"].startswith("text/csv")
-            text = res.content.decode("utf-8")
-            assert text.startswith("\ufeff"), "CSV 应带 BOM 以兼容 Excel"
-            lines = [line for line in text.splitlines() if line.strip()]
-            assert lines[0].lstrip("\ufeff").startswith("时间,操作者,动作")
-            assert len(lines) == 2, lines
-            assert "user.create" in lines[1]
-            assert email in lines[1]
-        finally:
-            await client.delete(f"/api/v1/users/{user_id}", headers=headers)
+        res = await client.get(
+            "/api/v1/audit/export",
+            headers=headers,
+            params={"action": "user.create", "resource_id": str(user_id)},
+        )
+        assert res.status_code == 200, res.text
+        assert res.headers["content-type"].startswith("text/csv")
+        text = res.content.decode("utf-8")
+        assert text.startswith("\ufeff"), "CSV 应带 BOM 以兼容 Excel"
+        lines = [line for line in text.splitlines() if line.strip()]
+        assert lines[0].lstrip("\ufeff").startswith("时间,操作者,动作")
+        assert len(lines) == 2, lines
+        assert "user.create" in lines[1]
+        assert email in lines[1]
 
         # 非管理员不可导出
         vemail = f"csvv_{uuid.uuid4().hex[:6]}@local"
@@ -291,19 +287,16 @@ async def test_audit_export_csv(env: dict[str, str], api_base: str) -> None:
             },
         )
         assert vcreate.status_code == 200, vcreate.text
-        try:
-            vlogin = await client.post(
-                "/api/v1/auth/login",
-                json={"email": vemail, "password": "view-pass-123"},
-            )
-            assert vlogin.status_code == 200, vlogin.text
-            denied = await client.get(
-                "/api/v1/audit/export",
-                headers={"Authorization": f"Bearer {vlogin.json()['access_token']}"},
-            )
-            assert denied.status_code == 403, denied.text
-        finally:
-            await client.delete(f"/api/v1/users/{vcreate.json()['id']}", headers=headers)
+        vlogin = await client.post(
+            "/api/v1/auth/login",
+            json={"email": vemail, "password": "view-pass-123"},
+        )
+        assert vlogin.status_code == 200, vlogin.text
+        denied = await client.get(
+            "/api/v1/audit/export",
+            headers={"Authorization": f"Bearer {vlogin.json()['access_token']}"},
+        )
+        assert denied.status_code == 403, denied.text
 
 
 @pytest.mark.asyncio

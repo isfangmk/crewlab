@@ -1,4 +1,4 @@
-"""画布运行状态：最近一次运行的节点状态接口，以及停止运行（真实后端 + 真实 PG）。
+"""画布运行状态：最近一次运行的节点状态接口，以及停止运行。
 
 画布进入时靠 /workflows/{id}/runs/latest 恢复每个节点上次跑成什么样；
 停在人工节点时 gate / gate_kind 要一起回来，节点上才能显示「待审批 / 待填写」。
@@ -61,59 +61,56 @@ async def test_latest_run_snapshot_and_stop(env: dict[str, str], api_base: str) 
         )
         assert created.status_code == 200, created.text
         workflow_id = created.json()["id"]
-        try:
-            # 还没跑过：没有可恢复的状态
-            empty = await client.get(
+        # 还没跑过：没有可恢复的状态
+        empty = await client.get(
+            f"/api/v1/workflows/{workflow_id}/runs/latest", headers=headers
+        )
+        assert empty.status_code == 200, empty.text
+        assert empty.json()["run"] is None
+
+        run = await client.post(
+            f"/api/v1/workflows/{workflow_id}/runs/start",
+            headers=headers,
+            # 临时画布没有发布过，这里要测的是运行状态快照，直接跑草稿
+            json={"values": {"topic": "磁盘告警"}, "source": "draft"},
+        )
+        assert run.status_code == 200, run.text
+        run_uid = run.json()["run_uid"]
+
+        # 发起就返回，执行在后台：等它跑到人工节点再断言
+        deadline = time.monotonic() + 30
+        while True:
+            snapshot = await client.get(
                 f"/api/v1/workflows/{workflow_id}/runs/latest", headers=headers
             )
-            assert empty.status_code == 200, empty.text
-            assert empty.json()["run"] is None
+            assert snapshot.status_code == 200, snapshot.text
+            body = snapshot.json()["run"]
+            if body is not None and body["status"] != "running":
+                break
+            if time.monotonic() > deadline:
+                raise AssertionError(f"运行未在 30 秒内到达终态: {body}")
+            await asyncio.sleep(0.2)
 
-            run = await client.post(
-                f"/api/v1/workflows/{workflow_id}/runs/start",
-                headers=headers,
-                # 临时画布没有发布过，这里要测的是运行状态快照，直接跑草稿
-                json={"values": {"topic": "磁盘告警"}, "source": "draft"},
-            )
-            assert run.status_code == 200, run.text
-            run_uid = run.json()["run_uid"]
+        assert body["run_uid"] == run_uid
+        assert body["status"] == "waiting"
+        # 停在人工节点：节点上要显示待审批，而不是「成功」
+        assert body["gate"] == "gate"
+        assert body["gate_kind"] == "approval"
+        executed = {item["node_id"]: item["status"] for item in body["nodes"]}
+        assert executed["start"] == "succeeded"
+        assert "end" not in executed
 
-            # 发起就返回，执行在后台：等它跑到人工节点再断言
-            deadline = time.monotonic() + 30
-            while True:
-                snapshot = await client.get(
-                    f"/api/v1/workflows/{workflow_id}/runs/latest", headers=headers
-                )
-                assert snapshot.status_code == 200, snapshot.text
-                body = snapshot.json()["run"]
-                if body is not None and body["status"] != "running":
-                    break
-                if time.monotonic() > deadline:
-                    raise AssertionError(f"运行未在 30 秒内到达终态: {body}")
-                await asyncio.sleep(0.2)
+        # 已经不动的运行没有可停止的回合，如实回 stopped=false
+        stop = await client.post(
+            f"/api/v1/workflows/runs/{run_uid}/stop", headers=headers
+        )
+        assert stop.status_code == 200, stop.text
+        assert stop.json() == {"stopped": False}
 
-            assert body["run_uid"] == run_uid
-            assert body["status"] == "waiting"
-            # 停在人工节点：节点上要显示待审批，而不是「成功」
-            assert body["gate"] == "gate"
-            assert body["gate_kind"] == "approval"
-            executed = {item["node_id"]: item["status"] for item in body["nodes"]}
-            assert executed["start"] == "succeeded"
-            assert "end" not in executed
-
-            # 已经不动的运行没有可停止的回合，如实回 stopped=false
-            stop = await client.post(
-                f"/api/v1/workflows/runs/{run_uid}/stop", headers=headers
-            )
-            assert stop.status_code == 200, stop.text
-            assert stop.json() == {"stopped": False}
-
-            missing = await client.post(
-                "/api/v1/workflows/runs/run_not_exists/stop", headers=headers
-            )
-            assert missing.status_code == 404, missing.text
-        finally:
-            await client.delete(f"/api/v1/workflows/{workflow_id}", headers=headers)
+        missing = await client.post(
+            "/api/v1/workflows/runs/run_not_exists/stop", headers=headers
+        )
+        assert missing.status_code == 404, missing.text
 
 
 @pytest.mark.asyncio

@@ -1,22 +1,53 @@
-"""沙盒真实执行：跑真容器，验隔离与记录。
+"""沙盒执行：跑容器，验隔离与记录。
 
 覆盖范围：
   - 代码在容器里跑，输出与退出码如实回来；
   - 失败代码的 stderr 与退出码如实回来；
   - 每次执行都落一条记录，来源与上下文齐全；
   - 容器网络默认关闭：沙盒里的代码访问不到外网；
-  - 输出捕获不依赖 exec 的 socket（连续多次执行都要拿到输出）。
+  - 输出捕获不依赖 exec 的 socket（连续多次执行都要拿到输出）；
+  - network 档随租户授权决定是否联网，未授权 fail-closed。
 这些用例依赖 Docker 环境；环境不可用时跳过，不假装通过。
 """
 
 from __future__ import annotations
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from sqlalchemy.pool import NullPool
 
 from app.db import create_db_engine
+from app.models.llm import AppSetting
+from app.models.sandbox import SandboxExecution
 from app.services.sandbox import sandbox_service
+
+
+async def _set_network_enabled(enabled: bool | None) -> str | None:
+    """显式设置本租户联网授权，返回原值供恢复，避免依赖 .env 的 seed。"""
+    from app.config import get_settings
+
+    engine = create_db_engine(get_settings().database_url, poolclass=NullPool)
+    try:
+        maker = async_sessionmaker(engine, expire_on_commit=False)
+        async with maker() as db:
+            row = await db.scalar(
+                select(AppSetting).where(AppSetting.key == "sandbox.network_enabled")
+            )
+            original = row.value if row is not None else None
+            if enabled is None:
+                if row is not None:
+                    await db.delete(row)
+            else:
+                value = "true" if enabled else "false"
+                if row is None:
+                    db.add(AppSetting(key="sandbox.network_enabled", value=value))
+                else:
+                    row.value = value
+            await db.commit()
+            return original
+    finally:
+        await engine.dispose()
 
 
 @pytest.fixture
@@ -139,6 +170,8 @@ async def test_execution_is_recorded_with_context(db_sessions) -> None:
     assert row.status == "succeeded"
     assert row.duration_ms > 0
     assert row.image != ""
+    # 默认 safe 档，记录要如实记下断网
+    assert row.network_enabled is False
 
 
 @pytest.mark.asyncio
@@ -186,7 +219,7 @@ async def test_sandbox_cannot_read_host_files(db_sessions) -> None:
 
 @pytest.mark.asyncio
 async def test_record_keeps_real_start_and_finish(db_sessions) -> None:
-    """起止时间必须夹住真实执行：两者相同说明 started_at 记成了结束时刻。
+    """起止时间必须夹住执行：两者相同说明 started_at 记成了结束时刻。
 
     列表按 started_at 排序与筛选，记错会让「某段时间跑了什么」查不准。
     """
@@ -238,3 +271,53 @@ async def test_large_output_is_capped(db_sessions) -> None:
     assert row is not None
     assert len(row.stdout) <= sandbox_service.OUTPUT_LIMIT + 100
     assert "已截断" in row.stdout
+
+
+@pytest.mark.asyncio
+async def test_network_profile_records_enabled(db_sessions) -> None:
+    """network 档且租户授权时：代码能联网，记录里 network_enabled 为真。"""
+
+    original = await _set_network_enabled(True)
+    try:
+        async with db_sessions() as db:
+            result = await sandbox_service.run_code(
+                code="print('net-on')",
+                ctx=sandbox_service.SandboxContext(
+                    source=sandbox_service.SOURCE_MANUAL,
+                    source_ref="test-network-profile",
+                ),
+                profile=sandbox_service.PROFILE_NETWORK,
+            )
+            row = await db.get(SandboxExecution, result.execution_id)
+        assert result.status == sandbox_service.STATUS_SUCCEEDED
+        assert "net-on" in result.stdout
+        assert row is not None
+        assert row.network_enabled is True
+    finally:
+        if original is None:
+            await _set_network_enabled(None)
+        else:
+            await _set_network_enabled(original == "true")
+
+
+@pytest.mark.asyncio
+async def test_network_profile_fails_closed_without_authorization(db_sessions) -> None:
+    """network 档但租户未授权：显式拒绝，绝不静默降级成断网执行。"""
+
+    original = await _set_network_enabled(False)
+    try:
+        async with db_sessions():
+            with pytest.raises(ValueError, match="未授权联网沙箱档"):
+                await sandbox_service.run_code(
+                    code="print('should not run')",
+                    ctx=sandbox_service.SandboxContext(
+                        source=sandbox_service.SOURCE_MANUAL,
+                        source_ref="test-network-denied",
+                    ),
+                    profile=sandbox_service.PROFILE_NETWORK,
+                )
+    finally:
+        if original is None:
+            await _set_network_enabled(None)
+        else:
+            await _set_network_enabled(original == "true")

@@ -1,11 +1,11 @@
-"""多租户隔离专项测试（真 DB，禁 mock）。
+"""多租户隔离专项测试。
 
 验证三道防线：
 1. DB 层 do_orm_execute 强制过滤：A 租户会话里查不到 B 租户的行，连 db.get 也过滤。
 2. 写入自动打标：在无显式 tenant_id 时按 ContextVar 落到当前租户。
 3. 共享资源 key 隔离：tenant_key / 向量 namespace 带租户前缀。
 
-测试自建专属租户（slug 前缀 itest_）与会话/记忆行，结束后全部清理，不污染用户数据。
+测试自建专属租户（slug 前缀 itest_）与会话/记忆行，不污染用户数据。
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import select
 
 from app.db import SessionLocal, bypass_tenant_filter
 from app.models.chat import ChatSession
@@ -24,7 +24,7 @@ from app.request_context import require_tenant_id, set_tenant_id, tenant_id_var
 
 @pytest.fixture
 async def two_tenants():
-    """建两个专属租户，返回 (tid_a, tid_b)；结束清理租户及其下测试数据。"""
+    """建两个专属租户，返回 (tid_a, tid_b)。"""
 
     suffix = uuid.uuid4().hex[:8]
     ids: list[int] = []
@@ -36,16 +36,7 @@ async def two_tenants():
             await db.flush()
             ids = [a.id, b.id]
         await db.commit()
-    try:
-        yield ids[0], ids[1]
-    finally:
-        async with SessionLocal() as db:
-            with bypass_tenant_filter():
-                for tid in ids:
-                    await db.execute(delete(ChatSession).where(ChatSession.tenant_id == tid))
-                    await db.execute(delete(MemoryItem).where(MemoryItem.tenant_id == tid))
-                    await db.execute(delete(Tenant).where(Tenant.id == tid))
-            await db.commit()
+    yield ids[0], ids[1]
 
 
 def _set(tid: int):

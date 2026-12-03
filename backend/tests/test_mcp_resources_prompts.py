@@ -1,8 +1,8 @@
 """MCP 资源 / 提示词：探测缓存与实时读取端到端。
 
-起本地真实 MCP Server（SSE 子进程，带资源与提示词），经真实 HTTP API
+起本地 MCP Server（SSE 子进程，带资源与提示词），经 HTTP API
 登记探测，断言三个 cache 列与 last_probed_at 落库、读取/取提示词返回
-契约结构。子进程起不来则 skip（禁 mock）。
+契约结构。子进程起不来则 skip。
 """
 
 from __future__ import annotations
@@ -170,7 +170,6 @@ async def test_resources_prompts_probe_and_read(api_base: str, env: dict[str, st
             )
             assert resp.status_code == 400, resp.text
     finally:
-        # 新增行的清理由 conftest 的 _cleanup_test_data fixture 统一负责
         proc.terminate()
         try:
             proc.wait(timeout=5)

@@ -22,7 +22,7 @@ from tests.conftest import with_isolated_tenant
 
 
 async def _persist_frames(frames: list[SseFrame], ids: dict[str, str]) -> list[ChatMessage]:
-    """真 PG 上回放帧序列，返回落库消息行；调用方用独立租户隔离存量数据。"""
+    """回放帧序列，返回落库消息行；调用方用独立租户隔离存量数据。"""
 
     sid = ids["sid"]
     trace_id = ids["trace_id"]
@@ -68,11 +68,14 @@ async def _persist_frames(frames: list[SseFrame], ids: dict[str, str]) -> list[C
 
 
 def _ids(*names: str) -> dict[str, str]:
-    """为本次用例生成唯一 session / trace / 消息 id，避免共享库主键冲突。"""
+    """为本次用例生成唯一 session / trace / 消息 / 工具卡 id，避免共享库主键冲突。
 
-    out = {"sid": f"s-stats-{uuid.uuid4().hex[:8]}", "trace_id": f"tr-{uuid.uuid4().hex[:8]}"}
+    ChatMessage.id 是全局主键，tool-card id 由 tool_call_id 派生，都必须唯一。
+    """
+    suffix = uuid.uuid4().hex[:8]
+    out = {"sid": f"s-stats-{suffix}", "trace_id": f"tr-{suffix}", "c1": f"c1-{suffix}"}
     for name in names:
-        out[name] = f"{name}-{uuid.uuid4().hex[:8]}"
+        out[name] = f"{name}-{suffix}"
     return out
 
 
@@ -219,11 +222,10 @@ async def test_thinking_segments_persist_in_arrival_order() -> None:
 async def test_thinking_flushes_before_tool_card() -> None:
     """工具边界先落思考段：思考不能插到工具卡后面去。"""
 
+    ids = _ids("t1", "m1")
+    sid, trace_id = ids["sid"], ids["trace_id"]
+
     async def body(db) -> None:
-        sid = f"s_think_{uuid.uuid4().hex[:8]}"
-        trace_id = f"tr-think-{uuid.uuid4().hex[:8]}"
-        t1 = f"t1-{uuid.uuid4().hex[:8]}"
-        m1 = f"m1-{uuid.uuid4().hex[:8]}"
         db.add(
             ChatSession(
                 id=sid,
@@ -246,11 +248,11 @@ async def test_thinking_flushes_before_tool_card() -> None:
         await db.commit()
         persister = AdkFramePersister(db, sid, trace_id=trace_id)
         for frame in [
-            _think(t1, "调工具前想的"),
+            _think(ids["t1"], "调工具前想的"),
             SseFrame(
                 event="tool_start",
                 data={
-                    "tool_call_id": "c1",
+                    "tool_call_id": ids["c1"],
                     "name": "query_metric",
                     "status": "pending",
                     "arguments": {"q": "cpu"},
@@ -259,7 +261,7 @@ async def test_thinking_flushes_before_tool_card() -> None:
             SseFrame(
                 event="tool_end",
                 data={
-                    "tool_call_id": "c1",
+                    "tool_call_id": ids["c1"],
                     "name": "query_metric",
                     "status": "success",
                     "duration_ms": 12,
@@ -267,7 +269,7 @@ async def test_thinking_flushes_before_tool_card() -> None:
                     "error": "",
                 },
             ),
-            _delta(m1, "结论"),
+            _delta(ids["m1"], "结论"),
             SseFrame(event="done", data={}),
         ]:
             await persister.persist(frame)

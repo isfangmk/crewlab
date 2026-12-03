@@ -72,7 +72,7 @@ def test_truncates_at_read_limit_and_marks_it() -> None:
     text = sandbox_service._read_file_from_container(_FakeContainer(payload), "/tmp/x")
 
     assert len(text) < total
-    assert text.startswith("x" * 100)
+    assert text[: sandbox_service.OUTPUT_READ_LIMIT] == "x" * sandbox_service.OUTPUT_READ_LIMIT
     assert "已截断" in text
     assert str(total) in text
 

@@ -1,4 +1,4 @@
-"""跨会话记忆：真实嵌入写入 + 语义回忆 + 作用域过滤 + 管理查询。"""
+"""跨会话记忆：嵌入写入 + 语义回忆 + 作用域过滤 + 管理查询。"""
 
 from __future__ import annotations
 
@@ -14,21 +14,8 @@ from app.services.knowledge import memory_service
 from tests.conftest import login_access_token
 
 
-async def _cleanup(ids: list[str]) -> None:
-    """测试数据必须自行清理（业务行 + 向量），避免污染本机长期记忆。"""
-
-    if not ids:
-        return
-    async with SessionLocal() as db:
-        for memory_id in ids:
-            try:
-                await memory_service.forget(db, memory_id)
-            except LookupError:
-                continue
-
-
 async def test_memory_remember_and_recall() -> None:
-    """真实嵌入写入后，同义 query 能召回；作用域过滤生效；删除后不再命中。"""
+    """嵌入写入后，同义 query 能召回；作用域过滤生效。"""
 
     created: list[str] = []
     try:
@@ -62,7 +49,6 @@ async def test_memory_remember_and_recall() -> None:
             )
             assert all(h["agent_id"] is None for h in hits)
     finally:
-        await _cleanup(created)
         get_settings.cache_clear()
 
 
@@ -107,8 +93,6 @@ async def test_memory_forget_removes_vector() -> None:
             hits = await memory_service.recall(db, query="备用链路切换", agent_id=None)
             assert all(h["id"] != deleted_id for h in hits)
     finally:
-        if item_id:
-            await _cleanup([item_id])
         get_settings.cache_clear()
 
 
@@ -146,7 +130,6 @@ async def test_memory_update_content_rewrites_and_reembeds() -> None:
             with pytest.raises(LookupError, match="不存在"):
                 await memory_service.update_content(db, "no-such-memory", "内容")
     finally:
-        await _cleanup(created)
         get_settings.cache_clear()
 
 
@@ -218,12 +201,6 @@ async def test_memory_tools_update_delete_with_scope() -> None:
             hits = await memory_service.recall(db, query="绿色", agent_id="default")
             assert all(h["id"] != mine.id for h in hits)
     finally:
-        await _cleanup(created)
-        async with SessionLocal() as db:
-            session_row = await db.get(ChatSession, session_id)
-            if session_row is not None:
-                await db.delete(session_row)
-                await db.commit()
         get_settings.cache_clear()
 
 
@@ -278,7 +255,6 @@ async def test_memory_list_search_pagination_and_toggle() -> None:
             assert all(h["id"] != target for h in hits)
             await memory_service.set_enabled(db, target, True)
     finally:
-        await _cleanup(created)
         get_settings.cache_clear()
 
 
@@ -286,74 +262,66 @@ async def test_memory_api_filters_and_toggle(env: dict[str, str], api_base: str)
     """HTTP 层：q/分页参数真正生效，PATCH 能切换启停。"""
 
     tag = f"mem-api-{uuid.uuid4().hex[:8]}"
-    seeded: list[str] = []
-    try:
-        async with SessionLocal() as db:
-            # 管理 API 的筛选/启停不依赖向量；直接插行避免测试被嵌入服务抖动拖垮
-            item = MemoryItem(
-                id=str(uuid.uuid4()),
+    item_id = str(uuid.uuid4())
+    async with SessionLocal() as db:
+        # 管理 API 的筛选/启停不依赖向量；直接插行避免测试被嵌入服务抖动拖垮
+        db.add(
+            MemoryItem(
+                id=item_id,
                 content=f"{tag} 需要被搜索到",
                 scope_agent_id=None,
                 enabled=True,
             )
-            db.add(item)
-            await db.commit()
-            await db.refresh(item)
-            seeded.append(item.id)
-            item_id = item.id
+        )
+        await db.commit()
 
-        async with httpx.AsyncClient(base_url=api_base, timeout=60.0) as client:
-            if (await client.get("/healthz")).status_code != 200:
-                pytest.skip("后端未就绪")
-            token = await login_access_token(client, env)
-            headers = {"Authorization": f"Bearer {token}"}
-            listing = await client.get(
-                f"/api/v1/memory?q={tag}&limit=5&offset=0", headers=headers
-            )
-            assert listing.status_code == 200, listing.text
-            body = listing.json()
-            assert body["total"] == 1
-            assert body["items"][0]["id"] == item_id
-            assert body["items"][0]["enabled"] is True
+    async with httpx.AsyncClient(base_url=api_base, timeout=60.0) as client:
+        if (await client.get("/healthz")).status_code != 200:
+            pytest.skip("后端未就绪")
+        token = await login_access_token(client, env)
+        headers = {"Authorization": f"Bearer {token}"}
+        listing = await client.get(
+            f"/api/v1/memory?q={tag}&limit=5&offset=0", headers=headers
+        )
+        assert listing.status_code == 200, listing.text
+        body = listing.json()
+        assert body["total"] == 1
+        assert body["items"][0]["id"] == item_id
+        assert body["items"][0]["enabled"] is True
 
-            patch = await client.patch(
-                f"/api/v1/memory/{item_id}", headers=headers, json={"enabled": False}
-            )
-            assert patch.status_code == 200, patch.text
-            assert patch.json()["enabled"] is False
-            assert patch.json()["source_session_id"] is None
-    finally:
-        await _cleanup(seeded)
+        patch = await client.patch(
+            f"/api/v1/memory/{item_id}", headers=headers, json={"enabled": False}
+        )
+        assert patch.status_code == 200, patch.text
+        assert patch.json()["enabled"] is False
+        assert patch.json()["source_session_id"] is None
 
 
 async def test_memory_hint_injects_enabled_scoped_items() -> None:
     """人设记忆段：启用 +（全局 ∪ 本助理）按最近取；禁用与纯他助理不进。"""
 
     created: list[str] = []
-    try:
-        async with SessionLocal() as db:
-            mine = await memory_service.remember(
-                db, content="用户的 Gitee 账号是 demo-user。", agent_id="default"
-            )
-            created.append(mine.id)
-            glob = await memory_service.remember(
-                db, content="全局偏好：回答用简体中文。"
-            )
-            created.append(glob.id)
-            disabled = await memory_service.remember(
-                db, content="已停用的旧记忆。", agent_id="default"
-            )
-            created.append(disabled.id)
-            await memory_service.set_enabled(db, disabled.id, False)
+    async with SessionLocal() as db:
+        mine = await memory_service.remember(
+            db, content="用户的 Gitee 账号是 demo-user。", agent_id="default"
+        )
+        created.append(mine.id)
+        glob = await memory_service.remember(
+            db, content="全局偏好：回答用简体中文。"
+        )
+        created.append(glob.id)
+        disabled = await memory_service.remember(
+            db, content="已停用的旧记忆。", agent_id="default"
+        )
+        created.append(disabled.id)
+        await memory_service.set_enabled(db, disabled.id, False)
 
-            hint_default = await memory_service.compose_memory_hint(db, agent_id="default")
-            assert "demo-user" in hint_default
-            assert "简体中文" in hint_default
-            assert "已停用" not in hint_default
+        hint_default = await memory_service.compose_memory_hint(db, agent_id="default")
+        assert "demo-user" in hint_default
+        assert "简体中文" in hint_default
+        assert "已停用" not in hint_default
 
-            # 无助理语境只带全局记忆
-            hint_global = await memory_service.compose_memory_hint(db, agent_id=None)
-            assert "简体中文" in hint_global
-            assert "demo-user" not in hint_global
-    finally:
-        await _cleanup(created)
+        # 无助理语境只带全局记忆
+        hint_global = await memory_service.compose_memory_hint(db, agent_id=None)
+        assert "简体中文" in hint_global
+        assert "demo-user" not in hint_global

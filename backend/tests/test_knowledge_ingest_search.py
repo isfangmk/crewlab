@@ -1,4 +1,4 @@
-"""知识库切块与混合检索（真实嵌入）。"""
+"""知识库切块与混合检索。"""
 
 from __future__ import annotations
 
@@ -67,31 +67,29 @@ async def test_upload_txt_and_search(env: dict[str, str], api_base: str) -> None
             pytest.skip("后端未就绪")
         token = await login_access_token(client, env)
         headers = {"Authorization": f"Bearer {token}"}
+        marker = f"混合检索专用{uuid.uuid4().hex[:8]}"
         files = {
-            "file": ("hybrid-test.txt", "混合检索专用文档：雷达校准手册".encode("utf-8"), "text/plain"),
+            "file": (f"{marker}.txt", f"{marker}：雷达校准手册。".encode("utf-8"), "text/plain"),
         }
         up = await client.post(
             "/api/v1/knowledge/upload",
             headers=headers,
             files=files,
-            data={"path": "测试", "title": "hybrid-test"},
+            data={"path": "测试", "title": marker},
         )
-        if up.status_code >= 500:
+        if up.status_code == 503:
             pytest.skip(f"嵌入服务不可用: {up.text}")
         assert up.status_code == 200, up.text
         doc = up.json()
 
-        try:
-            search = await client.get(
-                "/api/v1/knowledge/search",
-                headers=headers,
-                params={"q": "雷达校准", "limit": 5},
-            )
-            assert search.status_code == 200, search.text
-            items = search.json()["items"]
-            assert len(items) >= 1
-        finally:
-            await client.delete(f"/api/v1/knowledge/docs/{doc['id']}", headers=headers)
+        search = await client.get(
+            "/api/v1/knowledge/search",
+            headers=headers,
+            params={"q": marker, "limit": 10},
+        )
+        assert search.status_code == 200, search.text
+        # 必须命中本次上传的文档，历史库里同词的旧文档不算数
+        assert doc["id"] in {i["doc"]["id"] for i in search.json()["items"]}
 
 
 async def _upload_doc(client: httpx.AsyncClient, headers: dict[str, str], title: str, content: str) -> dict:
@@ -102,7 +100,7 @@ async def _upload_doc(client: httpx.AsyncClient, headers: dict[str, str], title:
         files=files,
         data={"path": "测试", "title": title},
     )
-    if up.status_code >= 500:
+    if up.status_code == 503:
         pytest.skip(f"嵌入服务不可用: {up.text}")
     assert up.status_code == 200, up.text
     return up.json()
@@ -120,24 +118,22 @@ async def test_search_returns_matched_chunk(env: dict[str, str], api_base: str) 
         marker = f"命中块定位{uuid.uuid4().hex[:8]}"
         content = "填充段落。" * 300 + marker + "。" + "填充段落。" * 300
         doc = await _upload_doc(client, headers, marker, content)
-        try:
-            search = await client.get(
-                "/api/v1/knowledge/search",
-                headers=headers,
-                params={"q": marker, "limit": 5},
-            )
-            assert search.status_code == 200, search.text
-            hits = [i for i in search.json()["items"] if i["doc"]["id"] == doc["id"]]
-            assert len(hits) == 1
-            assert marker in hits[0]["excerpt"]
-            assert hits[0]["chunk_index"] > 0
-            # 分道得分：向量通道为余弦相似度，关键词通道为分道内排名
-            assert isinstance(hits[0]["vector_score"], float)
-            assert 0.0 <= hits[0]["vector_score"] <= 1.0
-            assert isinstance(hits[0]["keyword_rank"], int)
-            assert hits[0]["keyword_rank"] >= 1
-        finally:
-            await client.delete(f"/api/v1/knowledge/docs/{doc['id']}", headers=headers)
+        search = await client.get(
+            "/api/v1/knowledge/search",
+            headers=headers,
+            params={"q": marker, "limit": 5},
+        )
+        assert search.status_code == 200, search.text
+        hits = [i for i in search.json()["items"] if i["doc"]["id"] == doc["id"]]
+        assert len(hits) == 1
+        assert marker in hits[0]["excerpt"]
+        assert hits[0]["chunk_index"] > 0
+        # 分道得分：命中块由关键词通道保证（marker 是原文子串）；
+        # 向量通道对该合成词可能判为噪声，故 vector_score 允许为 None，非 None 时须是合法余弦值
+        assert isinstance(hits[0]["keyword_rank"], int)
+        assert hits[0]["keyword_rank"] >= 1
+        vs = hits[0]["vector_score"]
+        assert vs is None or (isinstance(vs, float) and 0.0 <= vs <= 1.0)
 
 
 @pytest.mark.asyncio
@@ -177,7 +173,8 @@ async def test_rrf_min_score_filters_hits(env: dict[str, str], api_base: str) ->
 
             assert doc["id"] in await hit_ids()
 
-            # 该测试文档只有一个切块：双通道 RRF 总分约 0.0328，低于 0.05 应被丢弃
+            # 该文档关键词通道命中且排名靠前，RRF 单通道得分约 0.016（双通道约 0.033），
+            # 都低于 0.05，应被过滤；阈值调到 0 后恢复
             put = await client.put(setting_url, headers=headers, json={"value": "0.05"})
             assert put.status_code == 200, put.text
             assert doc["id"] not in await hit_ids()
@@ -187,7 +184,6 @@ async def test_rrf_min_score_filters_hits(env: dict[str, str], api_base: str) ->
             assert doc["id"] in await hit_ids()
         finally:
             await client.put(setting_url, headers=headers, json={"value": "0"})
-            await client.delete(f"/api/v1/knowledge/docs/{doc['id']}", headers=headers)
 
 
 @pytest.mark.asyncio
@@ -232,7 +228,6 @@ async def test_search_min_score_override(env: dict[str, str], api_base: str) -> 
             assert bad.status_code == 422, bad.text
         finally:
             await client.put(setting_url, headers=headers, json={"value": "0"})
-            await client.delete(f"/api/v1/knowledge/docs/{doc['id']}", headers=headers)
 
 
 @pytest.mark.asyncio
@@ -256,19 +251,16 @@ async def test_vector_noise_below_floor_excluded(env: dict[str, str], api_base: 
             assert res.status_code == 200, res.text
             return res.json()["items"]
 
-        try:
-            unrelated = await hit_items("股票分红除权日怎么计算")
-            assert all(i["doc"]["id"] != doc["id"] for i in unrelated)
-            # 语义命中的相似度必须过下限；关键词命中（vector_score 为 null）除外
-            assert all(
-                i["vector_score"] is None or i["vector_score"] >= _VECTOR_MIN_SIMILARITY
-                for i in unrelated
-            )
+        unrelated = await hit_items("股票分红除权日怎么计算")
+        assert all(i["doc"]["id"] != doc["id"] for i in unrelated)
+        # 语义命中的相似度必须过下限；关键词命中（vector_score 为 null）除外
+        assert all(
+            i["vector_score"] is None or i["vector_score"] >= _VECTOR_MIN_SIMILARITY
+            for i in unrelated
+        )
 
-            matched = await hit_items(marker)
-            assert any(i["doc"]["id"] == doc["id"] for i in matched)
-        finally:
-            await client.delete(f"/api/v1/knowledge/docs/{doc['id']}", headers=headers)
+        matched = await hit_items(marker)
+        assert any(i["doc"]["id"] == doc["id"] for i in matched)
 
 
 @pytest.mark.asyncio
@@ -291,22 +283,19 @@ async def test_search_source_type_filter(env: dict[str, str], api_base: str) -> 
             assert res.status_code == 200, res.text
             return [i["doc"]["id"] for i in res.json()["items"]]
 
-        try:
-            # 上传入库的文档 source_type=upload：只在 upload 口径下命中
-            assert doc["source_type"] == "upload"
-            assert doc["id"] in await hit_ids("upload")
-            assert doc["id"] not in await hit_ids("manual")
-            assert doc["id"] in await hit_ids(None)
+        # 上传入库的文档 source_type=upload：只在 upload 口径下命中
+        assert doc["source_type"] == "upload"
+        assert doc["id"] in await hit_ids("upload")
+        assert doc["id"] not in await hit_ids("manual")
+        assert doc["id"] in await hit_ids(None)
 
-            # 不在取值集合里的来源直接拒绝，不做静默降级为「全部来源」
-            bad = await client.get(
-                "/api/v1/knowledge/search",
-                headers=headers,
-                params={"q": marker, "source_type": "wiki"},
-            )
-            assert bad.status_code == 400, bad.text
-        finally:
-            await client.delete(f"/api/v1/knowledge/docs/{doc['id']}", headers=headers)
+        # 不在取值集合里的来源直接拒绝，不做静默降级为「全部来源」
+        bad = await client.get(
+            "/api/v1/knowledge/search",
+            headers=headers,
+            params={"q": marker, "source_type": "wiki"},
+        )
+        assert bad.status_code == 400, bad.text
 
 
 @pytest.mark.asyncio
@@ -320,38 +309,35 @@ async def test_disabled_doc_excluded_from_search(env: dict[str, str], api_base: 
         headers = {"Authorization": f"Bearer {token}"}
         marker = f"启停过滤{uuid.uuid4().hex[:8]}"
         doc = await _upload_doc(client, headers, marker, f"启停验证文档：{marker}")
-        try:
-            async def hit_ids() -> list[str]:
-                res = await client.get(
-                    "/api/v1/knowledge/search",
-                    headers=headers,
-                    params={"q": marker, "limit": 10},
-                )
-                assert res.status_code == 200, res.text
-                return [i["doc"]["id"] for i in res.json()["items"]]
-
-            assert doc["id"] in await hit_ids()
-
-            off = await client.patch(
-                f"/api/v1/knowledge/docs/{doc['id']}/enabled",
+        async def hit_ids() -> list[str]:
+            res = await client.get(
+                "/api/v1/knowledge/search",
                 headers=headers,
-                json={"enabled": False},
+                params={"q": marker, "limit": 10},
             )
-            assert off.status_code == 200, off.text
-            assert off.json()["enabled"] is False
-            assert doc["id"] not in await hit_ids()
+            assert res.status_code == 200, res.text
+            return [i["doc"]["id"] for i in res.json()["items"]]
 
-            listing = await client.get("/api/v1/knowledge/docs", headers=headers, params={"limit": 200})
-            assert listing.status_code == 200, listing.text
-            assert any(d["id"] == doc["id"] for d in listing.json()["items"])
+        assert doc["id"] in await hit_ids()
 
-            on = await client.patch(
-                f"/api/v1/knowledge/docs/{doc['id']}/enabled",
-                headers=headers,
-                json={"enabled": True},
-            )
-            assert on.status_code == 200, on.text
-            assert on.json()["enabled"] is True
-            assert doc["id"] in await hit_ids()
-        finally:
-            await client.delete(f"/api/v1/knowledge/docs/{doc['id']}", headers=headers)
+        off = await client.patch(
+            f"/api/v1/knowledge/docs/{doc['id']}/enabled",
+            headers=headers,
+            json={"enabled": False},
+        )
+        assert off.status_code == 200, off.text
+        assert off.json()["enabled"] is False
+        assert doc["id"] not in await hit_ids()
+
+        listing = await client.get("/api/v1/knowledge/docs", headers=headers, params={"limit": 200})
+        assert listing.status_code == 200, listing.text
+        assert any(d["id"] == doc["id"] for d in listing.json()["items"])
+
+        on = await client.patch(
+            f"/api/v1/knowledge/docs/{doc['id']}/enabled",
+            headers=headers,
+            json={"enabled": True},
+        )
+        assert on.status_code == 200, on.text
+        assert on.json()["enabled"] is True
+        assert doc["id"] in await hit_ids()

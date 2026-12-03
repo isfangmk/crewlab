@@ -1,9 +1,8 @@
-"""headless 结构化工具过程事件：真实 LLM 调用真实 FunctionTool 验证参数/意图/返回。
+"""headless 结构化工具过程事件：用 LLM + FunctionTool 验证参数/意图/返回。
 
 node_log 只有文本行，没法展示参数与调用原因；新增的 on_tool_event 在
 function_call/function_response 处推结构化数据。这里用系统默认 LLM + 一个
-确定性只读测试工具跑一个最小回合，验证事件确实带齐参数、意图与返回，
-不 mock 模型、不 mock 执行缝。
+确定性只读测试工具跑一个最小回合，验证事件确实带齐参数、意图与返回。
 """
 
 from __future__ import annotations

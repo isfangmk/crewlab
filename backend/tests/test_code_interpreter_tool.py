@@ -1,19 +1,19 @@
-"""代码解释器工具：真实沙盒执行 + Artifact 落库（无 mock）。"""
+"""代码解释器工具：沙盒执行 + Artifact 落库。"""
 
 from __future__ import annotations
 
 import json
+import uuid
 
 import pytest
 
-from app.adk_runtime.workflow_node_impl import SANDBOX_RESULT_MARKER
+from app.adk_runtime.workflow_node_impl import SANDBOX_RESULT_MARKER, parse_envelope
 from app.db import SessionLocal
 from app.models.sandbox import SandboxExecution
 from app.tools.code_interpreter import (
     MAX_ARTIFACT_BYTES,
     MAX_ARTIFACTS,
     _build_chat_script,
-    _parse_chat_payload,
     remember_pending,
     run_python,
     take_pending,
@@ -32,14 +32,14 @@ def test_build_chat_script_contains_code_and_marker() -> None:
 
 def test_parse_chat_payload_takes_last_envelope() -> None:
     stdout = "用户 print 的内容\n" + SANDBOX_RESULT_MARKER + '{"artifacts": [], "error": ""}'
-    payload = _parse_chat_payload(stdout)
+    payload = parse_envelope(stdout, label="解释器")
     assert payload["error"] == ""
     with pytest.raises(RuntimeError, match="结果信封"):
-        _parse_chat_payload("没有任何信封")
+        parse_envelope("没有任何信封", label="解释器")
 
 
 async def test_run_python_executes_and_collects_chart() -> None:
-    """真实沙盒（local 执行器）跑真实代码：print 回传、图表产出结构正确。"""
+    """沙盒（local 执行器）跑代码：print 回传、图表产出结构正确。"""
 
     code = (
         "print('开始计算')\n"
@@ -76,7 +76,7 @@ async def test_run_python_emit_mermaid_artifact() -> None:
 
 
 async def test_run_python_chart_helper_builds_structure() -> None:
-    """chart() 助手在沙盒里产出图表产出物：结构映射真实跑通，不进输出 token。"""
+    """chart() 助手在沙盒里产出图表产出物：结构映射跑通，不进输出 token。"""
 
     code = (
         "option = chart({'x': ['一', '二'], 'series': [{'name': '销量', 'data': [3, 5]}]},"
@@ -151,15 +151,21 @@ async def test_run_python_failure_recorded_in_sandbox_executions() -> None:
 
     from sqlalchemy import select
 
-    await run_python("print('ok')", tool_context=None)
-    # 真业务库查询，不硬编码库路径
+    # purpose 会原样写进 source_ref：用它精确捞本用例那条记录，
+    # 不受测试租户里历史执行记录累积的影响。
+    marker = f"解释器留痕验证-{uuid.uuid4().hex[:8]}"
+    result = await run_python("raise ValueError('故意失败')", purpose=marker, tool_context=None)
+    assert result["status"] == "failed", result["error"]
     async with SessionLocal() as db:
         row = (
             await db.execute(
-                select(SandboxExecution)
-                .where(SandboxExecution.source == "chat")
-                .order_by(SandboxExecution.started_at.desc())
-                .limit(1)
+                select(SandboxExecution).where(
+                    SandboxExecution.source == "chat",
+                    SandboxExecution.source_ref == marker,
+                )
             )
         ).scalar_one_or_none()
     assert row is not None
+    # 落库的是包装后的脚本（含 repr(code)），不是原始代码正文；
+    # 用 stdout 里用户代码实际产生的文本确认记录对应本次失败执行。
+    assert "故意失败" in row.stdout

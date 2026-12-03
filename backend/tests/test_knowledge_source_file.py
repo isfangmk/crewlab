@@ -1,4 +1,4 @@
-"""知识库上传原件：字节直接随文档行入库（真数据库 + 真接口），删除后随行清理。"""
+"""知识库上传原件：字节直接随文档行入库，删除后随行清理。"""
 
 from __future__ import annotations
 
@@ -15,10 +15,7 @@ from tests.conftest import login_access_token
 async def test_upload_source_stored_in_db_and_delete_cleans(
     env: dict[str, str], api_base: str
 ) -> None:
-    """上传 → 下载字节一致（来自 DB）→ 删除文档后原件随行消失。
-
-    打真实嵌入服务，消耗一次小文档嵌入（约 200 token）；专属 tag 便于清理。
-    """
+    """上传 → 下载字节一致（来自 DB）→ 删除文档后原件随行消失。"""
 
     async with httpx.AsyncClient(base_url=api_base, timeout=120.0) as client:
         if (await client.get("/healthz")).status_code != 200:
@@ -34,7 +31,7 @@ async def test_upload_source_stored_in_db_and_delete_cleans(
             files={"file": (filename, raw, "text/plain")},
             data={"path": "原件入库验证", "title": "原件入库验证"},
         )
-        if up.status_code >= 500:
+        if up.status_code == 503:
             pytest.skip(f"嵌入服务不可用: {up.text}")
         assert up.status_code == 200, up.text
         doc = up.json()
@@ -69,3 +66,29 @@ async def test_download_source_404_for_missing_doc(env: dict[str, str], api_base
         headers = {"Authorization": f"Bearer {token}"}
         resp = await client.get("/api/v1/knowledge/docs/not-exist-doc/source", headers=headers)
         assert resp.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_download_source_404_for_manual_doc(env: dict[str, str], api_base: str) -> None:
+    """手工新建的文档没有原件，下载显式 404。"""
+
+    async with httpx.AsyncClient(base_url=api_base, timeout=120.0) as client:
+        if (await client.get("/healthz")).status_code != 200:
+            pytest.skip("后端未就绪")
+        token = await login_access_token(client, env)
+        headers = {"Authorization": f"Bearer {token}"}
+        marker = f"无原件{uuid.uuid4().hex[:8]}"
+        created = await client.post(
+            "/api/v1/knowledge/docs",
+            headers=headers,
+            json={"title": marker, "content": f"{marker} 正文"},
+        )
+        if created.status_code == 503:
+            pytest.skip(f"嵌入服务不可用: {created.text}")
+        assert created.status_code == 200, created.text
+        doc = created.json()
+        try:
+            resp = await client.get(f"/api/v1/knowledge/docs/{doc['id']}/source", headers=headers)
+            assert resp.status_code == 404
+        finally:
+            await client.delete(f"/api/v1/knowledge/docs/{doc['id']}", headers=headers)

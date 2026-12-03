@@ -1,13 +1,12 @@
 """插话中断：ADK 的 INVOCATION_ABORTED 不应被当成回合失败。
 
-用真实 Event 对象 + 最小 runner（只提供 run_async 异步生成器）驱动真实
+用 Event 对象 + 最小 runner（只提供 run_async 异步生成器）驱动
 _iter_runner_events，验证中断置位时不发 error 帧、以 done 收尾；未中断时
-仍发 error 帧。
+仍发 error 帧，且错误帧后不再补 done。
 """
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -19,32 +18,24 @@ from app.adk_runtime.stream_bridge import SseFrame, _iter_runner_events
 
 
 class _StubRunner:
-    def __init__(self, events: list[Event], rewind_fail: bool = False) -> None:
+    def __init__(self, events: list[Event]) -> None:
         self._events = events
-        self._rewind_fail = rewind_fail
-        self.rewound: list[str] = []
 
     async def run_async(self, **_: Any):
         for event in self._events:
             yield event
 
-    async def rewind_async(self, **kwargs: Any) -> None:
-        self.rewound.append(kwargs["rewind_before_invocation_id"])
-        if self._rewind_fail:
-            raise RuntimeError("Invocation ID not found")
-
 
 async def _collect(
     events: list[Event],
     abort_set: bool,
-    rewind_fail: bool = False,
-    should_rewind: Callable[[], bool] | None = None,
-) -> tuple[list[SseFrame], _StubRunner]:
+    metrics: RunMetrics | None = None,
+) -> list[SseFrame]:
     signal = asyncio.Event()
     if abort_set:
         signal.set()
-    runner = _StubRunner(events, rewind_fail=rewind_fail)
-    frames = [
+    runner = _StubRunner(events)
+    return [
         frame
         async for frame in _iter_runner_events(
             runner=runner,  # type: ignore[arg-type]
@@ -53,18 +44,16 @@ async def _collect(
             new_message=types.Content(role="user", parts=[types.Part(text="你好")]),
             model="test-model",
             thinking_enabled=False,
-            metrics=RunMetrics(),
+            metrics=metrics or RunMetrics(),
             abort_signal=signal,
-            should_rewind=should_rewind,
         )
     ]
-    return frames, runner
 
 
 @pytest.mark.asyncio
 async def test_interrupted_abort_yields_done_not_error() -> None:
-    frames, _ = await _collect(
-        [Event(error_code="INVOCATION_ABORTED", error_message="aborted by client")],
+    frames = await _collect(
+        [Event(errorCode="INVOCATION_ABORTED", errorMessage="aborted by client")],
         abort_set=True,
     )
     assert frames, "中断回合也必须给出终态帧"
@@ -73,66 +62,40 @@ async def test_interrupted_abort_yields_done_not_error() -> None:
 
 
 @pytest.mark.asyncio
-async def test_interrupted_abort_rewinds_invocation() -> None:
-    """中断时经 ADK 官方 rewind 撤销本轮，避免下一轮延续被中断的旧任务。"""
-    frames, runner = await _collect(
-        [
-            Event(
-                error_code="INVOCATION_ABORTED",
-                error_message="aborted by client",
-                invocation_id="inv-to-rewind",
-            )
-        ],
-        abort_set=True,
-    )
-    assert frames[-1].event == "done"
-    assert runner.rewound == ["inv-to-rewind"]
-
-
-@pytest.mark.asyncio
-async def test_stop_abort_does_not_rewind() -> None:
-    """停止触发的 abort 不 rewind：保留 ADK 上下文供「重新生成」。"""
-    frames, runner = await _collect(
-        [
-            Event(
-                error_code="INVOCATION_ABORTED",
-                error_message="aborted by client",
-                invocation_id="inv-stop",
-            )
-        ],
-        abort_set=True,
-        should_rewind=lambda: False,
-    )
-    assert frames[-1].event == "done"
-    assert runner.rewound == []
-
-
-@pytest.mark.asyncio
-async def test_rewind_failure_still_yields_done() -> None:
-    """rewind 抛错（invocation 不在 session）不能冒泡成 error 帧，否则红框复发。"""
-    frames, runner = await _collect(
-        [
-            Event(
-                error_code="INVOCATION_ABORTED",
-                error_message="aborted by client",
-                invocation_id="inv-not-found",
-            )
-        ],
-        abort_set=True,
-        rewind_fail=True,
-    )
-    assert frames[-1].event == "done"
-    assert all(f.event != "error" for f in frames)
-    assert runner.rewound == ["inv-not-found"]
-
-
-@pytest.mark.asyncio
-async def test_real_error_still_yields_error() -> None:
-    frames, runner = await _collect(
-        [Event(error_code="INTERNAL_ERROR", error_message="执行失败")],
+async def test_real_error_still_yields_error_and_no_done() -> None:
+    frames = await _collect(
+        [Event(errorCode="INTERNAL_ERROR", errorMessage="执行失败")],
         abort_set=False,
     )
     assert frames
     assert frames[-1].event == "error", "非中断的真实错误必须发 error 终态帧"
     assert "执行失败" in frames[-1].data["error"]
-    assert runner.rewound == [], "真实错误不应触发 rewind"
+    assert all(f.event != "done" for f in frames), "错误帧后不能补 done，否则前端误判成功"
+
+
+@pytest.mark.asyncio
+async def test_done_frame_carries_metrics_and_text_flag() -> None:
+    """正常收尾的 done 帧带齐插件口径的用量/耗时与正文标记。"""
+    metrics = RunMetrics(
+        prompt_tokens=3,
+        completion_tokens=2,
+        total_tokens=5,
+        first_token_ms=7,
+        duration_ms=42,
+    )
+    frames = await _collect(
+        [
+            Event(
+                content=types.Content(role="model", parts=[types.Part(text="你好")]),
+                partial=True,
+            )
+        ],
+        abort_set=False,
+        metrics=metrics,
+    )
+    done = frames[-1]
+    assert done.event == "done"
+    assert done.data["usage"]["total_tokens"] == 5
+    assert done.data["duration_ms"] == 42
+    assert done.data["first_token_ms"] == 7
+    assert done.data["had_final_text"] is True

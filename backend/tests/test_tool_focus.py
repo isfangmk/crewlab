@@ -1,6 +1,5 @@
 """工具 focus 收窄：对可搜索 MCP toolset 的保留/过滤语义。
 
-真依赖：用真实 SearchableToolset 对象验证过滤逻辑，不打桩。
 MCP 走 discovery 入口 + search→load 延迟加载，focus 里的业务工具名（mcp__*）
 不能按挂载名匹配，而要按命名空间保留 toolset。
 """

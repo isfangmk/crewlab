@@ -1,8 +1,8 @@
 """MCP OAuth：完整授权码 + PKCE 流程、刷新、手动 Token、state 防护。
 
-本地起真实 OAuth 授权服务器（tests/oauth_stub_server.py，含 RFC 8414/7591
-与 PKCE 校验）与真实 MCP Server 子进程，经真实 HTTP API 走全流程；
-子进程起不来则 skip（禁 mock）。
+本地起 OAuth 授权服务器（tests/oauth_stub_server.py，含 RFC 8414/7591
+与 PKCE 校验）与 MCP Server 子进程，经 HTTP API 走全流程；
+子进程起不来则显式失败。所有写入行带随机 tag，用例可反复跑。
 """
 
 from __future__ import annotations
@@ -30,8 +30,8 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
-def _spawn(script: Path, args: list[str]) -> subprocess.Popen | None:
-    """起子进程并等端口就绪；15 秒不通返回 None（调用方 skip）。"""
+def _spawn(script: Path, args: list[str]) -> subprocess.Popen:
+    """起子进程并等端口就绪；15 秒不通抛 AssertionError（不静默跳过）。"""
 
     proc = subprocess.Popen(
         [sys.executable, str(script), *args],
@@ -41,14 +41,14 @@ def _spawn(script: Path, args: list[str]) -> subprocess.Popen | None:
     deadline = time.monotonic() + 15.0
     while time.monotonic() < deadline:
         if proc.poll() is not None:
-            return None
+            raise AssertionError(f"子进程启动失败: {script.name}")
         try:
             with socket.create_connection(("127.0.0.1", int(args[0])), timeout=0.5):
                 return proc
         except OSError:
             time.sleep(0.3)
     proc.terminate()
-    return None
+    raise AssertionError(f"子进程 15 秒内未就绪: {script.name}")
 
 
 def _kill(proc: subprocess.Popen) -> None:
@@ -77,7 +77,6 @@ async def _create_server(
             "endpoint": endpoint,
             "credential": "",
             "header_template_json": "{}",
-            "trusted": True,
             "enabled": True,
         },
     )
@@ -119,19 +118,18 @@ async def test_oauth_full_flow_refresh_and_state_guard(env: dict[str, str], api_
 
     as_port = _free_port()
     as_proc = _spawn(_AS_SCRIPT, [str(as_port)])
-    if as_proc is None:
-        pytest.skip("OAuth 授权服务器子进程起不来")
     as_url = f"http://127.0.0.1:{as_port}"
     extras_port = _free_port()
-    extras_proc = _spawn(_EXTRAS_SCRIPT, [str(extras_port), as_url])
-    if extras_proc is None:
+    try:
+        extras_proc = _spawn(_EXTRAS_SCRIPT, [str(extras_port), as_url])
+    except AssertionError:
         _kill(as_proc)
-        pytest.skip("MCP 测试服务子进程起不来")
+        raise
     server_id = 0
     try:
         async with httpx.AsyncClient(base_url=api_base, timeout=120.0) as client:
-            if (await client.get("/healthz")).status_code != 200:
-                pytest.skip("后端未就绪")
+            resp = await client.get("/healthz")
+            assert resp.status_code == 200, f"后端未就绪: {resp.status_code}"
             headers = await _login(client, env)
             server_id, _name = await _create_server(
                 client, headers, f"http://127.0.0.1:{extras_port}/mcp"
@@ -168,22 +166,24 @@ async def test_oauth_full_flow_refresh_and_state_guard(env: dict[str, str], api_
             stats = (await client.get(f"{as_url}/stats")).json()
             assert stats["refresh"] == 1, stats
 
-            # state 防护：伪造 state 显式失败
+            # state 防护：伪造 state 显式失败（随机值，避免跨轮次残留 state 命中）
+            fake_state = f"no-such-state-{uuid.uuid4().hex[:12]}"
             bad = await client.get(
                 "/api/v1/mcp/oauth/callback",
-                params={"code": "x", "state": "no-such-state"},
+                params={"code": "x", "state": fake_state},
             )
             assert bad.status_code == 400, bad.text
             assert "state 无效" in bad.text
 
-            # 过期 state 同样失败并被清理
+            # 过期 state 同样失败并被清理（state 唯一，不依赖全局总数）
             from app.db import SessionLocal
             from app.models.mcp_oauth import McpOauthState
 
+            expired_state = f"expired-state-{uuid.uuid4().hex[:12]}"
             async with SessionLocal() as db:
                 db.add(
                     McpOauthState(
-                        state="expired-state-1",
+                        state=expired_state,
                         server_id=server_id,
                         code_verifier="v" * 43,
                         expires_at=datetime.now(timezone.utc) - timedelta(minutes=1),
@@ -192,7 +192,7 @@ async def test_oauth_full_flow_refresh_and_state_guard(env: dict[str, str], api_
                 await db.commit()
             expired = await client.get(
                 "/api/v1/mcp/oauth/callback",
-                params={"code": "x", "state": "expired-state-1"},
+                params={"code": "x", "state": expired_state},
             )
             assert expired.status_code == 400, expired.text
 
@@ -205,7 +205,6 @@ async def test_oauth_full_flow_refresh_and_state_guard(env: dict[str, str], api_
             assert status.json()["authorized"] is False
             assert await _ensure_headers(server_id) is None
     finally:
-        # 新增行的清理由 conftest 的 _cleanup_test_data fixture 统一负责
         _kill(extras_proc)
         _kill(as_proc)
 
@@ -215,13 +214,11 @@ async def test_manual_token_headers_and_expiry(env: dict[str, str], api_base: st
 
     extras_port = _free_port()
     extras_proc = _spawn(_EXTRAS_SCRIPT, [str(extras_port), ""])
-    if extras_proc is None:
-        pytest.skip("MCP 测试服务子进程起不来")
     server_id = 0
     try:
         async with httpx.AsyncClient(base_url=api_base, timeout=120.0) as client:
-            if (await client.get("/healthz")).status_code != 200:
-                pytest.skip("后端未就绪")
+            resp = await client.get("/healthz")
+            assert resp.status_code == 200, f"后端未就绪: {resp.status_code}"
             headers = await _login(client, env)
             server_id, _name = await _create_server(
                 client, headers, f"http://127.0.0.1:{extras_port}/mcp"
@@ -243,5 +240,4 @@ async def test_manual_token_headers_and_expiry(env: dict[str, str], api_base: st
             with pytest.raises(ValueError, match="过期"):
                 await _ensure_headers(server_id)
     finally:
-        # 新增行的清理由 conftest 的 _cleanup_test_data fixture 统一负责
         _kill(extras_proc)

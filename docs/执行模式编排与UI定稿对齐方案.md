@@ -99,7 +99,7 @@ start ──► step_1 ──► step_2 ──► … ──► step_N ──►
 ## 五、数据与边界
 
 - 不做旧格式兼容：前端一次性切新形态，后端 wire 字段按需增删；
-- 库表改动直接写脚本（`scripts/db/`），不写迁移代码（规则）；起跑写 `running` 等字段变化同样落脚本；
+- 库表改动走 Alembic（`backend/alembic/`）：`alembic revision --autogenerate` 生成迁移，服务启动时自动 `upgrade head`（advisory lock 串行化多 worker）；不再手写 `scripts/db/` 一次性脚本；
 - token 预算单一源头 `WorkerBudget` 不动（12 步 / 300s / 150k）；
 - 提示词不写工具选择路由（规则）：任务节点的能力描述只写产出与推进方式。
 
@@ -114,4 +114,4 @@ start ──► step_1 ──► step_2 ──► … ──► step_N ──►
 
 1. **阶段一（UI 定稿对齐）**：四组件 + 自动汇总特写 + tailwind token，不改后端契约；
 2. **阶段二（编排收敛工作流）**：任务节点 + 两张模板图 + 取消软截止 + `running` 落库 + 运行记录打通；
-3. 每阶段独立冒烟 + 中文 commit；阶段二含 `scripts/db/` 脚本。
+3. 每阶段独立冒烟 + 中文 commit；阶段二的库表改动写成 Alembic revision。

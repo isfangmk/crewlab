@@ -1,4 +1,4 @@
-"""自动化触发器：cron 计算、CRUD 集成、webhook fire 真实工作流运行。"""
+"""自动化触发器：cron 计算、CRUD 集成、webhook fire 触发工作流运行。"""
 
 from __future__ import annotations
 
@@ -126,7 +126,7 @@ def test_validate_rule_rejects_bad_cron_and_missing_target() -> None:
 
 
 async def test_trigger_crud_and_webhook_fire(env: dict[str, str], api_base: str) -> None:
-    """真后端集成：创建 webhook 触发器 → 公开端点 fire → 真实工作流运行产生。"""
+    """集成：创建 webhook 触发器 → 公开端点 fire → 工作流运行产生。"""
 
     from tests.conftest import login_access_token
 
@@ -181,7 +181,7 @@ async def test_trigger_crud_and_webhook_fire(env: dict[str, str], api_base: str)
                 "/api/v1/triggers",
                 headers=headers,
                 json={
-                    "name": "webhook-demo",
+                    "name": "webhook-demo-" + uuid.uuid4().hex[:8],
                     "kind": "webhook",
                     "target_kind": "workflow",
                     "workflow_id": workflow_id,
@@ -208,6 +208,20 @@ async def test_trigger_crud_and_webhook_fire(env: dict[str, str], api_base: str)
             runs = await client.get(f"/api/v1/triggers/{rule_id}/runs", headers=headers)
             assert runs.status_code == 200, runs.text
             assert runs.json()["total"] >= 1
+
+            # 更新：改名 + 停用，读回生效（PUT 是 CRUD 里唯一没被 fire 覆盖的路径）
+            renamed = f"webhook-renamed-{uuid.uuid4().hex[:8]}"
+            updated = await client.put(
+                f"/api/v1/triggers/{rule_id}",
+                headers=headers,
+                json={"name": renamed, "enabled": False},
+            )
+            assert updated.status_code == 200, updated.text
+            assert updated.json()["name"] == renamed
+            assert updated.json()["enabled"] is False
+            fetched = await client.get(f"/api/v1/triggers/{rule_id}", headers=headers)
+            assert fetched.status_code == 200, fetched.text
+            assert fetched.json()["name"] == renamed
         finally:
             deleted = await client.delete(f"/api/v1/workflows/{workflow_id}", headers=headers)
             assert deleted.status_code == 200, deleted.text
@@ -219,7 +233,7 @@ async def test_trigger_crud_and_webhook_fire(env: dict[str, str], api_base: str)
 
 
 async def test_agent_trigger_session_created(env: dict[str, str], api_base: str) -> None:
-    """agent 型触发器 fire 后真实发起一轮助理会话（消耗 1 轮对话）。"""
+    """agent 型触发器 fire 后发起一轮助理会话（消耗 1 轮对话）。"""
 
     from tests.conftest import login_access_token
 
@@ -233,7 +247,7 @@ async def test_agent_trigger_session_created(env: dict[str, str], api_base: str)
             "/api/v1/triggers",
             headers=headers,
             json={
-                "name": "agent-trigger-demo",
+                "name": "agent-trigger-demo-" + uuid.uuid4().hex[:8],
                 "kind": "webhook",
                 "target_kind": "agent",
                 "agent_id": "default",

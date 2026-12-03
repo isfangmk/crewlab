@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 
 import pytest
@@ -9,6 +10,8 @@ import pytest
 from app.db import SessionLocal
 from app.models.agent import UserAgent
 from app.models.chat import ChatSession
+from app.models.knowledge import KnowledgeDoc
+from app.models.mcp import McpServer
 from app.models.skill import UserSkill
 from app.models.workflow import Workflow
 from app.services.chat.chat_service import _hydrate_mentions
@@ -23,19 +26,44 @@ async def test_mention_types_and_search_hydrate() -> None:
 
     owner = 930001
     other = 930002
-    skill_key = f"skill_{TAG}"
-    wf_name = f"wf_{TAG}"
-    agent_name = f"agent_{TAG}"
+    # skill key 必须是 kebab-case（Frontmatter 校验），下划线会被 builtin_default_agent
+    # 解析 frontmatter 时抛错，污染后续所有 create_session。
+    skill_key = f"skill-{TAG}"
+    wf_name = f"wf-{TAG}"
+    agent_name = f"agent-{TAG}"
+    doc_id = f"doc-{TAG}"
+    srv_name = f"srv-{TAG}"
     sid = f"s-{TAG}"
     sid_other = f"s-other-{TAG}"
 
     async with SessionLocal() as db:
+        db.add(
+            KnowledgeDoc(
+                id=doc_id,
+                source_type="upload",
+                title=f"{TAG} 文档",
+                content="x",
+                path=f"{TAG}.md",
+                tags=[],
+            )
+        )
+        db.add(
+            McpServer(
+                name=srv_name,
+                transport="http",
+                endpoint=f"https://example.com/{TAG}",
+                # 只用于 @ 检索测试，不启用：避免污染 workflow catalog（会探测工具缓存）
+                enabled=False,
+            )
+        )
         db.add(
             UserSkill(
                 key=skill_key,
                 description=f"{TAG} 技能描述",
                 risk="safe",
                 skill_group="other",
+                # risk 从 metadata_json 读（不是 risk 列），缺了会让 list_skill_entries 报错
+                metadata_json=json.dumps({"risk": "safe", "group": "other"}),
                 instructions="x",
                 preapproved_tools="",
             )
@@ -89,6 +117,12 @@ async def test_mention_types_and_search_hydrate() -> None:
     assert MENTION_TYPES == {"file", "server", "skill", "workflow", "agent", "session"}
 
     async with SessionLocal() as db:
+        files = await search_mentions(db, q=TAG, mention_type="file", limit=10)
+        assert any(f["id"] == doc_id for f in files)
+
+        servers = await search_mentions(db, q=TAG, mention_type="server", limit=10)
+        assert any(s["id"] == srv_name for s in servers)
+
         skills = await search_mentions(db, q=TAG, mention_type="skill", limit=10)
         assert any(s["id"] == skill_key for s in skills)
 
@@ -111,12 +145,16 @@ async def test_mention_types_and_search_hydrate() -> None:
         ctx = await _hydrate_mentions(
             db,
             [
+                {"type": "file", "id": doc_id},
+                {"type": "server", "id": srv_name},
                 {"type": "skill", "id": skill_key},
                 {"type": "workflow", "id": wf_id},
                 {"type": "agent", "id": agent_name},
                 {"type": "session", "id": sid},
             ],
         )
+        assert "[知识库文档]" in ctx and f"{TAG} 文档" in ctx
+        assert "[MCP Server]" in ctx and srv_name in ctx
         assert "[技能]" in ctx and skill_key in ctx
         assert "[工作流]" in ctx and wf_name in ctx
         assert "[助理]" in ctx and f"{TAG}助理" in ctx

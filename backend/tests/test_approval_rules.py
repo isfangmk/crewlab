@@ -18,7 +18,6 @@ from app.adk_runtime.tool_approval import (
 )
 from app.models.approval_rule import ApprovalRule
 from app.models.chat import ChatSession
-from app.models.llm import AppSetting
 from app.services.chat import approval_rule_service, approval_service
 from app.services.chat.approval_rule_service import (
     apply_rule_actions,
@@ -197,8 +196,8 @@ async def test_create_pending_approval_marks_escalate_and_sla() -> None:
     """escalate 规则命中的单据打升级标记；临期（>80% 超时）出 sla_warning。"""
 
     async def body(db) -> None:
-        session_id = f"s-esc-{uuid.uuid4().hex[:8]}"
-        db.add(AppSetting(key="knowledge.approval_timeout_hours", value="10"))
+        tag = uuid.uuid4().hex[:8]
+        session_id = f"s-esc-{tag}"
         db.add(
             ChatSession(
                 id=session_id,
@@ -210,49 +209,54 @@ async def test_create_pending_approval_marks_escalate_and_sla() -> None:
             )
         )
         await db.commit()
-        await approval_rule_service.create_rule(
+        # 规则按随机工具名收口，避免多次运行累积的同名 escalate 规则互相干扰
+        escalate_tool = f"mcp__obs-tools__acknowledge_alert_{tag}"
+        rule = await approval_rule_service.create_rule(
             db,
-            name="高危工具升级",
-            tool_pattern="mcp__obs-tools__acknowledge_alert",
+            name=f"高危工具升级-{tag}",
+            tool_pattern=escalate_tool,
             action="escalate",
         )
-        row = await approval_service.create_pending_approval(
-            db,
-            session_id=session_id,
-            confirmation_fc_id="fc-1",
-            tool_call_id="tc-1",
-            tool_name="mcp__obs-tools__acknowledge_alert",
-            hint="do it",
-            arguments={"alert_id": "a-1"},
-            trace_id="trace-1",
-            turn_context={"provider": "p", "model": "m"},
-        )
-        payload = json.loads(row.payload)
-        assert payload["escalated"] is True
+        try:
+            row = await approval_service.create_pending_approval(
+                db,
+                session_id=session_id,
+                confirmation_fc_id=f"fc-esc-{tag}-1",
+                tool_call_id=f"tc-esc-{tag}-1",
+                tool_name=escalate_tool,
+                hint="do it",
+                arguments={"alert_id": "a-1"},
+                trace_id=f"trace-esc-{tag}",
+                turn_context={"provider": "p", "model": "m"},
+            )
+            payload = json.loads(row.payload)
+            assert payload["escalated"] is True
 
-        wire = approval_service.approval_to_wire(row, timeout_hours=10)
-        assert wire["escalated"] is True
-        assert wire["sla_warning"] is False
+            wire = approval_service.approval_to_wire(row, timeout_hours=10)
+            assert wire["escalated"] is True
+            assert wire["sla_warning"] is False
 
-        # 未命中 escalate 规则的工具不打标记
-        plain = await approval_service.create_pending_approval(
-            db,
-            session_id=session_id,
-            confirmation_fc_id="fc-2",
-            tool_call_id="tc-2",
-            tool_name="mcp__obs-tools__query_metric",
-            hint="q",
-            arguments={},
-            trace_id="trace-1",
-            turn_context={"provider": "p", "model": "m"},
-        )
-        assert "escalated" not in json.loads(plain.payload)
+            # 未命中 escalate 规则的工具不打标记
+            plain = await approval_service.create_pending_approval(
+                db,
+                session_id=session_id,
+                confirmation_fc_id=f"fc-esc-{tag}-2",
+                tool_call_id=f"tc-esc-{tag}-2",
+                tool_name=f"mcp__obs-tools__query_metric_{tag}",
+                hint="q",
+                arguments={},
+                trace_id=f"trace-esc-{tag}",
+                turn_context={"provider": "p", "model": "m"},
+            )
+            assert "escalated" not in json.loads(plain.payload)
 
-        # 回拨 created_at 到超时 80% 之外 → 临期提醒
-        row.created_at = datetime.now(timezone.utc) - timedelta(hours=9)
-        await db.commit()
-        wire = approval_service.approval_to_wire(row, timeout_hours=10)
-        assert wire["sla_warning"] is True
+            # 回拨 created_at 到超时 80% 之外 → 临期提醒
+            row.created_at = datetime.now(timezone.utc) - timedelta(hours=9)
+            await db.commit()
+            wire = approval_service.approval_to_wire(row, timeout_hours=10)
+            assert wire["sla_warning"] is True
+        finally:
+            await approval_rule_service.delete_rule(db, rule.id)
 
     await with_isolated_tenant(body)
 

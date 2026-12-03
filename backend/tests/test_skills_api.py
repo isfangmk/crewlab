@@ -1,4 +1,4 @@
-"""用户技能：CRUD + zip 导入导出往返（真实后端 + 真实 PG）。"""
+"""用户技能：CRUD + zip 导入导出往返。"""
 
 from __future__ import annotations
 

@@ -1,7 +1,7 @@
-"""MCP Server 探活：轻量健康检查只维护状态三字段（禁 mock）。
+"""MCP Server 探活：轻量健康检查只维护状态三字段。
 
-失败路径用不可达端点真实连接失败；成功路径起真实 SSE 子进程，
-起不来则 skip；单轮循环只探启用的 Server。
+失败路径用不可达端点连接失败；成功路径起 SSE 子进程，起不来则显式失败；
+单轮循环只探启用的 Server。所有写入行带随机 tag，用例不互相干扰、可反复跑。
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ def _free_port() -> int:
 
 
 def _spawn_server() -> tuple[subprocess.Popen, str] | None:
-    """拉起测试 MCP Server 子进程；15 秒内端口不通返回 None（调用方 skip）。"""
+    """拉起测试 MCP Server 子进程；15 秒内端口不通返回 None。"""
 
     port = _free_port()
     proc = subprocess.Popen(
@@ -73,7 +73,7 @@ def test_unhealthy_warn_dedups_per_state(caplog) -> None:
         last_error="ConnectionError: down",
         enabled=True,
     )
-    server.id = abs(hash(tag)) % 1000000
+    server.id = -int(tag, 16)
     mcp_service.clear_unhealthy_warn(server.id)
     try:
         with caplog.at_level(logging.WARNING, logger=mcp_service.logger.name):
@@ -107,11 +107,10 @@ async def test_probe_unreachable_marks_error() -> None:
 
 
 async def test_probe_live_server_marks_ok() -> None:
-    """真实 SSE 服务探活成功：status=ok、错误清空、探测时间已写。"""
+    """SSE 服务探活成功：status=ok、错误清空、探测时间已写。"""
 
     spawned = _spawn_server()
-    if spawned is None:
-        return
+    assert spawned is not None, "本地 MCP Server 子进程未能启动，探活成功路径无法验证"
     proc, endpoint = spawned
     name = f"health-probe-{uuid.uuid4().hex[:8]}"
     server_id = await _add_server(name, endpoint)

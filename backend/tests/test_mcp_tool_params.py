@@ -1,7 +1,7 @@
 """MCP 工具参数识别：schema 转表单定义与执行前类型转换。
 
 画布参数一律以文本录入，这里覆盖标量/JSON 类型转换、必填检查与 schema 读取，
-不连接真实 MCP Server。
+不连接 MCP Server。
 """
 
 from __future__ import annotations

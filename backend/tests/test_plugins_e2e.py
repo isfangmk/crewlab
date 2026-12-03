@@ -1,8 +1,7 @@
-"""端到端：四个横切插件接进真实 Runner 后，计费/耗时/首字时延与工具治理全链路。
+"""端到端：四个横切插件接进 Runner 后，计费/耗时/首字时延与工具治理全链路。
 
 前置：后端已用 scripts/service.ps1 启动（含 sandbox），且配置了可用模型。
-全部用真实依赖（真 HTTP、真 LLM、真 PG、真沙盒），只造专属 tag 的会话/助理，结束即清理。
-不 mock、不打桩执行缝。
+只造专属 tag 的会话/助理。
 """
 
 from __future__ import annotations
@@ -80,7 +79,7 @@ async def test_chat_turn_metrics_flow_through_plugins() -> None:
         done = next(data for name, data in frames if name == "done")
         usage = done.get("usage")
         assert isinstance(usage, dict), done
-        # 计费：真实 LLM 调用必须产出 token 用量（禁止假 0）
+        # 计费：LLM 调用必须产出 token 用量（禁止假 0）
         assert isinstance(usage.get("total_tokens"), int) and usage["total_tokens"] > 0, usage
         assert isinstance(usage.get("prompt_tokens"), int) and usage["prompt_tokens"] > 0, usage
         # 耗时：插件 before/after_run 提供的回合耗时
@@ -108,19 +107,13 @@ async def test_chat_turn_metrics_flow_through_plugins() -> None:
         assert row.get("total_tokens") == usage["total_tokens"], (row, usage)
         assert isinstance(row.get("duration_ms"), int) and row["duration_ms"] >= 0, row
         assert isinstance(row.get("first_token_ms"), int) and row["first_token_ms"] >= 0, row
-    # 清理：只删本次造的会话（级联删消息/观测）
-    if sid:
-        async with httpx.AsyncClient(base_url=base, timeout=60.0) as client:
-            token = await login_access_token(client, env)
-            client.headers["Authorization"] = f"Bearer {token}"
-            await client.delete(f"/api/v1/chat/sessions/{sid}")
 
 
 @pytest.mark.asyncio
 async def test_tool_call_truncation_and_duration_via_plugins() -> None:
-    """真实工具调用：run_python 返回 5000 字符 → 插件截断到助理上限，工具耗时有效。
+    """工具调用：run_python 返回 5000 字符 → 插件截断到助理上限，工具耗时有效。
 
-    验证 after_tool_callback（截断）与 on_event_callback（工具耗时）在真实链路上生效。
+    验证 after_tool_callback（截断）与 on_event_callback（工具耗时）生效。
     """
     import asyncio
 
@@ -198,14 +191,12 @@ async def test_tool_call_truncation_and_duration_via_plugins() -> None:
             tool_ends = [data for name, data in frames if name == "tool_end"]
             assert tool_ends, f"应产生工具调用: {names}"
             run = next(t for t in tool_ends if t.get("name") == "run_python")
-            # 工具耗时由插件 on_event_callback 记录（真沙盒执行约数秒）
+            # 工具耗时由插件 on_event_callback 记录（沙盒执行约数秒）
             assert isinstance(run.get("duration_ms"), int) and run["duration_ms"] > 0, run
             # 工具结果被 after_tool_callback 截断（原 5000 字符，上限 1000）
             result_text = json.dumps(run.get("result"), ensure_ascii=False)
             assert "truncated by tool result budget" in result_text, result_text[:200]
             assert len(result_text) < 5000, len(result_text)
         finally:
-            if sid:
-                await client.delete(f"/api/v1/chat/sessions/{sid}")
             deleted = await client.delete(f"/api/v1/agents/custom/{agent_name}")
             assert deleted.status_code == 200, deleted.text

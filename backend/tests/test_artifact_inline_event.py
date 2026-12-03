@@ -1,7 +1,7 @@
 """正文图表锚点触发 artifact_inline 事件。
 
 工具产出物先于正文到达并落库；正文流式写到 [[图:关键词]] 时，落库器按标题
-匹配产出物并发出内联帧，前端据此就地渲染。全程真库 + 真实暂存区，不 mock。
+匹配产出物并发出内联帧，前端据此就地渲染。
 """
 
 from __future__ import annotations
@@ -68,7 +68,7 @@ async def _persist_and_drain(
     frames: list[SseFrame],
     call_ids: list[str],
 ) -> tuple[AdkFramePersister, list[SseFrame]]:
-    """回放帧序列，返回 (落库器, 所有补充帧)。产出物走真实暂存区。"""
+    """回放帧序列，返回 (落库器, 所有补充帧)。产出物走暂存区。"""
 
     for call_id in call_ids:
         remember_pending(call_id, [_chart_payload(f"标题{call_id}")])
@@ -82,7 +82,7 @@ async def _persist_and_drain(
 
 
 async def _seed_session(db: AsyncSession, session_id: str, trace_id: str) -> None:
-    """建真实会话与观测回合行；新增行由 conftest 的 autouse fixture 统一清理。"""
+    """建会话与观测回合行；id 用随机前缀，历史数据累积下不冲突。"""
 
     db.add(
         ChatSession(

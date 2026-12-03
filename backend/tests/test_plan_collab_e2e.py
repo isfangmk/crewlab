@@ -1,7 +1,8 @@
-"""端到端：任务列表与多智能体协作走真 HTTP / 真 LLM / 真 PG / 真 Redis。
+"""端到端：任务列表与多智能体协作。
 
 前置：后端已用 scripts/service.ps1 启动，且配置了可用模型。
-只造专属 tag 的会话，结束即删除；不 mock、不打桩执行缝。
+只造专属随机 tag 的会话；不各自清理数据，靠唯一前缀精确查自己的数据，
+能在历史数据累积下反复跑。
 """
 
 from __future__ import annotations
@@ -95,8 +96,6 @@ async def test_plan_frames_and_db() -> None:
         assert by_key["a"]["result"] == "已确认"
         assert by_key["b"]["status"] == "running"
 
-        await client.delete(f"/api/v1/chat/sessions/{sid}")
-
 
 @pytest.mark.asyncio
 async def test_delegate_task_sub_sessions_and_recovery() -> None:
@@ -158,10 +157,6 @@ async def test_delegate_task_sub_sessions_and_recovery() -> None:
             assert any(m["role"] == "user" for m in msgs), cid
             assert any(m["role"] == "assistant" and m.get("content") for m in msgs), cid
 
-        await client.delete(f"/api/v1/chat/sessions/{sid}")
-        for cid in child_ids:
-            await client.delete(f"/api/v1/chat/sessions/{cid}")
-
 
 @pytest.mark.asyncio
 async def test_running_sub_session_attach_replays_frames() -> None:
@@ -173,7 +168,6 @@ async def test_running_sub_session_attach_replays_frames() -> None:
     env = load_env()
     base = f"http://{env.get('HOST', '127.0.0.1')}:{env.get('PORT', '18080')}"
     sid = ""
-    child_ids: list[str] = []
     async with httpx.AsyncClient(base_url=base, timeout=300.0) as client:
         if (await client.get("/healthz")).status_code != 200:
             pytest.skip("后端未就绪")
@@ -217,7 +211,6 @@ async def test_running_sub_session_attach_replays_frames() -> None:
                 running = [m for m in members if m["session_id"] and m["session_id"] != "pending"]
                 if running:
                     child_session_id = running[0]["session_id"]
-                    child_ids.append(child_session_id)
                     break
             await asyncio.sleep(0.5)
         assert child_session_id, "子会话未创建"
@@ -254,6 +247,3 @@ async def test_running_sub_session_attach_replays_frames() -> None:
         assert "done" in seen and "error" not in seen, seen
 
         await task
-        await client.delete(f"/api/v1/chat/sessions/{sid}")
-        for cid in child_ids:
-            await client.delete(f"/api/v1/chat/sessions/{cid}")

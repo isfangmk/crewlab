@@ -1,7 +1,7 @@
-"""回答引用来源：抽取口径（纯函数）与落库收口（真实库回放）。
+"""回答引用来源：抽取口径（纯函数）与落库收口。
 
 来源由落库器在 tool_end 累积、done 时写最后一条正文行；
-前端只读该字段，不跨消息猜数据关系。测试结束清理专属数据。
+前端只读该字段，不跨消息猜数据关系。
 """
 
 from __future__ import annotations
@@ -64,12 +64,14 @@ def test_extract_web_sources_and_dedup() -> None:
 
 @pytest.mark.asyncio
 async def test_sources_land_on_last_assistant_bubble() -> None:
-    """检索命中写在最后一条正文行；前面正文行无来源。真实 PG，测后清理。"""
+    """检索命中写在最后一条正文行；前面正文行无来源。"""
 
     engine = create_db_engine(get_settings().database_url)
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
-    sid = f"s_src_{uuid.uuid4().hex[:8]}"
-    trace_id = f"trace-src-{uuid.uuid4().hex[:8]}"
+    uniq = uuid.uuid4().hex[:8]
+    sid = f"s_src_{uniq}"
+    trace_id = f"trace-src-{uniq}"
+    m1, m2, c1 = f"m1-{uniq}", f"m2-{uniq}", f"c1-{uniq}"
     try:
         async with session_factory() as db:
             db.add(ChatSession(id=sid, title="来源测试", provider="deepseek", model="deepseek-flash", adk_user_id="user-1"))
@@ -78,14 +80,14 @@ async def test_sources_land_on_last_assistant_bubble() -> None:
         async with session_factory() as db:
             persister = AdkFramePersister(db, sid, trace_id=trace_id)
             for frame in [
-                SseFrame(event="assistant_delta", data={"message_id": "m1", "delta": "检索前", "partial": False}),
-                SseFrame(event="tool_start", data={"tool_call_id": "c1", "name": "query_knowledge", "status": "pending", "arguments": {"q": "校准"}}),
+                SseFrame(event="assistant_delta", data={"message_id": m1, "delta": "检索前", "partial": False}),
+                SseFrame(event="tool_start", data={"tool_call_id": c1, "name": "query_knowledge", "status": "pending", "arguments": {"q": "校准"}}),
                 SseFrame(event="tool_end", data={
-                    "tool_call_id": "c1", "name": "query_knowledge", "status": "success",
+                    "tool_call_id": c1, "name": "query_knowledge", "status": "success",
                     "duration_ms": 12, "error": "",
                     "result": {"items": [{"doc_id": "doc-1", "title": "雷达校准手册", "chunk_index": 0, "excerpt": "零点漂移检查"}], "total": 1},
                 }),
-                SseFrame(event="assistant_delta", data={"message_id": "m2", "delta": "按手册 [1] 操作", "partial": False}),
+                SseFrame(event="assistant_delta", data={"message_id": m2, "delta": "按手册 [1] 操作", "partial": False}),
                 SseFrame(event="done", data={}),
             ]:
                 await persister.persist(frame)
@@ -103,15 +105,4 @@ async def test_sources_land_on_last_assistant_bubble() -> None:
         wire = message_to_wire(messages[1])
         assert wire["sources"][0]["title"] == "雷达校准手册"
     finally:
-        async with session_factory() as db:
-            rows = (await db.execute(select(ChatMessage).where(ChatMessage.session_id == sid))).scalars().all()
-            for row in rows:
-                await db.delete(row)
-            session = await db.get(ChatSession, sid)
-            if session:
-                await db.delete(session)
-            turn = await db.get(ObservationTurn, trace_id)
-            if turn:
-                await db.delete(turn)
-            await db.commit()
         await engine.dispose()

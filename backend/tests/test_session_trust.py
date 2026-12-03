@@ -10,6 +10,7 @@ from google.adk.tools.tool_confirmation import ToolConfirmation
 
 from app.adk_runtime.tool_approval import (
     _PENDING_CONFIRMATION_ERROR,
+    _RULE_BLOCKED_ERROR,
     SESSION_TRUST_KEY,
     build_before_tool_callback,
 )
@@ -105,6 +106,27 @@ async def test_without_trust_gate_still_pauses() -> None:
     result = await callback(_FakeTool(), {}, ctx)
     assert result == {"error": _PENDING_CONFIRMATION_ERROR}
     assert len(requested) == 1
+
+
+@pytest.mark.asyncio
+async def test_approval_rule_beats_session_trust() -> None:
+    """审批规则优先于会话免审：require_approval/block 不被「不再询问」绕过。"""
+
+    need = build_before_tool_callback(
+        {"mcp__add-work__whoami"},
+        rule_actions={"mcp__add-work__whoami": "require_approval"},
+    )
+    ctx, requested = _fake_tool_context(None, state={SESSION_TRUST_KEY: "all"})
+    assert await need(_FakeTool(), {}, ctx) == {"error": _PENDING_CONFIRMATION_ERROR}
+    assert len(requested) == 1
+
+    blocked = build_before_tool_callback(
+        {"mcp__add-work__whoami"},
+        rule_actions={"mcp__add-work__whoami": "block"},
+    )
+    ctx2, requested2 = _fake_tool_context(None, state={SESSION_TRUST_KEY: "all"})
+    assert await blocked(_FakeTool(), {}, ctx2) == {"error": _RULE_BLOCKED_ERROR}
+    assert requested2 == []
 
 
 @pytest.mark.asyncio

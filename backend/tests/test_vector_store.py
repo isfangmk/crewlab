@@ -1,4 +1,4 @@
-"""向量存储抽象层：工厂分支（真实配置加载，无 mock）。"""
+"""向量存储抽象层：工厂分支。"""
 
 from __future__ import annotations
 
@@ -6,11 +6,20 @@ import pytest
 
 from app.config import get_settings
 from app.vector_store import (
+    KNOWLEDGE_NAMESPACE,
+    MCP_TOOL_NAMESPACE,
+    MEMORY_NAMESPACE,
     VectorStoreUnavailable,
     build_vector_store,
     raise_vector_store_unavailable,
 )
 from app.vector_store.pgvector_backend import from_pg_vector, to_pg_vector
+
+
+def test_reserved_namespaces_are_distinct() -> None:
+    """知识库/工具/记忆三类向量 namespace 必须互不重叠，避免互相污染。"""
+
+    assert len({KNOWLEDGE_NAMESPACE, MCP_TOOL_NAMESPACE, MEMORY_NAMESPACE}) == 3
 
 
 def test_to_pg_vector_literal() -> None:
@@ -30,7 +39,7 @@ def test_from_pg_vector() -> None:
 
 
 def test_build_vector_store_branches(monkeypatch) -> None:
-    """真实配置加载下验证各分支：auto 推导 / none / 非法值 / 协议守卫。
+    """验证各分支：auto 推导 / none / 非法值 / 协议守卫。
 
     get_settings 是 lru_cache：每次改环境变量后都必须 cache_clear，
     否则读到的还是上一分支的缓存配置。
