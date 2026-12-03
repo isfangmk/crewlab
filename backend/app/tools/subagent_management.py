@@ -157,6 +157,8 @@ async def stop_subagent(
                 if fresh is not None:
                     fresh.status = "stopped"
                     fresh.stop_reason = "model"
+                    # 停止即丢弃待执行的补充指令：已停止的成员不能被重新拉起。
+                    fresh.pending_instruction = None
                     await db.commit()
             stopped.append({"role": row.role, "session_id": "", "result": "pending"})
             continue
@@ -166,6 +168,7 @@ async def stop_subagent(
             if fresh is not None:
                 fresh.status = "stopped"
                 fresh.stop_reason = "model"
+                fresh.pending_instruction = None
                 await db.commit()
         stopped.append(
             {"role": row.role, "session_id": child_sid, "result": "stopped" if outcome.get("stopped") else "no_active_turn"}

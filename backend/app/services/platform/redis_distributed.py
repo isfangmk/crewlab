@@ -212,6 +212,19 @@ def get_flag(name: str) -> bool:
     return _local_flags.get(_local_flag_key(name), False)
 
 
+async def claim_flag(name: str, *, ttl: int = _FLAG_TTL) -> bool:
+    """原子领取一次性标记：抢到返回 True，已被领取返回 False。
+
+    用 SET NX：多 worker 同时调用只有一个成功。用于「同一批次只汇总一次」
+    这类一次性动作的跨 worker 去重（进程内集合在多 worker 下无效）。
+    """
+
+    redis = get_redis()
+    key = _flag_key(name)
+    claimed = await redis.set(key, "1", ex=ttl, nx=True)
+    return bool(claimed)
+
+
 async def sync_flag(name: str) -> bool:
     """异步权威读：从 Redis 刷新本地镜像后返回（控制路径用）。"""
 

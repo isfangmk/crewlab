@@ -32,6 +32,9 @@ logger = logging.getLogger(__name__)
 
 _VALID_MODES = frozenset({"parallel", "serial"})
 
+# 交付物最短字数：短于此视为过程说明而非交付物（见 _final_answer_from_done）。
+_DELIVERABLE_MIN_CHARS = 200
+
 # 统筹类内置工具：只属于主助理（拆解、派发、记录推进、管生命周期）。
 # 子代理拿到它们就会自我定位成统筹者，衍生递归委派与任务列表互相覆盖。
 _COORDINATION_TOOLS = frozenset(
@@ -223,19 +226,33 @@ async def _current_members(parent_session_id: str) -> list[dict[str, Any]]:
 
 
 async def _final_answer_from_done(data: dict[str, Any]) -> str:
-    """从 done 帧的权威消息快照取最后一条非空 assistant 正文，作为成员结论。"""
+    """从 done 帧的权威消息快照取成员交付物。
+
+    取最后一条**成篇**的 assistant 正文，而不是字面最后一条：子代理在过程中
+    会发短说明（"修正后重新实测"），那是过程不是交付物，采纳它会让汇总拿到
+    一句没有内容的话。过短的说明跳过，继续往前找完整交付物。
+    """
+
     messages = data.get("messages")
     if not isinstance(messages, list):
         return ""
+    fallback = ""
     for message in reversed(messages):
         if not isinstance(message, dict):
             continue
         if message.get("role") != "assistant" or message.get("kind") not in (None, "message"):
             continue
         content = message.get("content")
-        if isinstance(content, str) and content.strip():
-            return content.strip()
-    return ""
+        if not isinstance(content, str):
+            continue
+        text = content.strip()
+        if not text:
+            continue
+        if len(text) >= _DELIVERABLE_MIN_CHARS:
+            return text
+        if not fallback:
+            fallback = text
+    return fallback
 
 
 async def _append_result(row_id: int, text: str) -> None:
@@ -368,8 +385,9 @@ async def _set_member_final(
             return
         if member_session_id is not None:
             row.member_session_id = member_session_id
-        # stopped/superseded 是粘性终态：子回合随后收口的 done/error 不得覆盖停止语义。
-        if row.status in ("stopped", "superseded") and status in ("done", "failed"):
+        # stopped/superseded 是粘性终态：子回合随后收口的 done/error/running
+        # 都不得覆盖停止语义（补充指令回合会写 running，同样不能改回）。
+        if row.status in ("stopped", "superseded"):
             await db.commit()
             return
         row.status = status
@@ -598,13 +616,12 @@ async def _run_member_async(
             logger.exception("协作汇总触发失败 parent=%s role=%s", parent_session_id, role)
 
 
-async def _maybe_trigger_summary(parent_session_id: str) -> None:
-    """同批成员全部终态后，驱动主会话的汇总新回合（对齐 ZCode completion notification）。
+async def _pending_summary_batches(parent_session_id: str) -> list[str]:
+    """已全部终态、但还没汇总过的批次 id（按派发先后）。
 
-    主会话空闲：直接 begin_streamed_turn 起汇总回合；
-    主会话忙（用户又发了消息）：入队排队，当前回合结束后依次消费，不踩踏并发。
+    不能只看最后一批：用户可能在第一批还在跑时就派了第二批，第一批先完成时
+    若被当作「旧批次」跳过，它的交付物就永远送不到主助理。
     """
-    from app.services.chat import chat_stream_orchestrator, turn_input_queue
 
     async with SessionLocal() as db:
         rows = (
@@ -614,20 +631,52 @@ async def _maybe_trigger_summary(parent_session_id: str) -> None:
                 .order_by(CollaborationMember.created_at, CollaborationMember.id)
             )
         ).scalars().all()
-        if not rows:
-            return
-        # 只处理最近一个 dispatch_id 批次（旧批次已终态，不重复触发）。
-        dispatch_id = rows[-1].dispatch_id
-        batch = [row for row in rows if row.dispatch_id == dispatch_id]
+    batches: dict[str, list[CollaborationMember]] = {}
+    for row in rows:
+        batches.setdefault(row.dispatch_id, []).append(row)
+    pending: list[str] = []
+    for dispatch_id, batch in batches.items():
+        if not batch or any(row.status not in _TERMINAL_STATUSES for row in batch):
+            continue
+        pending.append(dispatch_id)
+    return pending
+
+
+async def _maybe_trigger_summary(parent_session_id: str) -> None:
+    """已终态的批次逐个驱动主会话的汇总新回合（对齐 ZCode completion notification）。
+
+    主会话空闲：直接 begin_streamed_turn 起汇总回合；
+    主会话忙（用户又发了消息）：入队排队，当前回合结束后依次消费，不踩踏并发。
+    """
+    from app.services.chat import chat_stream_orchestrator, turn_input_queue
+
+    for dispatch_id in await _pending_summary_batches(parent_session_id):
+        await _trigger_one_summary(parent_session_id, dispatch_id)
+
+
+async def _trigger_one_summary(parent_session_id: str, dispatch_id: str) -> None:
+    """为单个批次起汇总回合。已汇总过的批次直接返回（跨 worker 靠 Redis 原子领取）。"""
+
+    from app.services.chat import chat_stream_orchestrator, turn_input_queue
+    from app.services.platform import redis_distributed
+
+    # 跨 worker 原子领取：Redis SETNX 语义保证同一批次只被一个 worker 汇总。
+    if not await redis_distributed.claim_flag(f"collab-summary:{dispatch_id}"):
+        logger.info("协作汇总已被其他 worker 领取 parent=%s dispatch=%s", parent_session_id, dispatch_id)
+        return
+
+    async with SessionLocal() as db:
+        rows = (
+            await db.execute(
+                select(CollaborationMember)
+                .where(CollaborationMember.parent_session_id == parent_session_id)
+                .where(CollaborationMember.dispatch_id == dispatch_id)
+                .order_by(CollaborationMember.created_at, CollaborationMember.id)
+            )
+        ).scalars().all()
+        batch = list(rows)
         if not batch or any(row.status not in _TERMINAL_STATUSES for row in batch):
             return
-        # 进程内去重：同一 dispatch 只触发一次（跨 worker 由队列 FIFO + 批次去重兜底）。
-        if dispatch_id in _SUMMARIZED_DISPATCHES:
-            return
-        if len(_SUMMARIZED_DISPATCHES) > 1000:
-            # 成员终态后不会再回调本函数，清空不会让旧批次重复触发。
-            _SUMMARIZED_DISPATCHES.clear()
-        _SUMMARIZED_DISPATCHES.add(dispatch_id)
         task_hint = next((row.task for row in batch if row.task), "")
         # 各路交付物按 ZCode 的报告结构原样带上：结论/发现/已验证/未覆盖四段，
         # 主助理据此交叉核对，并保住 verified 与 notCovered 的区分。
@@ -701,10 +750,6 @@ async def _maybe_trigger_summary(parent_session_id: str) -> None:
         dispatch_id,
         len(batch),
     )
-
-
-# 进程内去重：同一 dispatch 只触发一次汇总。
-_SUMMARIZED_DISPATCHES: set[str] = set()
 
 
 async def delegate_task(

@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 from typing import Any
@@ -15,12 +14,11 @@ from sqlalchemy import select
 
 from app.db import SessionLocal
 from app.models.collaboration import PlanItem
+from app.services.platform.redis_distributed import RedisLock
 
 logger = logging.getLogger(__name__)
 
 _VALID_STATUS = frozenset({"todo", "running", "done", "failed"})
-# 会话级锁：同一会话的多个工具调用串行写，避免并发重建/标记交错。
-_locks: dict[str, asyncio.Lock] = {}
 
 
 def _session_id(tool_context: Any) -> str:
@@ -28,12 +26,14 @@ def _session_id(tool_context: Any) -> str:
     return str(getattr(session, "id", "") or "")
 
 
-def _lock(session_id: str) -> asyncio.Lock:
-    lock = _locks.get(session_id)
-    if lock is None:
-        lock = asyncio.Lock()
-        _locks[session_id] = lock
-    return lock
+def _lock(session_id: str) -> RedisLock:
+    """会话级写锁：同一会话的多个工具调用串行写，避免并发重建/标记交错。
+
+    用 Redis 分布式锁而非进程内字典：服务是多 worker 的，进程内锁在别的 worker
+    上无效——同一会话在两个 worker 并发重建计划仍会交错写坏。
+    """
+
+    return RedisLock(f"plan:{session_id}")
 
 
 def _wire(item: PlanItem) -> dict[str, Any]:

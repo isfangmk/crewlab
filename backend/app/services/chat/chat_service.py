@@ -1291,13 +1291,25 @@ async def update_session_agent(
 
 
 async def delete_session(db: AsyncSession, session_id: str) -> None:
-    """硬删除会话：消息 CASCADE，审批显式清，并丢掉 ADK 内存会话。"""
+    """硬删除会话：消息 CASCADE，审批显式清，并丢掉 ADK 内存会话。
+
+    子代理会话一并停掉并删除：成员行随父会话 CASCADE 消失，但子会话是独立
+    行，不删会变成用户可见的孤儿（「子代理 · 角色」留在会话列表里），
+    且后台回合还在跑，白烧 token。
+    """
 
     session = await get_session(db, session_id)
     adk_user_id = session.adk_user_id
+    # 先停子代理：回合停掉才不会再写子会话的消息。
+    child_ids = await _stop_and_collect_child_sessions(db, session_id)
     await db.execute(delete(Approval).where(Approval.session_id == session_id))
     await db.delete(session)
     await db.commit()
+    for child_id in child_ids:
+        try:
+            await delete_session(db, child_id)
+        except Exception:  # noqa: BLE001 - 子会话删除失败不能挡住父会话删除
+            logger.exception("删除子代理会话失败 child_session_id=%s", child_id)
     adk = get_adk_session_service()
     existing = await adk.get_session(
         app_name=APP_NAME, user_id=adk_user_id, session_id=session_id
@@ -1306,7 +1318,34 @@ async def delete_session(db: AsyncSession, session_id: str) -> None:
         await adk.delete_session(
             app_name=APP_NAME, user_id=adk_user_id, session_id=session_id
         )
-    logger.info("删除会话 session_id=%s", session_id)
+    logger.info("删除会话 session_id=%s children=%s", session_id, len(child_ids))
+
+
+async def _stop_and_collect_child_sessions(db: AsyncSession, session_id: str) -> list[str]:
+    """停掉该会话派出的子代理回合，返回子会话 id 列表。
+
+    成员行会随父会话 CASCADE 删除，所以必须先把子会话 id 取出来。
+    """
+
+    from sqlalchemy import select
+
+    from app.models.collaboration import CollaborationMember
+
+    rows = (
+        await db.execute(
+            select(CollaborationMember.member_session_id).where(
+                CollaborationMember.parent_session_id == session_id,
+                CollaborationMember.member_session_id.isnot(None),
+            )
+        )
+    ).scalars().all()
+    child_ids = [str(row) for row in rows if row]
+    for child_id in child_ids:
+        try:
+            await stop_session(child_id)
+        except Exception:  # noqa: BLE001 - 停止失败不挡住删除
+            logger.exception("停止子代理会话失败 child_session_id=%s", child_id)
+    return child_ids
 
 
 async def batch_delete_sessions(
