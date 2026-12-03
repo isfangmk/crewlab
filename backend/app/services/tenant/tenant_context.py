@@ -2,7 +2,7 @@
 
 后台任务运行在独立 Task，读不到 HTTP 请求写入的 ContextVar。
 两类任务：
-1. 定点任务（eval_runner / workflow_runner / resume）：由 API 启动时把 tenant_id
+1. 定点任务（workflow_runner / resume）：由 API 启动时把 tenant_id
    显式作为参数传入，内部用 `with tenant_session(tenant_id)` 建立会话。
 2. 全局循环（trigger_scheduler / mcp_health / vault_sync）：遍历所有租户，
    每个租户用 `with tenant_session(t.id)` 处理一轮。

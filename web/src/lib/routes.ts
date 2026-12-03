@@ -1,5 +1,5 @@
 // 命令面板（⌘P）路由目录：分组与侧栏 IA 一致，只收录已上线路由。
-// 侧栏里的规划中占位（Playground、评测、IM 渠道等）不进命令面板。
+// 侧栏里的规划中占位（Playground、IM 渠道等）不进命令面板。
 import { tr as trInline } from '@/i18n/locale';
 
 export type AppRouteGroup = '主页' | '对话' | '助理' | '能力' | '知识库' | '工作流' | '治理' | '设置';
@@ -39,7 +39,7 @@ const ROUTE_DEFS: RouteDef[] = [
   { path: '/workflows?tab=runs', zh: '运行记录', en: 'Run history', keywords: ['runs', 'history', 'yunxing', 'jilu'], group: '工作流' },
   { path: '/triggers', zh: '触发器', en: 'Triggers', keywords: ['triggers', 'cron', 'webhook', 'chufaqi'], group: '工作流' },
 
-  // 治理：审批闸门与安全；后续可挂评测（不放助理菜单）
+  // 治理：审批闸门与安全（不放助理菜单）
   { path: '/approvals', zh: '审批', en: 'Approvals', keywords: ['approvals', 'shenpi', 'confirm'], group: '治理' },
   { path: '/approval-rules', zh: '审批规则', en: 'Approval rules', keywords: ['rules', 'approval', 'guize', 'shenpi'], group: '治理' },
   { path: '/audit', zh: '审计日志', en: 'Audit logs', keywords: ['audit', 'logs', 'shenji'], group: '治理' },
@@ -47,7 +47,6 @@ const ROUTE_DEFS: RouteDef[] = [
   { path: '/usage', zh: '用量与成本', en: 'Usage & cost', keywords: ['usage', 'cost', 'tokens', 'yongliang', 'chengben'], group: '治理' },
   { path: '/runtime-coverage', zh: '运行时覆盖率', en: 'Runtime coverage', keywords: ['coverage', 'slipcover', 'runtime', 'fugailv', 'yunxing'], group: '治理' },
   { path: '/publish', zh: '发布管理', en: 'Publishing', keywords: ['publish', 'openai', 'api', 'key', 'fabu'], group: '治理' },
-  { path: '/evals', zh: '评测', en: 'Evals', keywords: ['evals', 'eval', 'regression', 'test', 'pingce'], group: '治理' },
   { path: '/users', zh: '用户与权限', en: 'Users & roles', keywords: ['users', 'roles', 'permissions', 'yonghu'], group: '治理' },
 
   { path: '/settings/llm', zh: '设置 / 模型', en: 'Settings / LLM', keywords: ['llm', 'model', 'moxing'], group: '设置' },

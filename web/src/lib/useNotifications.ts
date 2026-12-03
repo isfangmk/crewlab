@@ -3,7 +3,7 @@
 // 把后端通知翻译成既有 window 事件（chatLiveBus），各页面复用原有处理逻辑：
 //   chat_refetch → requestChatRefetch
 //   turn_started → emitChatLive(turn_started)，已打开该会话的标签立即 attach 续流
-//   knowledge_sync_done / eval_run_done → 对应页面的 refetch 事件
+//   knowledge_sync_done → 对应页面的 refetch 事件
 //
 // 连接本身只建一条，与本页路由无关；uid 由后端从登录态解析，客户端无法伪造。
 
@@ -14,7 +14,6 @@ import { useAuth } from '@/store/auth';
 import { emitChatLive, requestChatRefetch } from '@/lib/chatLiveBus';
 
 export const KNOWLEDGE_SYNC_EVENT = 'ongrid:knowledge-sync-done';
-export const EVAL_RUN_EVENT = 'ongrid:eval-run-done';
 /** 新审批单待办：payload { approval_id, session_id }，侧栏 badge 与审批页据此刷新。 */
 export const APPROVAL_CREATED_EVENT = 'ongrid:approval-created';
 /** 审批已决：侧栏 badge 据此重拉（待办 -1）。 */
@@ -58,9 +57,6 @@ export function useNotifications(): void {
           break;
         case 'knowledge_sync_done':
           window.dispatchEvent(new Event(KNOWLEDGE_SYNC_EVENT));
-          break;
-        case 'eval_run_done':
-          window.dispatchEvent(new Event(EVAL_RUN_EVENT));
           break;
         case 'queue_changed':
           window.dispatchEvent(new CustomEvent(CHAT_QUEUE_CHANGED_EVENT, { detail: payload }));

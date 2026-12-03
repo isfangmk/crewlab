@@ -36,7 +36,7 @@ async def stream_preview(
 ) -> AsyncIterator[SseFrame]:
     """跑一轮试跑对话，产出与正式会话同构的 SSE 帧。"""
 
-    # 模型解析口径与评测目标一致：助理模型优先，其次显式 provider+model，最后全局默认
+    # 模型解析口径：助理模型优先，其次显式 provider+model，最后全局默认
     from app.services.platform.llm_config import (
         get_default_selection,
         list_enabled_providers,

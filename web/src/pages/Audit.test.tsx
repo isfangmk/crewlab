@@ -220,8 +220,8 @@ describe('AuditPage', () => {
               id: 13,
               actor_user_id: 1,
               actor_email: 'admin@local',
-              action: 'eval.gate',
-              resource_type: 'eval_run',
+              action: 'workflow.node_run',
+              resource_type: 'workflow_run',
               resource_id: 'run-1',
               detail: {},
               request_id: 'r-13',
@@ -251,8 +251,8 @@ describe('AuditPage', () => {
             },
           ],
           total: 5,
-          actions: ['session.create', 'memory.delete', 'eval.gate', 'workflow.run_approve', 'llm.test'],
-          resource_types: ['chat_session', 'memory', 'eval_run', 'workflow_run', 'llm_provider'],
+          actions: ['session.create', 'memory.delete', 'workflow.node_run', 'llm.test'],
+          resource_types: ['chat_session', 'memory', 'workflow_run', 'llm_provider'],
         }),
       ),
     );
@@ -264,11 +264,10 @@ describe('AuditPage', () => {
 
     expect(await screen.findByText('创建会话')).toBeInTheDocument();
     expect(screen.getByText('删除记忆')).toBeInTheDocument();
-    expect(screen.getByText('评测门禁判定')).toBeInTheDocument();
-    expect(screen.getByText('工作流运行·通过')).toBeInTheDocument();
+    expect(screen.getByText('试跑工作流节点')).toBeInTheDocument();
     expect(screen.getByText('测试模型连接')).toBeInTheDocument();
     // 资源列同样中文化
-    expect(screen.getByText('评测运行')).toBeInTheDocument();
+    expect(screen.getAllByText('工作流运行').length).toBeGreaterThanOrEqual(1);
   });
 
   it('租户管理动作与资源全部中文化', async () => {

@@ -1,10 +1,10 @@
-// 分享链接管理：统一会话分享与评测分享的列表与撤销。
+// 分享链接管理：会话分享的列表与撤销。
 // 安全口径：库里只存 token 哈希，原链接无法回显——要链接就
 // 用创建端点再生成一条新分享（旧链接可单独撤销）。
 
 import { ApiError, request } from './client';
 
-export type ShareKind = 'session' | 'eval';
+export type ShareKind = 'session';
 
 export type ShareItem = {
   id: number;

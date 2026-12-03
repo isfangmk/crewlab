@@ -4,9 +4,9 @@
 立即返回 turn_id；真正的 LLM 回合在后台跑，逐帧 publish 到 chat_stream_bus。
 所有订阅者（含发起标签页）统一从 GET /events 读流，实现多标签页补发+续推。
 
-为什么另起编排而不改 stream_session_message：后者有 5 个调用方（publish/eval/
-trigger/edit-resend），都依赖它的"请求作用域内产出完整流"语义；保持它纯生成器
-不变，只在浏览器路径加一层，兼容所有既有调用方。
+为什么另起编排而不改 stream_session_message：后者有 3 个调用方（publish/
+trigger/本模块的浏览器路径），都依赖它的"请求作用域内产出完整流"语义；保持它纯
+生成器不变，只在浏览器路径加一层，兼容所有既有调用方。
 """
 
 from __future__ import annotations

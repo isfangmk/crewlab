@@ -39,9 +39,9 @@ const rows = [
   },
   {
     id: 2,
-    kind: 'eval',
-    target_id: 'run-1',
-    title: '回归数据集',
+    kind: 'session',
+    target_id: 's-2',
+    title: '运维交接会话',
     created_by: 1,
     creator: 'admin@local',
     created_at: '2026-11-10T10:00:00+00:00',
@@ -73,7 +73,7 @@ describe('ExportShare 管理页', () => {
     );
     renderPage();
     expect(await screen.findByText('告警排查会话')).toBeInTheDocument();
-    expect(screen.getByText('回归数据集')).toBeInTheDocument();
+    expect(screen.getByText('运维交接会话')).toBeInTheDocument();
     // 「有效/已过期」同时出现在筛选胶囊与状态胶囊里
     expect(screen.getAllByText('有效').length).toBeGreaterThanOrEqual(2);
     expect(screen.getAllByText('已过期').length).toBeGreaterThanOrEqual(2);
@@ -90,9 +90,6 @@ describe('ExportShare 管理页', () => {
     );
     renderPage();
     await screen.findByText('告警排查会话');
-
-    await userEvent.click(screen.getByRole('button', { name: '评测' }));
-    await waitFor(() => expect(captured.at(-1)?.kind).toBe('eval'));
 
     await userEvent.click(screen.getByRole('button', { name: '已过期' }));
     await waitFor(() => expect(captured.at(-1)?.status).toBe('expired'));
@@ -133,7 +130,6 @@ describe('ExportShare 管理页', () => {
     server.use(
       http.get('/api/v1/shares', () => HttpResponse.json({ items: rows, total: 2 })),
       http.get('/api/v1/chat/sessions', () => HttpResponse.json({ items: [], total: 0 })),
-      http.get('/api/v1/evals/datasets', () => HttpResponse.json({ items: [], total: 0 })),
       http.post('/api/v1/chat/sessions/s-1/share', async ({ request }) => {
         posts.push(await request.json());
         return HttpResponse.json({

@@ -118,9 +118,9 @@ flowchart LR
   WIN --> PAGE["各页面精确刷新"]
 ```
 
-- 发射点：chat_refetch（落库）、turn_started（新回合登记，供其它标签 attach）、approval_decided / approval_created（审批）、knowledge_sync_done（知识同步）、eval_run_done（评测）、queue_changed（队列变更）。
+- 发射点：chat_refetch（落库）、turn_started（新回合登记，供其它标签 attach）、approval_decided / approval_created（审批）、knowledge_sync_done（知识同步）、collaboration_updated（子代理状态变更）、queue_changed（队列变更）。
 - uid 从 `user.id` 解析；`Last-Event-ID` 请求头做续传。
-- 前端页面轮询降级为兜底：ChatThread 30s、KnowledgeSources 5s + 事件、EvalDataset 事件 + 5s、ApprovalDetail 精确监听 + 30s。
+- 前端页面轮询降级为兜底：ChatThread 30s、KnowledgeSources 5s + 事件、ApprovalDetail 精确监听 + 30s。
 
 **NotificationKind 全表（7 种，发射点 → 前端消费）**：
 
@@ -131,7 +131,7 @@ flowchart LR
 | approval_decided | approval_service | chatLiveBus approval_decided |
 | approval_created | approval_service | window APPROVAL_CREATED_EVENT（侧栏 badge） |
 | knowledge_sync_done | knowledge_sync | window KNOWLEDGE_SYNC_EVENT |
-| eval_run_done | eval_runner | window EVAL_RUN_EVENT |
+| collaboration_updated | delegate（主回合已结束，子代理后台推进） | chatLiveBus collaboration_updated → 协作胶囊/子代理面板刷新 |
 | queue_changed | queue 端点（入队/修改/插话/删除）+ 出队消费 | window CHAT_QUEUE_CHANGED_EVENT → ChatThread 按 session_id 过滤后重拉队列（payload 带 `action`/`total`，插话项 `interrupt` 由 GET /queue 返回） |
 
 > **区分两套事件机制**：NotificationKind 是跨标签页的「刷新信号」（上表，走 `notify:{uid}` Stream + `/events`）；SSE 帧事件（assistant_delta / tool_start / tool_end / approval_pending / node_started 等）是单次运行的数据流，走对话帧总线或工作流事件 Stream。前者只带信号、前端重拉权威数据；后者带实际数据增量。

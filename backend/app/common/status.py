@@ -2,5 +2,5 @@
 
 from __future__ import annotations
 
-# 运行实例的运行中状态：workflow / eval / observation 共用。
+# 运行实例的运行中状态：workflow / observation 共用。
 RUN_RUNNING = "running"

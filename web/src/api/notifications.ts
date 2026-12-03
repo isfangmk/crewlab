@@ -1,7 +1,7 @@
 // 全局通知流：每个标签页一个 SSE 连接，收后端状态变更信号。
 //
 // 替代原来各页面各自 5 秒轮询：后端在消息落库/审批决定/
-// 外部源同步完成/评测跑完时发通知，这里收到后 emit 到现有 window 总线，
+// 外部源同步完成时发通知，这里收到后 emit 到现有 window 总线，
 // 各页面复用既有的 onChatRefetch / onLive 处理逻辑，无需各自轮询。
 //
 // 不用 EventSource（带不上 Authorization），沿用 fetch + readSseFrames。
@@ -16,7 +16,6 @@ export type NotificationKind =
   | 'approval_decided'
   | 'approval_created'
   | 'knowledge_sync_done'
-  | 'eval_run_done'
   | 'queue_changed'
   | 'collaboration_updated';
 

@@ -41,7 +41,6 @@ _EXCLUDE_OID_TOKENS = (
     "test_llm",        # LLM 连通性测试
     "validate_and_save",  # 探测远程模型（网络）
     "validate_workflow",  # 工作流校验（可能跑图）
-    "start_run",       # 启动 eval run（真调 LLM）
     "fire_trigger",    # 触发器真正触发
     "fire_webhook",    # webhook 触发
     "resume_run",      # 恢复工作流运行

@@ -1,8 +1,8 @@
 """分享链接管理：列表筛选/分页/可见性、撤销即失效、会话 JSON 导出。
 
-不依赖可用模型：会话、评测运行与分享令牌都直接插库（沿用
-test_chat_session_mgmt 的插桩口径）；撤销链路用 API 创建的真实 token
-验证「撤销后 resolve 立即 404」。用例自带专属 tag，finally 全清理。
+不依赖可用模型：会话与分享令牌都直接插库（沿用 test_chat_session_mgmt 的
+插桩口径）；撤销链路用 API 创建的真实 token 验证「撤销后 resolve 立即 404」。
+用例自带专属 tag，finally 全清理。
 """
 
 from __future__ import annotations
@@ -18,8 +18,6 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.config import get_settings
 from app.db import create_db_engine
 from app.models.chat import ChatSession
-from app.models.eval import EvalDataset, EvalRun
-from app.models.eval_share import EvalShareToken
 from app.models.share import ShareToken
 from tests.conftest import login_access_token
 
@@ -36,8 +34,6 @@ async def test_share_list_filters_visibility_and_revoke(env: dict[str, str], api
 
     tag = f"sa-{uuid.uuid4().hex[:8]}"
     now = datetime.now(timezone.utc)
-    dataset_ids: list[int] = []
-    run_uids: list[str] = []
     user_ids: list[int] = []
 
     async with httpx.AsyncClient(base_url=api_base, timeout=60.0) as client:
@@ -62,7 +58,7 @@ async def test_share_list_filters_visibility_and_revoke(env: dict[str, str], api
             "Authorization": f"Bearer {await _login(client, viewer_email, f'Pw-{tag}-x')}"
         }
 
-        # 插桩：2 个会话 + 1 个评测运行；分享令牌覆盖 自己/他人/过期/历史空创建人
+        # 插桩：2 个会话；分享令牌覆盖 自己/他人/过期
         engine = create_db_engine(get_settings().database_url)
         try:
             async with async_sessionmaker(engine, expire_on_commit=False)() as db:
@@ -86,25 +82,6 @@ async def test_share_list_filters_visibility_and_revoke(env: dict[str, str], api
                         ),
                     ]
                 )
-                db.add(EvalDataset(name=f"ds-{tag}", description="分享管理"))
-                await db.flush()
-                dataset_id = (
-                    await db.scalar(select(EvalDataset).where(EvalDataset.name == f"ds-{tag}"))
-                ).id
-                dataset_ids.append(dataset_id)
-                run_uid = f"{tag}-run"[:32]
-                run_uids.append(run_uid)
-                db.add(
-                    EvalRun(
-                        run_uid=run_uid,
-                        dataset_id=dataset_id,
-                        dataset_name=f"ds-{tag}",
-                        agent_id="default",
-                        provider="deepseek",
-                        model="deepseek-flash",
-                        status="completed",
-                    )
-                )
                 db.add_all(
                     [
                         # dev 自己：一条有效、一条过期
@@ -127,19 +104,6 @@ async def test_share_list_filters_visibility_and_revoke(env: dict[str, str], api
                             created_by=admin_id,
                             expires_at=now + timedelta(days=1),
                         ),
-                        # 评测分享：dev 自己一条 + 历史空创建人一条
-                        EvalShareToken(
-                            run_uid=run_uid,
-                            token_hash=f"hash-{tag}-eval-dev",
-                            created_by=dev_id,
-                            expires_at=now + timedelta(days=1),
-                        ),
-                        EvalShareToken(
-                            run_uid=run_uid,
-                            token_hash=f"hash-{tag}-eval-null",
-                            created_by=None,
-                            expires_at=now + timedelta(days=1),
-                        ),
                     ]
                 )
                 await db.commit()
@@ -150,30 +114,30 @@ async def test_share_list_filters_visibility_and_revoke(env: dict[str, str], api
         resp = await client.get(f"/api/v1/shares?q={tag}", headers=admin_headers)
         assert resp.status_code == 200, resp.text
         body = resp.json()
-        assert body["total"] == 5
-        assert len(body["items"]) == 5
+        assert body["total"] == 3
+        assert len(body["items"]) == 3
         page = await client.get(f"/api/v1/shares?q={tag}&limit=2&offset=0", headers=admin_headers)
-        assert page.json()["total"] == 5
+        assert page.json()["total"] == 3
         assert len(page.json()["items"]) == 2
         assert all("creator" in item and "expired" in item for item in body["items"])
 
-        # dev 只见自己创建的 3 条；viewer 一条没有（非 admin 排除空创建人行）
+        # dev 只见自己创建的 2 条；viewer 一条没有
         dev_view = (await client.get(f"/api/v1/shares?q={tag}", headers=dev_headers)).json()
-        assert dev_view["total"] == 3
+        assert dev_view["total"] == 2
         assert all(item["created_by"] == dev_id for item in dev_view["items"])
         viewer_view = (await client.get(f"/api/v1/shares?q={tag}", headers=viewer_headers)).json()
         assert viewer_view["total"] == 0
 
         # kind / 状态 / 标题筛选
-        only_eval = (
-            await client.get(f"/api/v1/shares?q={tag}&kind=eval", headers=admin_headers)
+        only_session = (
+            await client.get(f"/api/v1/shares?q={tag}&kind=session", headers=admin_headers)
         ).json()
-        assert only_eval["total"] == 2
-        assert all(item["kind"] == "eval" for item in only_eval["items"])
+        assert only_session["total"] == 3
+        assert all(item["kind"] == "session" for item in only_session["items"])
         only_active = (
             await client.get(f"/api/v1/shares?q={tag}&status=active", headers=admin_headers)
         ).json()
-        assert only_active["total"] == 4
+        assert only_active["total"] == 2
         only_expired = (
             await client.get(f"/api/v1/shares?q={tag}&status=expired", headers=admin_headers)
         ).json()
@@ -220,15 +184,6 @@ async def test_share_list_filters_visibility_and_revoke(env: dict[str, str], api
         assert revoked.status_code == 200, revoked.text
         assert (await client.get(f"/api/v1/chat/shares/{raw_token}")).status_code == 404
 
-        # 评测分享撤销（admin 对空创建人历史行可撤）
-        eval_rows = (
-            await client.get(f"/api/v1/shares?q={tag}&kind=eval", headers=admin_headers)
-        ).json()
-        null_row = next(i for i in eval_rows["items"] if i["created_by"] is None)
-        admin_revoke = await client.delete(
-            f"/api/v1/shares/eval/{null_row['id']}", headers=admin_headers
-        )
-        assert admin_revoke.status_code == 200
         bad_kind = await client.delete("/api/v1/shares/bogus/1", headers=admin_headers)
         assert bad_kind.status_code == 400
 

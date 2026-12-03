@@ -14,16 +14,6 @@ from app.models.base import Base
 from app.models.channel import PublishedChannel
 from app.models.chat import ChatMessage, ChatSession
 from app.models.collaboration import CollaborationMember, PlanItem
-from app.models.eval import (
-    EvalAnnotation,
-    EvalCase,
-    EvalCaseResult,
-    EvalDataset,
-    EvalJudgeConfig,
-    EvalJudgeScore,
-    EvalRun,
-)
-from app.models.eval_share import EvalShareToken
 from app.models.knowledge import KnowledgeChunk, KnowledgeDoc
 from app.models.knowledge_source import KnowledgeSource
 from app.models.llm import AppSetting, LlmProvider
@@ -66,14 +56,6 @@ __all__ = [
     "AuditLog",
     "ShareToken",
     "PublishedChannel",
-    "EvalDataset",
-    "EvalCase",
-    "EvalRun",
-    "EvalCaseResult",
-    "EvalJudgeConfig",
-    "EvalJudgeScore",
-    "EvalAnnotation",
-    "EvalShareToken",
     "ObservationTurn",
     "ObservationToolCall",
     "SandboxExecution",

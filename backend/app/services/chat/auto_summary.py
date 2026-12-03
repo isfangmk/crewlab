@@ -154,7 +154,7 @@ async def _generate(
     session = await db.get(ChatSession, session_id)
     if session is None:
         return fallback
-    # litellm 导入很重：只在真要调模型时才导（评测裁判同款口径）
+    # litellm 导入很重：只在真要调模型时才导
     import litellm
 
     try:

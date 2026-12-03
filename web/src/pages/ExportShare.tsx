@@ -1,5 +1,5 @@
-// 导出与分享管理：分享链接列表（会话 + 评测统一）+ 生成新链接 + 撤销；
-// 导出会话 MD/JSON、评测 JSON/CSV；PDF 走打印视图（浏览器打印另存为 PDF）。
+// 导出与分享管理：分享链接列表（会话）+ 生成新链接 + 撤销；
+// 导出会话 MD/JSON；PDF 走打印视图（浏览器打印另存为 PDF）。
 //
 // 安全口径：原链接无法回显（库里只存 token 哈希）——「获取链接」= 生成
 // 一条新分享并复制，旧链接可单独撤销。
@@ -16,7 +16,6 @@ import {
   Share2,
   Trash2,
 } from 'lucide-react';
-import { createEvalRunShare, exportEvalRun, listEvalDatasets, type EvalRun } from '@/api/evals';
 import { createSessionShare, exportSession, listSessions } from '@/api/chat';
 import { listShares, revokeShare, type ShareItem, type ShareKind } from '@/api/shares';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
@@ -70,15 +69,6 @@ function downloadText(text: string, filename: string, mime: string) {
   URL.revokeObjectURL(url);
 }
 
-function downloadBlob(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
 type GeneratePreset = { kind: ShareKind; target_id: string; title: string };
 
 /** 生成分享链接：新分享独立成行，旧链接不自动作废（可单独撤销）。 */
@@ -103,7 +93,6 @@ function ShareGenerateDialog({
   const [result, setResult] = useState<{ link: string; expiresAt: string } | null>(null);
   const [copied, setCopied] = useState(false);
   const [sessionOptions, setSessionOptions] = useState<{ value: string; label: string }[]>([]);
-  const [evalOptions, setEvalOptions] = useState<{ value: string; label: string }[]>([]);
 
   useEffect(() => {
     if (!open) return;
@@ -120,20 +109,9 @@ function ShareGenerateDialog({
     }
     void (async () => {
       try {
-        const [sessions, datasets] = await Promise.all([listSessions({ limit: 50 }), listEvalDatasets()]);
+        const sessions = await listSessions({ limit: 50 });
         setSessionOptions(
           sessions.items.map((s) => ({ value: s.id, label: s.title || s.id })),
-        );
-        setEvalOptions(
-          datasets.items
-            .filter((d) => d.last_run !== null)
-            .map((d) => {
-              const run = d.last_run as EvalRun;
-              return {
-                value: run.run_uid,
-                label: `${d.name} · ${run.started_at ? fullDateTime(run.started_at) : run.run_uid}`,
-              };
-            }),
         );
       } catch (e) {
         setErr(errorText(e));
@@ -149,11 +127,8 @@ function ShareGenerateDialog({
     setBusy(true);
     setErr(null);
     try {
-      const resp =
-        kind === 'session'
-          ? await createSessionShare(targetId, hours)
-          : await createEvalRunShare(targetId, hours);
-      const link = `${window.location.origin}${kind === 'session' ? '/share/' : '/eval-share/'}${resp.token}`;
+      const resp = await createSessionShare(targetId, hours);
+      const link = `${window.location.origin}/share/${resp.token}`;
       await navigator.clipboard.writeText(link);
       setResult({ link, expiresAt: resp.expires_at });
       setCopied(true);
@@ -230,14 +205,6 @@ function ShareGenerateDialog({
                       setTargetId('');
                     }}
                   />
-                  <ChoiceChip
-                    active={kind === 'eval'}
-                    label={tr('评测运行', 'Eval run')}
-                    onClick={() => {
-                      setKind('eval');
-                      setTargetId('');
-                    }}
-                  />
                 </div>
               </div>
             )}
@@ -253,7 +220,7 @@ function ShareGenerateDialog({
                   value={targetId}
                   onValueChange={setTargetId}
                   searchable
-                  options={kind === 'session' ? sessionOptions : evalOptions}
+                  options={sessionOptions}
                 />
               )}
             </div>
@@ -361,27 +328,18 @@ export default function ExportSharePage() {
     setGenerateOpen(true);
   };
 
-  const runExport = async (item: ShareItem, format: 'markdown' | 'json' | 'csv' | 'pdf') => {
+  const runExport = async (item: ShareItem, format: 'markdown' | 'json' | 'pdf') => {
     try {
       if (format === 'pdf') {
-        const path =
-          item.kind === 'session'
-            ? `/print/session/${encodeURIComponent(item.target_id)}`
-            : `/print/eval/${encodeURIComponent(item.target_id)}`;
-        window.open(path, '_blank');
+        window.open(`/print/session/${encodeURIComponent(item.target_id)}`, '_blank');
         return;
       }
-      if (item.kind === 'session') {
-        const text = await exportSession(item.target_id, format === 'json' ? 'json' : 'markdown');
-        downloadText(
-          text,
-          `${item.title || item.target_id}.${format === 'json' ? 'json' : 'md'}`,
-          format === 'json' ? 'application/json;charset=utf-8' : 'text/markdown;charset=utf-8',
-        );
-      } else {
-        const file = await exportEvalRun(item.target_id, format === 'csv' ? 'csv' : 'json');
-        downloadBlob(file.blob, file.filename || `${item.title || item.target_id}.${format}`);
-      }
+      const text = await exportSession(item.target_id, format === 'json' ? 'json' : 'markdown');
+      downloadText(
+        text,
+        `${item.title || item.target_id}.${format === 'json' ? 'json' : 'md'}`,
+        format === 'json' ? 'application/json;charset=utf-8' : 'text/markdown;charset=utf-8',
+      );
       flash('ok', tr('导出已开始下载', 'Export download started'));
     } catch (e) {
       flash('err', errorText(e));
@@ -395,8 +353,8 @@ export default function ExportSharePage() {
       <PageHeader
         title={tr('导出与分享', 'Export & share')}
         subtitle={tr(
-          '管理只读分享链接（会话与评测）；导出会话 Markdown/JSON、评测 JSON/CSV，PDF 走打印视图',
-          'Manage read-only share links (sessions and evals); export session Markdown/JSON, eval JSON/CSV, PDF via print view',
+          '管理只读分享链接（会话）；导出会话 Markdown/JSON，PDF 走打印视图',
+          'Manage read-only share links (sessions); export session Markdown/JSON, PDF via print view',
         )}
         actions={
           <div className="flex flex-wrap items-center gap-2">
@@ -459,11 +417,11 @@ export default function ExportSharePage() {
           placeholder={tr('按对象标题筛选…', 'Filter by object title…')}
         />
         <div className="flex flex-wrap items-center gap-1.5">
-          {(['all', 'session', 'eval'] as const).map((k) => (
+          {(['all', 'session'] as const).map((k) => (
             <ChoiceChip
               key={k}
               active={kind === k}
-              label={k === 'all' ? tr('全部类型', 'All types') : k === 'session' ? tr('会话', 'Session') : tr('评测', 'Eval')}
+              label={k === 'all' ? tr('全部类型', 'All types') : tr('会话', 'Session')}
               onClick={() => {
                 setKind(k);
                 resetToFirst();
@@ -499,8 +457,8 @@ export default function ExportSharePage() {
             hasActiveFilters
               ? tr('换个筛选条件试试', 'Try different filters')
               : tr(
-                  '在会话或评测页点「分享」生成只读链接；链接可在本页统一管理与撤销',
-                  'Create read-only links from a session or eval page; manage and revoke them here',
+                  '在会话页点「分享」生成只读链接；链接可在本页统一管理与撤销',
+                  'Create read-only links from a session page; manage and revoke them here',
                 )
           }
           action={
@@ -583,30 +541,18 @@ export default function ExportSharePage() {
               {items.map((item) => (
                 <tr key={`${item.kind}-${item.id}`}>
                   <td className="px-3 py-2">
-                    <span
-                      className={
-                        item.kind === 'session'
-                          ? 'inline-flex rounded-md bg-indigo-500/10 px-1.5 py-0.5 text-[11px] text-indigo-300'
-                          : 'inline-flex rounded-md bg-teal-500/10 px-1.5 py-0.5 text-[11px] text-teal-300'
-                      }
-                    >
-                      {item.kind === 'session' ? tr('会话', 'Session') : tr('评测', 'Eval')}
+                    <span className="inline-flex rounded-md bg-indigo-500/10 px-1.5 py-0.5 text-[11px] text-indigo-300">
+                      {tr('会话', 'Session')}
                     </span>
                   </td>
                   <td className="max-w-0 truncate px-3 py-2">
-                    {item.kind === 'session' ? (
-                      <Link
-                        to={`/chat/${encodeURIComponent(item.target_id)}`}
-                        className="text-zinc-200 hover:text-indigo-300"
-                        title={item.title}
-                      >
-                        {item.title || item.target_id}
-                      </Link>
-                    ) : (
-                      <Link to="/evals" className="text-zinc-200 hover:text-indigo-300" title={item.target_id}>
-                        {item.title || item.target_id}
-                      </Link>
-                    )}
+                    <Link
+                      to={`/chat/${encodeURIComponent(item.target_id)}`}
+                      className="text-zinc-200 hover:text-indigo-300"
+                      title={item.title}
+                    >
+                      {item.title || item.target_id}
+                    </Link>
                   </td>
                   <td className="truncate px-3 py-2 text-[12px] text-zinc-400">
                     {item.creator ?? tr('（已删除）', '(deleted)')}
@@ -648,29 +594,14 @@ export default function ExportSharePage() {
                           <Download size={14} aria-hidden />
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
-                          {item.kind === 'session' ? (
-                            <>
-                              <DropdownMenuItem onClick={() => void runExport(item, 'markdown')}>
-                                <FileText size={12} aria-hidden className="mr-1.5" />
-                                {tr('导出 Markdown', 'Export Markdown')}
-                              </DropdownMenuItem>
-                              <DropdownMenuItem onClick={() => void runExport(item, 'json')}>
-                                <FileText size={12} aria-hidden className="mr-1.5" />
-                                {tr('导出 JSON', 'Export JSON')}
-                              </DropdownMenuItem>
-                            </>
-                          ) : (
-                            <>
-                              <DropdownMenuItem onClick={() => void runExport(item, 'json')}>
-                                <FileText size={12} aria-hidden className="mr-1.5" />
-                                {tr('导出 JSON', 'Export JSON')}
-                              </DropdownMenuItem>
-                              <DropdownMenuItem onClick={() => void runExport(item, 'csv')}>
-                                <FileText size={12} aria-hidden className="mr-1.5" />
-                                {tr('导出 CSV', 'Export CSV')}
-                              </DropdownMenuItem>
-                            </>
-                          )}
+                          <DropdownMenuItem onClick={() => void runExport(item, 'markdown')}>
+                            <FileText size={12} aria-hidden className="mr-1.5" />
+                            {tr('导出 Markdown', 'Export Markdown')}
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => void runExport(item, 'json')}>
+                            <FileText size={12} aria-hidden className="mr-1.5" />
+                            {tr('导出 JSON', 'Export JSON')}
+                          </DropdownMenuItem>
                           <DropdownMenuItem onClick={() => void runExport(item, 'pdf')}>
                             <Printer size={12} aria-hidden className="mr-1.5" />
                             {tr('导出 PDF（打印）', 'Export PDF (print)')}

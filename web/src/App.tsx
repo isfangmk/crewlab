@@ -23,8 +23,6 @@ const WorkflowsPage = lazy(() => import('@/pages/Workflows'));
 const TriggersPage = lazy(() => import('@/pages/Triggers'));
 const MemoryPage = lazy(() => import('@/pages/Memory'));
 const PublishPage = lazy(() => import('@/pages/Publish'));
-const EvalsPage = lazy(() => import('@/pages/Evals'));
-const EvalDatasetPage = lazy(() => import('@/pages/EvalDataset'));
 const WorkflowEditorPage = lazy(() => import('@/pages/WorkflowEditor'));
 const WorkflowRunPage = lazy(() => import('@/pages/WorkflowRun'));
 const SandboxPage = lazy(() => import('@/pages/Sandbox'));
@@ -38,7 +36,6 @@ const AuditPage = lazy(() => import('@/pages/Audit'));
 const UsersPage = lazy(() => import('@/pages/Users'));
 const TenantsPage = lazy(() => import('@/pages/Tenants'));
 const ShareViewPage = lazy(() => import('@/pages/ShareView'));
-const EvalShareViewPage = lazy(() => import('@/pages/EvalShareView'));
 const ExportSharePage = lazy(() => import('@/pages/ExportShare'));
 const ExportPrintPage = lazy(() => import('@/pages/ExportPrint'));
 const SettingsLayout = lazy(() => import('@/pages/SettingsLayout'));
@@ -98,7 +95,6 @@ export default function App() {
         }
       />
       <Route path="/share/:token" element={<ShareViewPage />} />
-      <Route path="/eval-share/:token" element={<EvalShareViewPage />} />
       <Route
         element={
           <RequireAuth>
@@ -112,8 +108,7 @@ export default function App() {
         </Route>
         <Route path="/sessions" element={<SessionsPage />} />
         <Route path="/share-export" element={<ExportSharePage />} />
-        <Route path="/print/session/:id" element={<ExportPrintPage kind="session" />} />
-        <Route path="/print/eval/:id" element={<ExportPrintPage kind="eval" />} />
+        <Route path="/print/session/:id" element={<ExportPrintPage />} />
         <Route path="/skills" element={<SkillsPage />} />
         <Route path="/tools" element={<ToolsPage />} />
         <Route path="/approvals" element={<ApprovalsPage />} />
@@ -132,8 +127,6 @@ export default function App() {
         <Route path='/triggers' element={<TriggersPage />} />
         <Route path='/memory' element={<MemoryPage />} />
         <Route path='/publish' element={<PublishPage />} />
-        <Route path='/evals' element={<EvalsPage />} />
-        <Route path='/evals/:datasetId' element={<EvalDatasetPage key={location.pathname} />} />
         <Route path="/workflows/runs/:runUid" element={<WorkflowRunPage />} />
         <Route path="/workflows/:id" element={<WorkflowEditorPage key={location.pathname} />} />
         <Route path="/knowledge" element={<KnowledgePage />} />

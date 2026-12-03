@@ -154,10 +154,6 @@ def _prepare(ep: Endpoint, idx: int) -> Prepared:
     path = _fill_path(ep.path, idx)
     body = _fill_body(ep.body, ep.path)
     params = json.loads(json.dumps(ep.query))  # deep copy
-    # 查询参数里若也是 perf 资源 id，用真实池值替换，避免 404
-    for key in list(params.keys()):
-        if key == "run_uid" and _MANIFEST.get("eval_run_uids"):
-            params[key] = _pick(_MANIFEST["eval_run_uids"], idx)
     return Prepared(method=ep.method, path=path, body=body, params=params)
 
 

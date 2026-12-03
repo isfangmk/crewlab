@@ -326,7 +326,7 @@ async def create_session(
     audit_action: str = "session.create",
     audit_detail_extra: dict | None = None,
 ) -> ChatSession:
-    """创建会话；所有新增会话在此统一审计（手动/分叉/评测/触发器/发布）。
+    """创建会话；所有新增会话在此统一审计（手动/分叉/触发器/发布）。
 
     audit_action 区分来源：手动与系统自动创建记 session.create，分叉记 session.fork。
     actor 取 owner_user_id（真人创建者），系统自动任务也带着触发用户的 id。

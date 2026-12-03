@@ -42,7 +42,7 @@ const GROUPS: Group[] = [
   { name: '产出物与附件', en: 'Artifacts & attachments', icon: FileText, match: (p) => /artifact|attachment/i.test(p) },
   { name: '审批 · 分享 · 发布', en: 'Approval · share · publish', icon: Link2, match: (p) => /approval|share|publish/i.test(p) },
   { name: '助理与模型', en: 'Agents & models', icon: Bot, match: (p) => /agent|model|schema/i.test(p) },
-  { name: '可观测与评测', en: 'Observability & evals', icon: BarChart3, match: (p) => /observ|eval|metric/i.test(p) },
+  { name: '可观测', en: 'Observability', icon: BarChart3, match: (p) => /observ|metric/i.test(p) },
   { name: '基础设施', en: 'Infrastructure', icon: Settings2, match: () => true },
 ];
 

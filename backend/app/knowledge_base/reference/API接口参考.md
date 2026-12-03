@@ -49,7 +49,6 @@ Base URL：`http://127.0.0.1:18080/api/v1`。认证：`Authorization: Bearer <to
 - 记忆：`/memory`（GET/POST/PATCH/DELETE）。
 - 沙盒：`GET /sandbox/executions` 执行记录（含 `/summary` 概览与 `/executions/{id}` 详情）。
 - 工作流：`/workflows`（定义 CRUD）；启动 `POST /workflows/{workflow_id}/runs/start`；停止 `POST /workflows/runs/{run_uid}/stop`；节点试跑 `POST /workflows/{workflow_id}/nodes/{node_id}/run`。
-- 评测：`/evals`（数据集/用例/运行/门禁）。
 - 模型：`/integrations/llm`（供应商配置与连通性测试）。
 - 审计：`GET /audit`，写操作全覆盖（消息发送除外）。
 

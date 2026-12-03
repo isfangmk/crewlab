@@ -63,7 +63,6 @@ describe('Sidebar workbench nav', () => {
     expect(screen.getByRole('link', { name: '可观测' })).toHaveAttribute('href', '/observability');
     expect(screen.getByRole('link', { name: '用量与成本' })).toHaveAttribute('href', '/usage');
     expect(screen.getByRole('link', { name: '运行时覆盖率' })).toHaveAttribute('href', '/runtime-coverage');
-    expect(screen.getByRole('link', { name: '评测' })).toHaveAttribute('href', '/evals');
     expect(screen.getByRole('link', { name: '用户与权限' })).toHaveAttribute('href', '/users');
     expect(screen.queryByRole('link', { name: '定时触发' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: '仪表盘' })).not.toBeInTheDocument();
