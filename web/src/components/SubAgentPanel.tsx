@@ -6,13 +6,14 @@ import {
   getActiveTurn,
   openTurnEventStream,
   decodeChatFrame,
+  stopSession,
   type ChatMessage,
   type CollaborationMember,
 } from '@/api/chat';
 import { readSseFrames } from '@/api/sse';
 import { applyChatMessageDelta } from '@/lib/chatMessageDelta';
 import { MessageBubble } from '@/components/MessageBubble';
-import { X } from 'lucide-react';
+import { Square, X } from 'lucide-react';
 
 type Props = {
   member: CollaborationMember;
@@ -25,9 +26,13 @@ export function SubAgentPanel({ member, onClose, tr }: Props) {
   const [running, setRunning] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const sessionId = member.session_id;
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
+  // 与主对话一致：用户上翻时不抢滚动，回到底部附近恢复吸底。
+  const stickToBottomRef = useRef(true);
 
   useEffect(() => {
     if (!sessionId || sessionId === 'pending') return;
+    stickToBottomRef.current = true;
     const controller = new AbortController();
     let alive = true;
 
@@ -70,6 +75,11 @@ export function SubAgentPanel({ member, onClose, tr }: Props) {
     };
   }, [sessionId]);
 
+  useEffect(() => {
+    const el = scrollerRef.current;
+    if (el && stickToBottomRef.current) el.scrollTop = el.scrollHeight;
+  }, [messages]);
+
   return (
     <aside
       className="flex h-full w-[24rem] shrink-0 flex-col overflow-hidden border-l border-border bg-card"
@@ -85,6 +95,19 @@ export function SubAgentPanel({ member, onClose, tr }: Props) {
             {member.task}
           </span>
         </span>
+        {member.status === 'running' && sessionId && sessionId !== 'pending' && (
+          <button
+            type="button"
+            onClick={() => {
+              void stopSession(sessionId).catch(() => {});
+            }}
+            aria-label={tr('停止该子代理', 'Stop this sub-agent')}
+            title={tr('停止该子代理', 'Stop this sub-agent')}
+            className="rounded p-1 text-text-faint transition-colors hover:bg-danger/10 hover:text-danger"
+          >
+            <Square size={13} />
+          </button>
+        )}
         <button
           type="button"
           onClick={onClose}
@@ -95,9 +118,29 @@ export function SubAgentPanel({ member, onClose, tr }: Props) {
         </button>
       </div>
 
+      {/* 失败/停止时给出原因（done 的完整内容由消息列表呈现，不重复展示 result）。 */}
+      {(member.status === 'failed' || member.status === 'stopped') && (
+        <div className="mx-3 mt-2 rounded-md border border-warn/25 bg-warn/[0.06] px-2.5 py-1.5 text-[11px] leading-4 text-warn">
+          {member.status === 'stopped'
+            ? tr(
+                `已停止${member.stop_reason ? `（${member.stop_reason}）` : ''}`,
+                `Stopped${member.stop_reason ? ` (${member.stop_reason})` : ''}`,
+              )
+            : tr(`执行失败：${member.error || '未知错误'}`, `Failed: ${member.error || 'unknown error'}`)}
+        </div>
+      )}
+
       {err && <div className="mx-3 my-2 text-[11px] text-danger">{err}</div>}
 
-      <div className="flex-1 space-y-3 overflow-y-auto px-3 py-3">
+      <div
+        ref={scrollerRef}
+        onScroll={() => {
+          const el = scrollerRef.current;
+          if (!el) return;
+          stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 120;
+        }}
+        className="flex-1 space-y-3 overflow-y-auto px-3 py-3"
+      >
         {messages.length === 0 && !running ? (
           <div className="text-center text-sm text-text-faint">
             {tr('子代理尚未产出内容。', 'No output from this sub-agent yet.')}

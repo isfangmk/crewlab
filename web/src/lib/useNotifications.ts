@@ -9,6 +9,7 @@
 
 import { useEffect } from 'react';
 import { subscribeNotifications, type NotificationKind } from '@/api/notifications';
+import type { CollaborationMember } from '@/api/chat';
 import { useAuth } from '@/store/auth';
 import { emitChatLive, requestChatRefetch } from '@/lib/chatLiveBus';
 
@@ -63,6 +64,16 @@ export function useNotifications(): void {
           break;
         case 'queue_changed':
           window.dispatchEvent(new CustomEvent(CHAT_QUEUE_CHANGED_EVENT, { detail: payload }));
+          break;
+        case 'collaboration_updated':
+          // 子代理后台跑、主回合已结束：本标签若开着该会话，据此更新胶囊/面板。
+          if (typeof payload.session_id === 'string' && Array.isArray(payload.members)) {
+            emitChatLive({
+              type: 'collaboration_updated',
+              sessionId: payload.session_id,
+              members: payload.members as CollaborationMember[],
+            });
+          }
           break;
       }
     });

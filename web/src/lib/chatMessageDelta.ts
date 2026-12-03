@@ -122,6 +122,8 @@ export function applyChatMessageDelta(list: ChatMessage[], action: ChatTurnActio
           role: 'user',
           content: e.content,
           created_at: new Date().toISOString(),
+          // 内部汇总消息带 kind，渲染层据此不显示成用户气泡。
+          kind: e.kind === 'collab_summary' ? 'collab_summary' : undefined,
         },
       ];
     }

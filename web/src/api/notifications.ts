@@ -17,7 +17,8 @@ export type NotificationKind =
   | 'approval_created'
   | 'knowledge_sync_done'
   | 'eval_run_done'
-  | 'queue_changed';
+  | 'queue_changed'
+  | 'collaboration_updated';
 
 export type NotificationHandler = (kind: NotificationKind, payload: Record<string, unknown>) => void;
 

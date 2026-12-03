@@ -2,6 +2,7 @@ import type {
   ApprovalPendingStreamEvent,
   ArtifactInlineStreamEvent,
   AssistantDeltaStreamEvent,
+  CollaborationMember,
   ToolStreamEvent,
 } from '@/api/chat';
 import type { SseFrame } from '@/api/sse';
@@ -26,6 +27,8 @@ export type ChatLiveDetail =
   | { type: 'approval_pending'; event: ApprovalPendingStreamEvent }
   // 用户已对某条审批做出决定：会话据此收起「等待你确认」提示。
   | { type: 'approval_decided'; approvalId: string }
+  // 协作成员变更（子代理在后台跑，主回合已结束）：通知总线带来，更新胶囊/面板。
+  | { type: 'collaboration_updated'; sessionId: string; members: CollaborationMember[] }
   // 带外回合（审批续跑 / 跨标签 attach）收口：与 send() 的 onDone 对齐，
   // 清掉流式残留 pending，放开「猜你想问」等只在收口后可点的入口。
   | { type: 'turn_done' }

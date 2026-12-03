@@ -45,7 +45,11 @@ class PlanItem(TenantScopedMixin, Base):
 
 
 class CollaborationMember(TenantScopedMixin, Base):
-    """子代理会话映射：一次 delegate_task 的成员，status 随子回合收口更新。"""
+    """子代理会话映射：一次 delegate_task 的成员，status 随子回合收口更新。
+
+    异步编排：dispatch_id 标识一次派发批次（用于「全部完成」判定）；result 边跑边落
+    （失败/停止前的部分结论不丢）；stop_reason 对齐 ZCode（user/model/interrupted/provider）。
+    """
 
     __tablename__ = "collaboration_members"
 
@@ -59,8 +63,17 @@ class CollaborationMember(TenantScopedMixin, Base):
     )
     role: Mapped[str] = mapped_column(String(128), nullable=False)
     task: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    # running | done | failed
+    # 一次派发的批次 id：同批成员共享，用于判定「全部终态」与 supersede。
+    dispatch_id: Mapped[str] = mapped_column(
+        String(36), nullable=False, default="", server_default=""
+    )
+    # running | done | failed | stopped | superseded
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="running")
+    # 边跑边落的结论（assistant 正文增量追加）；失败/停止前的部分结论也保留。
+    result: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # user | model | interrupted | provider（对齐 ZCode 的 stop 原因）
+    stop_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         AwareDateTime(), server_default=func.now(), nullable=False
     )
@@ -70,4 +83,5 @@ class CollaborationMember(TenantScopedMixin, Base):
 
     __table_args__ = (
         Index("ix_collab_members_parent", "parent_session_id", "created_at"),
+        Index("ix_collab_members_dispatch", "dispatch_id", "status"),
     )

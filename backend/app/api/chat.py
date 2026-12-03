@@ -873,6 +873,10 @@ async def get_collaboration_members(
             "session_id": row.member_session_id or "",
             "task": row.task,
             "status": row.status,
+            "result": row.result or "",
+            "error": row.error or "",
+            "stop_reason": row.stop_reason or "",
+            "dispatch_id": row.dispatch_id,
             "created_at": row.created_at.isoformat() if row.created_at else None,
             "updated_at": row.updated_at.isoformat() if row.updated_at else None,
         }

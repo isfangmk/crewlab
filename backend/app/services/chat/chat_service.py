@@ -237,8 +237,8 @@ def message_to_wire(m: ChatMessage, *, attachments: list[dict] | None = None) ->
     wire = {
         "id": m.id,
         "role": role,
-        # tool_card / tool_intent / thinking 原样透传；其余历史 kind 统一为 message
-        "kind": kind if kind in ("tool_card", "tool_intent", "thinking") else "message",
+        # tool_card / tool_intent / thinking / collab_summary 原样透传；其余历史 kind 统一为 message
+        "kind": kind if kind in ("tool_card", "tool_intent", "thinking", "collab_summary") else "message",
         "content": m.content,
         "tool_call": tool_call,
         "created_at": m.created_at.isoformat(),
@@ -1564,6 +1564,7 @@ async def stream_session_message(
     abort_signal: asyncio.Event | None = None,
     include_followups: bool = True,
     builtin_tools_override: list[str] | None = None,
+    message_kind: str = "message",
 ) -> AsyncIterator[SseFrame]:
     # 插话判定单一口径：abort_signal 置位且不是 stop（stop 也置 abort，但语义是 stopped）。
     # persister 落库标记与 done 帧注入都用它，避免两处口径漂移。
@@ -1609,7 +1610,7 @@ async def stream_session_message(
         message_id=user_message_id,
         session_id=session_id,
         role="user",
-        kind="message",
+        kind=message_kind,
         content=content,
         tool_call=None,
         attachment_ids=attachment_ids,
@@ -1621,6 +1622,8 @@ async def stream_session_message(
             "message_id": user_message_id,
             "content": content,
             "attachment_ids": attachment_ids,
+            # 内部消息（collab_summary）前端据此不渲染成用户气泡
+            "kind": message_kind,
         },
     )
 

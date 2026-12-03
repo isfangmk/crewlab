@@ -60,8 +60,8 @@ export type ChatMessage = {
   created_at?: string;
   tool_calls?: ToolCallSummary[];
   pending?: boolean;
-  // tool_card / tool_intent / thinking（reasoning，与正文分离）
-  kind?: 'tool_card' | 'tool_intent' | 'message' | 'thinking';
+  // tool_card / tool_intent / thinking（reasoning，与正文分离）/ collab_summary（内部汇总，不渲染用户气泡）
+  kind?: 'tool_card' | 'tool_intent' | 'message' | 'thinking' | 'collab_summary';
   tool_call?: ToolCallSummary;
   /** 运行结束的最后一条 assistant 气泡携带本回合引用来源；历史回放走同一字段 */
   sources?: SourceItem[] | null;
@@ -586,6 +586,8 @@ export type AssistantDeltaStreamEvent = {
 export type UserMessageStreamEvent = {
   message_id: string;
   content: string;
+  /** collab_summary 等内部消息不渲染成用户气泡 */
+  kind?: string;
 };
 
 // 正文图表锚点命中后，后端补发的图表帧；前端据此在正文锚点位置就地渲染。
@@ -626,7 +628,13 @@ export type CollaborationMember = {
   role: string;
   session_id: string;
   task: string;
-  status: 'running' | 'done' | 'failed';
+  status: 'running' | 'done' | 'failed' | 'stopped' | 'superseded';
+  /** 边跑边落的结论（失败/停止前的部分结论也保留） */
+  result?: string;
+  error?: string;
+  /** user | model | interrupted | provider（对齐 ZCode 的停止原因） */
+  stop_reason?: string;
+  dispatch_id?: string;
   created_at?: string | null;
   updated_at?: string | null;
 };

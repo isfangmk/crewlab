@@ -27,6 +27,9 @@ BUILTIN_SELECTABLE_TOOL_NAMES: tuple[str, ...] = (
     "mark_plan_item",
     "clear_plan",
     "delegate_task",
+    "get_subagent_status",
+    "get_subagent_result",
+    "stop_subagent",
 )
 
 

@@ -24,6 +24,11 @@ from app.tools.memory import (
 from app.tools.platform_api import call_platform_api, search_platform_api
 from app.tools.delegate import delegate_task
 from app.tools.plan import clear_plan, mark_plan_item, update_plan
+from app.tools.subagent_management import (
+    get_subagent_result,
+    get_subagent_status,
+    stop_subagent,
+)
 from app.tools.user_input import ASK_USER_TOOL_NAME, ask_user
 
 # mount 说明装配时机：always = 随 SkillToolset 始终装配；per_turn = 由对话开关决定
@@ -144,7 +149,28 @@ BUILTIN_TOOL_SPECS: list[dict[str, str]] = [
     {
         "name": "delegate_task",
         "group": "collaboration",
-        "description": "把任务拆给若干子代理在独立会话里推进，声明每个成员的角色、职责与任务，返回各路结论",
+        "description": "把任务拆给若干子代理在独立会话里异步推进，声明每成员角色/职责/任务，立即返回派发确认，不阻塞本回合",
+        "risk": "safe",
+        "mount": "always",
+    },
+    {
+        "name": "get_subagent_status",
+        "group": "collaboration",
+        "description": "查询当前会话所有子代理的状态、耗时与停止原因",
+        "risk": "safe",
+        "mount": "always",
+    },
+    {
+        "name": "get_subagent_result",
+        "group": "collaboration",
+        "description": "取某子代理的最终结论（含失败/停止前的部分结果）",
+        "risk": "safe",
+        "mount": "always",
+    },
+    {
+        "name": "stop_subagent",
+        "group": "collaboration",
+        "description": "停止运行中的子代理：按 role / session_id 指定，或 all=true 停全部",
         "risk": "safe",
         "mount": "always",
     },
@@ -214,6 +240,9 @@ _BUILTIN_TOOL_REGISTRY: dict[str, Any] = {
     "mark_plan_item": mark_plan_item,
     "clear_plan": clear_plan,
     "delegate_task": delegate_task,
+    "get_subagent_status": get_subagent_status,
+    "get_subagent_result": get_subagent_result,
+    "stop_subagent": stop_subagent,
 }
 
 

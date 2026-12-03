@@ -1093,11 +1093,29 @@ export default function ChatThreadPage() {
       if (!detail) return;
       if (detail.type === 'turn_started') {
         if (detail.sessionId !== sessionId) return;
-        // 只有插话/排队触发的新回合（source=queue）才必须 attach：它由后端后台起，
-        // 发起页没有自己的 SSE 流，不 attach 就看不到输出，只能等结束后的 refetch。
+        // 只有后台起的新回合（插话/排队 source=queue、协作汇总 source=collab_summary）
+        // 才必须 attach：发起页没有自己的 SSE 流，不 attach 就看不到输出。
         // 用户主动发起的回合维持原逻辑：发起页自己消费，其它标签靠打开会话时 attach。
-        if (detail.source !== 'queue' || !detail.turnId) return;
+        if (detail.source !== 'queue' && detail.source !== 'collab_summary') return;
+        if (!detail.turnId) return;
         tryAttachRef.current(detail.turnId);
+        return;
+      }
+      if (detail.type === 'collaboration_updated') {
+        // 子代理后台跑、主回合已结束：通知总线带来的成员快照，更新胶囊/面板。
+        if (detail.sessionId !== sessionId) return;
+        setCollabMembers((prev) => {
+          const byRole = new Map(prev.map((m) => [m.role, m]));
+          for (const incoming of detail.members) {
+            const old = byRole.get(incoming.role);
+            byRole.set(incoming.role, {
+              ...incoming,
+              session_id: incoming.session_id || old?.session_id || 'pending',
+              task: incoming.task || old?.task || '',
+            });
+          }
+          return Array.from(byRole.values());
+        });
         return;
       }
       if (detail.type === 'busy') {
@@ -2149,10 +2167,11 @@ export default function ChatThreadPage() {
     });
 
 
-  // 折叠只影响渲染：hiddenCount 是被折叠的早期消息条数。
-  const hiddenCount = collapsedMessageCount(messages.length, showAllHistory);
-
-  const renderedMessages = hiddenCount > 0 ? messages.slice(hiddenCount) : messages;
+  // collab_summary 是协作完成后驱动的内部汇总消息，不渲染成用户气泡。
+  const visibleMessages = messages.filter((m) => m.kind !== 'collab_summary');
+  // 折叠只影响渲染：hiddenCount 是被折叠的早期消息条数（按可见消息计）。
+  const hiddenCount = collapsedMessageCount(visibleMessages.length, showAllHistory);
+  const renderedMessages = hiddenCount > 0 ? visibleMessages.slice(hiddenCount) : visibleMessages;
 
   useAssistantPage('完整会话', 'Conversation', {
 
@@ -2441,6 +2460,10 @@ export default function ChatThreadPage() {
               plan={planItems}
               members={collabMembers}
               onOpenMember={setOpenSubAgent}
+              onStopMember={(member) => {
+                if (!member.session_id || member.session_id === 'pending') return;
+                void stopSession(member.session_id).catch(() => {});
+              }}
               tr={tr}
             />
 
@@ -2531,7 +2554,8 @@ export default function ChatThreadPage() {
 
       {openSubAgent && (
         <SubAgentPanel
-          member={openSubAgent}
+          // 用最新协作状态覆盖打开时的快照：子代理后台跑完后，面板要显示终态与结论。
+          member={collabMembers.find((m) => m.role === openSubAgent.role) ?? openSubAgent}
           onClose={() => setOpenSubAgent(null)}
           tr={tr}
         />

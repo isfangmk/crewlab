@@ -153,6 +153,10 @@ class QueueItem:
     mentions: list[dict[str, Any]]
     owner_uid: int | None
     interrupt: bool = False
+    # 内部消息（如协作完成汇总）用非 message 的 kind 落库，不污染用户气泡。
+    message_kind: str = "message"
+    # 队列来源：普通排队消息为 "queue"（前端据此 attach），协作汇总为 "collab_summary"。
+    source: str = "queue"
 
 
 def _encode_item(item_id: str, payload: dict[str, Any]) -> str:
@@ -196,6 +200,8 @@ def _decode_item(stored: str, position: int) -> QueueItem | None:
         mentions=[cast(dict[str, Any], x) for x in json_list("mentions") if isinstance(x, dict)],
         owner_uid=owner_uid,
         interrupt=bool(raw.get("interrupt")),
+        message_kind=str(raw.get("message_kind", "message") or "message"),
+        source=str(raw.get("source", "queue") or "queue"),
     )
 
 
@@ -230,6 +236,8 @@ async def enqueue(
     attachment_ids: list[str],
     mentions: list[dict[str, Any]],
     owner_uid: int | None,
+    message_kind: str = "message",
+    source: str = "queue",
 ) -> tuple[str, int]:
     """入队一条消息，返回 (item_id, position)；position 为入队后队列长度。"""
     redis = get_redis()
@@ -245,6 +253,8 @@ async def enqueue(
         "owner_uid": owner_uid,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "interrupt": False,
+        "message_kind": message_kind,
+        "source": source,
     }
     position = await cast(
         Awaitable[int],
