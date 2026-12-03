@@ -119,6 +119,10 @@ def _run_sandbox(code: str, *, timeout: int | None, session_id: str) -> Any:
                 session_id=session_id,
             ),
             timeout_seconds=timeout,
+            # 技能脚本跟随租户联网授权，不区分来源（工作流/对话/技能同一开关）。
+            # 授权判定在 run_code 内统一做（network 档未授权会显式拒绝，不静默降级），
+            # 这里不预查——预查会在技能执行的独立事件循环里多开一次 DB 会话。
+            profile=sandbox_service.PROFILE_NETWORK,
         )
 
     return asyncio.run(_main())

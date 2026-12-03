@@ -57,13 +57,13 @@ def _server(
 
 
 def test_chat_instruction_pins_tool_names() -> None:
-    """主指令不许把 search/load 说成通用动作：那会诱导模型发明裸名 search_tools。"""
+    """主指令写明统一检索入口：search_tools 一次覆盖全部 MCP 服务。"""
 
     from app.adk_runtime.agent_factory import CHAT_AGENT_INSTRUCTION
 
     assert "禁止发明清单外的工具名" in CHAT_AGENT_INSTRUCTION
-    assert "mcp__<服务>__search_tools" in CHAT_AGENT_INSTRUCTION
-    assert "search/load 类工具" not in CHAT_AGENT_INSTRUCTION
+    assert "search_tools 检索一次（覆盖全部 MCP 服务）" in CHAT_AGENT_INSTRUCTION
+    assert "mcp__<服务>__search_tools" not in CHAT_AGENT_INSTRUCTION
 
 
 async def test_mcp_tools_enter_search_index_not_context() -> None:
@@ -94,6 +94,34 @@ async def test_mcp_tools_enter_search_index_not_context() -> None:
         await toolset.close()
         tool_search_index._VECTOR_CACHE.pop(_WIRE, None)  # noqa: SLF001
         tool_search_index._VECTOR_CACHE.pop(list_hosts, None)  # noqa: SLF001
+
+
+async def test_search_spans_all_servers_with_qualified_names() -> None:
+    """单一检索目录覆盖全部 Server：discovery 不带 server 段，业务名带原名。"""
+
+    from app.services.mcp import tool_search_index
+
+    srv_a = _server(name="ai-engine", tools=["get_host_load"])
+    srv_b = _server(name="add-work", tools=["get_calendar"])
+    wire_a = mcp_tool_wire_name("ai-engine", "get_host_load")
+    wire_b = mcp_tool_wire_name("add-work", "get_calendar")
+    tool_search_index._VECTOR_CACHE[wire_a] = [0.0, 1.0]  # noqa: SLF001
+    tool_search_index._VECTOR_CACHE[wire_b] = [1.0, 0.0]  # noqa: SLF001
+    async with SessionLocal() as db:
+        toolsets = await build_searchable_mcp_toolsets(db, [srv_a, srv_b])
+    assert len(toolsets) == 1
+    toolset = toolsets[0]
+    try:
+        names = {tool.name for tool in await toolset.get_tools()}
+        assert "search_tools" in names
+        assert "load_tool" in names
+        assert not any("__search_tools" in name for name in names)
+        deferred = {tool.name for tool in await toolset._source.get_tools()}  # noqa: SLF001
+        assert deferred == {wire_a, wire_b}
+    finally:
+        await toolset.close()
+        tool_search_index._VECTOR_CACHE.pop(wire_a, None)  # noqa: SLF001
+        tool_search_index._VECTOR_CACHE.pop(wire_b, None)  # noqa: SLF001
 
 
 async def test_empty_whitelist_mounts_no_mcp() -> None:

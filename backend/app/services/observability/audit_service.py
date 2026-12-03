@@ -33,7 +33,10 @@ async def write_audit(
     resource_type: str,
     resource_id: str = "",
     detail: dict | None = None,
+    session_factory=None,
 ) -> None:
+    """写一条审计。session_factory 可选：独立事件循环里的调用方（如技能沙箱）
+    传 NullPool 会话工厂，避免全局 engine 的池化连接跨 loop 复用。"""
     if action == "":
         raise ValueError("action 不能为空")
     if resource_type == "":
@@ -47,7 +50,7 @@ async def write_audit(
         detail_json=json.dumps(payload, ensure_ascii=False),
         request_id=get_request_id(),
     )
-    async with SessionLocal() as db:
+    async with (session_factory or SessionLocal)() as db:
         db.add(row)
         await db.commit()
     logger.info(

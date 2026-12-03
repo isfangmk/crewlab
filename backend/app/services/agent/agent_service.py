@@ -205,19 +205,19 @@ def agent_to_wire(
 
 
 async def builtin_default_agent(db: AsyncSession) -> ResolvedAgent:
-    """工作台内置默认助理（不落库）：挂全部内置工具/技能，以及全部启用 MCP server。
+    """工作台内置默认助理（不落库）：挂全部内置工具与全部技能，以及全部启用 MCP server。
 
     MCP 按 server 级挂载：动态列举所有健康 server 的业务工具 wire 名作为筛选依据，
     让它们全部进入检索目录；实际挂到模型的是 SearchableToolset，工具不进初始上下文，
     必须经 search_tools 检索、load_tool 加载后可用。新增/删除 MCP server 自动生效。
     """
 
-    # 技能显式展开全部内置 key：只挂磁盘内置技能，不继承用户技能；
-    # 动态取磁盘目录，新增内置技能后自动纳入，无需改这里。
+    # 技能挂全部：磁盘内置 + 用户自建/导入，统一走 list_skill_entries 唯一收口；
+    # 新增技能后自动纳入，无需改这里。
     from app.services.mcp import mcp_service
-    from app.services.skills.skills_service import load_local_skills
+    from app.services.skills.skills_service import list_skill_entries
 
-    builtin_skill_keys = [skill.name for skill in load_local_skills()]
+    skill_keys = sorted(entry.skill.name for entry in await list_skill_entries(db))
     enabled_servers = await mcp_service.list_enabled_servers(db)
     # 只用于选中 server：工具名进白名单让 server 通过筛选，真正装配仍走 searchable。
     all_mcp_tool_names = sorted(
@@ -236,7 +236,7 @@ async def builtin_default_agent(db: AsyncSession) -> ResolvedAgent:
         model="",
         max_turns=0,
         source="builtin",
-        skills=builtin_skill_keys,
+        skills=skill_keys,
     )
 
 

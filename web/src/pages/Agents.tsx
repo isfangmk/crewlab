@@ -547,6 +547,17 @@ function AgentDetailModal({
   const displayName = agent.display_name || SHORT_LABELS[agent.name] || agent.name;
   const isUser = agent.source === 'user';
   const toolCount = agent.tools.length;
+  const toolsByServer = useMemo(() => {
+    const groups = new Map<string, string[]>();
+    for (const wire of agent.tools) {
+      const parts = wire.split('__');
+      const server = parts.length === 3 && parts[0] === 'mcp' ? parts[1] : tr('其它', 'Other');
+      const list = groups.get(server) ?? [];
+      list.push(wire);
+      groups.set(server, list);
+    }
+    return [...groups.entries()].sort(([a], [b]) => a.localeCompare(b));
+  }, [agent.tools, tr]);
 
   const onUse = useCallback(async () => {
     if (busy) return;
@@ -634,7 +645,7 @@ function AgentDetailModal({
           {agent.system_prompt ? (
             <CodeBlock maxHeightClassName="max-h-80">{agent.system_prompt}</CodeBlock>
           ) : (
-            <p className="text-[12px] text-zinc-500">{tr('继承 coordinator 默认提示', 'Inherits the coordinator default prompt')}</p>
+            <p className="text-[12px] text-zinc-500">{tr('使用平台内置主指令', 'Uses the platform built-in instruction')}</p>
           )}
         </DetailSection>
 
@@ -675,15 +686,36 @@ function AgentDetailModal({
           </p>
         </DetailSection>
 
+        <DetailSection title={tr('技能', 'Skills')}>
+          {agent.skills.length === 0 ? (
+            <p className="text-[12px] text-zinc-500">{tr('不挂载任何技能', 'No skills mounted')}</p>
+          ) : (
+            <div className="flex flex-wrap gap-1.5">
+              {agent.skills.map((skill) => (
+                <Chip key={skill} dense className="font-sans">{skill}</Chip>
+              ))}
+            </div>
+          )}
+        </DetailSection>
+
         <DetailSection title={tr('允许使用的 MCP 工具', 'Allowed MCP tools')}>
           {toolCount === 0 ? (
             <p className="text-[12px] text-zinc-500">{tr('不挂载任何 MCP Server（内置工具不受此限制）', 'No MCP server mounted (built-in tools are unaffected)')}</p>
           ) : (
-            <div className="flex flex-wrap gap-1.5">
-              {agent.tools.map((t) => (
-                <Chip key={t} dense className="font-sans">
-                  {t}
-                </Chip>
+            <div className="space-y-1.5">
+              {toolsByServer.map(([server, wires]) => (
+                <details key={server} className="rounded-md border border-zinc-800/60 bg-zinc-950/30 px-2.5 py-1.5">
+                  <summary className="flex cursor-pointer list-none items-center gap-1.5 text-[11px] text-zinc-300">
+                    <ChevronRight size={11} className="shrink-0 text-zinc-500" />
+                    <span className="font-medium">{server}</span>
+                    <span className="text-zinc-500">({wires.length})</span>
+                  </summary>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {wires.map((wire) => (
+                      <Chip key={wire} dense className="font-sans">{wire}</Chip>
+                    ))}
+                  </div>
+                </details>
               ))}
             </div>
           )}

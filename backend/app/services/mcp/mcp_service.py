@@ -164,13 +164,6 @@ def assert_mcp_server_name(server_name: str) -> None:
         raise ValueError(f"MCP Server 名称不能包含 '__': {server_name}")
 
 
-def mcp_toolset_name_prefix(server_name: str) -> str:
-    """目录/发现工具名前缀，形如 mcp__{server}__（与 wire 名规则同源）。"""
-
-    assert_mcp_server_name(server_name)
-    return f"mcp__{server_name}__"
-
-
 def mcp_tool_wire_name(server_name: str, tool_name: str) -> str:
     """与前端 / 助理白名单一致的完整工具名。
 
@@ -200,25 +193,6 @@ def mcp_server_name_from_wire_name(wire_name: str) -> str:
     if parts[1] == "" or parts[2] == "":
         raise ValueError(f"非法 MCP 工具名: {wire_name}")
     return parts[1]
-
-
-def _bind_tool_wire_name(tool: Any, wire_name: str) -> None:
-    """同时改写运行时 name 与 FunctionDeclaration.name。"""
-
-    if wire_name == "":
-        raise ValueError("wire_name 不能为空")
-    tool.name = wire_name
-    original_get = tool._get_declaration  # noqa: SLF001
-
-    def _get_prefixed_declaration(
-        _original_get=original_get, _wire_name=wire_name
-    ):
-        declaration = _original_get()
-        if declaration is not None:
-            declaration.name = _wire_name
-        return declaration
-
-    tool._get_declaration = _get_prefixed_declaration  # noqa: SLF001
 
 
 def render_header_template(
@@ -409,26 +383,34 @@ async def build_searchable_mcp_toolsets(
     servers: list[McpServer],
     allowed_tools: list[str] | None = None,
 ) -> list:
-    """MCP 工具一律不进初始上下文：装配 SearchableToolset，先 search_tools 再 load_tool。
+    """全部 MCP Server 合成一个可搜索目录：search 一次覆盖全库，load 按 wire 名加载。
 
     目录来自 DB tools_cache（CachedMcpCatalogToolset），发现阶段不连远程；
-    检索用 EmbeddingToolIndex。工具再多也只占一个检索入口，模型按需加载。
+    检索用 EmbeddingToolIndex。工具不进初始上下文，模型按需加载。
+
+    每台 Server 的 discovery 工具不再按 server 改名——合并后只有一个入口
+    （search_tools/load_tool/...），避免模型只搜某一台而漏掉其它 Server 的工具。
+    wire 名 mcp__{server}__{tool} 保留原名，检索结果与 load 都据此区分 Server。
 
     allowed_tools 是助理的工具白名单：空列表不挂任何 MCP 工具；None 表示不过滤
     （供无助理上下文的内部调用）。白名单非空时它就是唯一口径：Server 内没被勾选的
-    工具不进检索目录，也就搜不到、调不了；被勾选的工具同样要靠 search/load 获取，
-    不做免检索直塞。未挂载的 Server 根本不会进入本函数，因此它的工具既不可见也搜不到。
+    工具不进检索目录。
     """
 
-    from app.services.mcp.mcp_catalog_toolset import CachedMcpCatalogToolset, McpToolsView
+    from app.services.mcp.mcp_catalog_toolset import (
+        CachedMcpCatalogToolset,
+        CombinedMcpCatalogToolset,
+        McpToolsView,
+    )
     from app.services.mcp.tool_search_index import (
         EmbeddingToolIndex,
         PrefetchingEmbeddingToolset,
     )
 
     allowed = None if allowed_tools is None else set(allowed_tools)
-    toolsets = []
+    sources: list = []
     skipped: list[str] = []
+    permitted_all: set[str] = set()
     for server in servers:
         # 启用但未探测成功的 server 不可用：显式跳过并记日志，
         # 不能让整个对话装配失败（其余 server 与内置工具仍可用）
@@ -436,9 +418,7 @@ async def build_searchable_mcp_toolsets(
             skipped.append(server.name)
             warn_unhealthy_server(server, site="build_toolset")
             continue
-        # 业务工具 wire 名在 source 上；SearchableToolset 不再叠前缀
         source = await CachedMcpCatalogToolset.create(db, server)
-        prefix = mcp_toolset_name_prefix(server.name)
         source_tools = await source.get_tools()
         catalog_names = {tool.name for tool in source_tools}
         permitted = catalog_names if allowed is None else catalog_names & allowed
@@ -450,6 +430,7 @@ async def build_searchable_mcp_toolsets(
         if len(permitted) == 0:
             # 白名单里没有任何这台 Server 的工具：不装配，也不留检索入口
             skipped.append(server.name)
+            await source.close()
             logger.warning(
                 "白名单未勾选该 Server 的任何工具，跳过装配 id=%s name=%s",
                 server.id,
@@ -458,30 +439,38 @@ async def build_searchable_mcp_toolsets(
             continue
         # 检索目录只放白名单允许的工具：未勾选的不出现在检索结果里，
         # 否则白名单形同虚设（模型可以搜到并调用用户明确排除的工具）。
-        searchable_source = (
+        view = (
             source if len(permitted) == len(catalog_names) else McpToolsView(source, visible=permitted)
         )
-        searchable = PrefetchingEmbeddingToolset(
-            namespace=f"mcp__{server.name}",
-            source=searchable_source,
-            tool_name_prefix=None,
-            # EmbeddingToolIndex 与 BM25 同契约；上游类型写死了 BM25
-            index_factory=cast(Any, EmbeddingToolIndex),
-        )
-        # 管理工具单独加前缀，且同步声明名（只改 name 会导致模型仍调用 search_tools）
-        for discovery in searchable._discovery_tools:  # noqa: SLF001
-            _bind_tool_wire_name(discovery, f"{prefix}{discovery.name}")
-        toolsets.append(searchable)
+        sources.append(view)
+        permitted_all |= permitted
         logger.info(
-            "装配可搜索 MCP toolset id=%s name=%s prefix=%s searchable_tools=%s index=embedding source=cache",
+            "合并检索目录纳入 MCP Server id=%s name=%s searchable_tools=%s",
             server.id,
             server.name,
-            prefix,
             sorted(permitted),
         )
+    if not sources:
+        if skipped:
+            logger.warning("本次装配跳过不可用的 MCP Server names=%s", skipped)
+        return []
+    combined = CombinedMcpCatalogToolset(sources)
+    searchable = PrefetchingEmbeddingToolset(
+        # 中性 namespace：仅供第三方库生成 state key，不代表任何 Server 分区
+        namespace="mcp",
+        source=combined,
+        tool_name_prefix=None,
+        # EmbeddingToolIndex 与 BM25 同契约；上游类型写死了 BM25
+        index_factory=cast(Any, EmbeddingToolIndex),
+    )
     if skipped:
         logger.warning("本次装配跳过不可用的 MCP Server names=%s", skipped)
-    return toolsets
+    logger.info(
+        "装配统一可搜索 MCP toolset servers=%s total_searchable=%s index=embedding source=cache",
+        [server.name for server in servers if server.status == "ok"],
+        len(permitted_all),
+    )
+    return [searchable]
 
 
 async def build_direct_mcp_toolsets(

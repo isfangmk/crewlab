@@ -69,7 +69,7 @@ flowchart LR
 - **server 段保留原值**：大小写、连字符都不改，否则 `add-work` 与 `add_work` 会在 wire 上撞名；写入时 `assert_mcp_server_name()` 拒绝 server 名含 `__`（会破坏反解）。
 - **tool 段规范化**：`sanitize_mcp_segment()` 只保留小写字母与数字，其余字符（含大写转小写）统一转 `_`；规范化后为空显式失败。
 - **反解** `mcp_server_name_from_wire_name()` 要求恰好 3 段且中段/尾段非空，否则抛「非法 MCP 工具名」。
-- **单一权威**：前端助理白名单、后端审批名单、运行时工具名、向量库 `ref_id` 全部由 `mcp_tool_wire_name()` 生成；管理工具（discovery）前缀由同源的 `mcp_toolset_name_prefix()` 生成。启动时 `assert_embedding_names_consistent()` 校验向量 `tool_name` 与 wire 规则一致，不一致即暴露（main.py lifespan）。
+- **单一权威**：前端助理白名单、后端审批名单、运行时工具名、向量库 `ref_id` 全部由 `mcp_tool_wire_name()` 生成。启动时 `assert_embedding_names_consistent()` 校验向量 `tool_name` 与 wire 规则一致，不一致即暴露（main.py lifespan）。
 
 ## 工具发现与健康检查的分工
 
@@ -120,30 +120,31 @@ flowchart TD
 
 ## 动态 toolset 两条装配路径（mcp_service.py:396 / :479）
 
-两条路径都**跳过 `status != ok` 的 server**（记 `site=build_toolset` / `build_direct_toolset` 日志，不拖垮整体装配），都靠 `namespace=mcp__{server}` 的 view 做白名单收口。
+两条路径都**跳过 `status != ok` 的 server**（记 `site=build_toolset` / `build_direct_toolset` 日志，不拖垮整体装配）；白名单裁剪都在各 Server 目录上按 wire 名做 `catalog ∩ allowed`。
 
-### build_searchable_mcp_toolsets（默认/对话侧：search → load）
+### build_searchable_mcp_toolsets（默认/对话侧：全库一次 search → load）
 
-工具**不进初始上下文**：用 `CachedMcpCatalogToolset`（读 DB 缓存，发现阶段不连远程）+ `PrefetchingEmbeddingToolset`（`EmbeddingToolIndex`），模型按需 search/load。
+工具**不进初始上下文**：每台 Server 用 `CachedMcpCatalogToolset` 读 DB 缓存（发现阶段不连远程），全部合成一个 `CombinedMcpCatalogToolset`，再由 `PrefetchingEmbeddingToolset`（`EmbeddingToolIndex`）提供**唯一**检索入口。模型只需一个 `search_tools`，一次覆盖全部 Server；检索结果按 wire 名 `mcp__{server}__{tool}` 区分来源，`load_tool` 用这个全名加载。
 
 ```mermaid
 flowchart TD
   SRV["status=ok 的 server"] --> CAT["CachedMcpCatalogToolset.create<br/>目录来自 tools_cache，不连远程"]
-  CAT --> VIEW["白名单收口：catalog ∩ allowed = 唯一口径<br/>allowed 为空则该 Server 不装配"]
-  VIEW --> V["McpToolsView 裁剪检索目录<br/>（load_mcp_resource 是 Server 能力，不裁）"]
-  V --> IDX["PrefetchingEmbeddingToolset<br/>namespace=mcp__{server} · EmbeddingToolIndex"]
-  IDX --> DISC["discovery 管理工具单独加前缀<br/>_bind_tool_wire_name 同步改声明名"]
+  CAT --> VIEW["白名单收口：catalog ∩ allowed = 唯一口径<br/>allowed 命中 0 个则该 Server 不装配"]
+  VIEW --> COMB["CombinedMcpCatalogToolset<br/>全部 Server 目录合成一份 · wire 名天然唯一"]
+  COMB --> IDX["PrefetchingEmbeddingToolset<br/>namespace=mcp（中性，仅生成 state key）· EmbeddingToolIndex"]
+  IDX --> DISC["唯一 discovery 入口 search_tools / load_tool<br/>不带 server 段"]
 ```
 
 要点：
 
+- **一次检索覆盖全库**：discovery 工具（search_tools/load_tool/...）不再按 Server 改名——原来每台 Server 各一套 `mcp__{server}__search_tools`，模型只会搜其中一台、漏掉其它 Server 的工具；合并后只有一个入口，从根上消除漏搜。
+- **全名区分来源**：检索返回的仍是 `mcp__{server}__{tool}`（server 段保留数据库原名），`load_tool` 按全名加载；搜索不分区、结果和加载仍带 server。
 - **白名单是唯一口径**：助理 `tools` 为空 = 不挂任何 MCP Server；非空时未勾选工具不进检索目录（既不出现在检索结果也调不了），被勾选的工具同样走 search/load，不直塞。
-- 管理工具（discovery）单独加 `mcp__{server}__` 前缀，且用 `_bind_tool_wire_name()` **同时改运行时 name 与 FunctionDeclaration.name**——只改 name 会导致模型仍按旧名调用。
-- 白名单在该 Server 上命中 0 个工具时不装配、不留检索入口。
+- 白名单在该 Server 上命中 0 个工具时不装配、不留任何痕迹。
 
 ### build_direct_mcp_toolsets（无人值守节点：已知工具直挂）
 
-已知要用哪些工具时按 wire 名直挂实体（`McpDirectToolset`），初始上下文即拿到工具，**省掉 search/load 轮次**。白名单即唯一口径：`source ∩ allowed` 命中才挂，未声明的一个都不挂；同样用 `McpToolsView` 按 `namespace=mcp__{server}` 收口。
+已知要用哪些工具时按 wire 名直挂实体（`McpDirectToolset`），初始上下文即拿到工具，**省掉 search/load 轮次**。白名单即唯一口径：`source ∩ allowed` 命中才挂，未声明的一个都不挂；同样用 `McpToolsView` 按 wire 名收口。
 
 ## 风险标签与审批（mcp_service.py）
 

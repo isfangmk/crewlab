@@ -167,6 +167,29 @@ class CachedMcpCatalogToolset(BaseToolset):
             )
 
 
+class CombinedMcpCatalogToolset(BaseToolset):
+    """把多台 Server 的目录合成一份：wire 名天然唯一，检索一次覆盖全库。
+
+    生命周期仍归各底层 toolset：close 必须逐个透传，否则 MCP session 泄漏。
+    """
+
+    def __init__(self, sources: list[BaseToolset]) -> None:
+        super().__init__()
+        self._sources = sources
+
+    async def get_tools(
+        self, readonly_context: Optional[ReadonlyContext] = None
+    ) -> list[BaseTool]:
+        tools: list[BaseTool] = []
+        for source in self._sources:
+            tools.extend(await source.get_tools(readonly_context))
+        return tools
+
+    async def close(self) -> None:
+        for source in self._sources:
+            await source.close()
+
+
 class McpDirectToolset(BaseToolset):
     """按 wire 名直接暴露指定工具实体：已知要用哪些工具的无人值守节点用。
 

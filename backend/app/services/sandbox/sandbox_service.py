@@ -320,6 +320,9 @@ async def _log_profile_decision(
                 "image": image,
                 "uid": uid,
             },
+            # 技能执行器在独立事件循环里跑：用 NullPool 会话工厂，
+            # 避免全局 engine 的池化连接跨 loop 复用（与 _record 同口径）。
+            session_factory=_record_sessionmaker(),
         )
 
 
