@@ -125,6 +125,9 @@ async def _loop(root: Path) -> None:
         try:
             async with leader.hold() as held:
                 if held:
+                    from app.services.platform.app_settings_service import (
+                        ensure_default_settings,
+                    )
                     from app.services.tenant.tenant_context import (
                         list_tenant_ids,
                         tenant_session,
@@ -132,10 +135,19 @@ async def _loop(root: Path) -> None:
 
                     stats = {"created": 0, "updated": 0, "deleted": 0, "unchanged": 0}
                     for tid in await list_tenant_ids():
-                        async with tenant_session(tid) as db:
-                            one = await sync_vault_once(db, root)
-                        for key in stats:
-                            stats[key] += one[key]
+                        try:
+                            async with tenant_session(tid) as db:
+                                # 活跃租户可能缺默认配置（历史/测试库未 seed）：
+                                # 在本租户上下文补齐，避免同步时缺 knowledge.chunk_size 显式失败。
+                                await ensure_default_settings(db)
+                                one = await sync_vault_once(db, root)
+                            for key in stats:
+                                stats[key] += one[key]
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception:  # noqa: BLE001 — 单租户失败只跳过，不影响其他租户
+                            logger.exception("内置知识库单租户同步失败，本轮跳过 tenant_id=%s", tid)
+                            continue
                     if first_round:
                         logger.info(
                             "内置知识库启动同步 dir=%s created=%s updated=%s deleted=%s unchanged=%s",

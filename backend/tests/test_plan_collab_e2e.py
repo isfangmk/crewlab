@@ -1,8 +1,8 @@
 """端到端：任务列表与多智能体协作。
 
 前置：后端已用 scripts/service.ps1 启动，且配置了可用模型。
-只造专属随机 tag 的会话；不各自清理数据，靠唯一前缀精确查自己的数据，
-能在历史数据累积下反复跑。
+只造专属随机 tag 的会话；conftest 的差集清理夹具在每个测试后删除新增数据，
+历史累积数据由唯一前缀精确隔离，可反复跑。
 """
 
 from __future__ import annotations
@@ -141,9 +141,18 @@ async def test_delegate_task_sub_sessions_and_recovery() -> None:
         assert roles == {"数字员", "文字员"}, collab_frames[-1]
 
         # 权威 API：成员映射落库，含子 session_id
-        resp = await client.get(f"/api/v1/chat/sessions/{sid}/collaboration-members")
-        resp.raise_for_status()
-        members = resp.json()["items"]
+        # 父回合 done 先于慢子代理终态落库；轮询等待成员真正终态，禁止醒来即断言。
+        for _ in range(120):
+            resp = await client.get(f"/api/v1/chat/sessions/{sid}/collaboration-members")
+            resp.raise_for_status()
+            members = resp.json()["items"]
+            if len(members) == 2 and all(
+                m["session_id"] and m["session_id"] != "pending"
+                and m["status"] in ("done", "failed", "stopped")
+                for m in members
+            ):
+                break
+            await asyncio.sleep(0.5)
         assert len(members) == 2
         child_ids = [m["session_id"] for m in members]
         assert all(cid and cid != "pending" for cid in child_ids), members

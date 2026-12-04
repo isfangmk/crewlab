@@ -233,14 +233,19 @@ export default function KnowledgePage() {
   useEffect(() => {
     const docId = searchParams.get('doc');
     if (!docId) return;
+    let cancelled = false;
     void getDoc(docId)
-      .then((doc) => setDocModal({ doc, mode: 'view' }))
-      .catch((e: unknown) => setErr(errorText(e)))
+      .then((doc) => { if (!cancelled) setDocModal({ doc, mode: 'view' }); })
+      .catch((e: unknown) => { if (!cancelled) setErr(errorText(e)); })
       .finally(() => {
+        // A→B 深链切换时旧请求作废：既不能用 A 的文档覆盖 B，也不能
+        // 用 A 的旧 searchParams 把 B 的 doc 参数删掉。
+        if (cancelled) return;
         const next = new URLSearchParams(searchParams);
         next.delete('doc');
         setSearchParams(next, { replace: true });
       });
+    return () => { cancelled = true; };
   }, [searchParams, setSearchParams]);
   const [deleting, setDeleting] = useState<KnowledgeDoc | null>(null);
   // 文档标题筛选（服务端 q 过滤）

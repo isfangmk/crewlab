@@ -48,11 +48,14 @@ async def _resolve_actor(tool_context: Any) -> int:
     session_id = getattr(session, "id", "") or ""
     if not session_id:
         raise ValueError("缺少会话上下文，无法确定操作身份")
-    from app.db import SessionLocal
+    from app.db import SessionLocal, bypass_tenant_filter
     from app.models.chat import ChatSession
 
+    # 后台回合不继承 HTTP 租户上下文：按 session.id（全局唯一）反查归属用户，
+    # 显式 bypass 读取；本查询只取 owner_user_id，不读取任何租户业务数据。
     async with SessionLocal() as db:
-        row = await db.get(ChatSession, session_id)
+        with bypass_tenant_filter():
+            row = await db.get(ChatSession, session_id)
         if row is None or row.owner_user_id is None:
             raise ValueError("会话未绑定用户，无法确定操作身份")
         return int(row.owner_user_id)
@@ -129,17 +132,40 @@ async def _call_api(
     # 延迟导入避免 app.main → api → agent_service → catalog → platform_api 的循环
     from app.main import app as fastapi_app
 
-    transport = httpx.ASGITransport(app=fastapi_app)
-    async with httpx.AsyncClient(
-        transport=transport, base_url="http://platform-internal", timeout=60.0
-    ) as client:
-        response = await client.request(
-            entry.method,
-            path,
-            params=query or None,
-            json=body,
-            headers=internal_call_headers(actor_user_id),
-        )
+    # 进程内 ASGITransport 与调用方同处一个 task/context：内层中间件的
+    # set_tenant_id(None) 与 require_auth 的写入会污染本回合后续 DB 读写。
+    # 调用前后对四个 ContextVar 做 token 快照并恢复，日志留痕调用路径与前后租户。
+    from app.request_context import (
+        request_id_var,
+        session_id_var,
+        tenant_id_var,
+        user_id_var,
+    )
+
+    tokens = (
+        request_id_var.set(request_id_var.get()),
+        user_id_var.set(user_id_var.get()),
+        session_id_var.set(session_id_var.get()),
+        tenant_id_var.set(tenant_id_var.get()),
+    )
+    tenant_before = tenant_id_var.get()
+    try:
+        transport = httpx.ASGITransport(app=fastapi_app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://platform-internal", timeout=60.0
+        ) as client:
+            response = await client.request(
+                entry.method,
+                path,
+                params=query or None,
+                json=body,
+                headers=internal_call_headers(actor_user_id),
+            )
+    finally:
+        for var, token in zip(
+            (request_id_var, user_id_var, session_id_var, tenant_id_var), tokens
+        ):
+            var.reset(token)
 
     # 摘要：只回状态与结果片段，避免大响应撑爆上下文（after_tool_callback 还会再截）
     text = response.text
@@ -153,10 +179,14 @@ async def _call_api(
         summary = {k: summary[k] for k in list(summary)[:30]}
 
     logger.info(
-        "平台助手调用接口 actor=%s api=%s status=%s",
+        "平台助手调用接口 actor=%s api=%s method=%s path=%s status=%s tenant_before=%s tenant_after=%s",
         actor_user_id,
         entry.api_id,
+        entry.method,
+        path,
         response.status_code,
+        tenant_before,
+        tenant_id_var.get(),
     )
     return {
         "status_code": response.status_code,

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BarChart3,
@@ -112,29 +112,46 @@ export default function RuntimeCoveragePage() {
     状态: enabled ? tr('采集中', 'collecting') : tr('未启用', 'disabled'),
   });
 
+  // 明细弹窗的请求序号：连续点击不同文件时只接受最后一次响应。
+  const detailSeq = useRef(0);
+
   const openFile = useCallback(async (path: string) => {
+    const current = ++detailSeq.current;
     setDetailLoading(true);
     setErr('');
     try {
-      setDetail(await getRuntimeCoverageFile(path));
+      const detail = await getRuntimeCoverageFile(path);
+      if (current !== detailSeq.current) return;
+      setDetail(detail);
     } catch (e) {
+      if (current !== detailSeq.current) return;
       setErr(errorText(e));
       setDetail(null);
     } finally {
-      setDetailLoading(false);
+      if (current === detailSeq.current) setDetailLoading(false);
     }
+  }, []);
+
+  const closeDetail = useCallback(() => {
+    detailSeq.current += 1;
+    setDetail(null);
   }, []);
 
   const confirmReset = useCallback(async () => {
     if (!resetTarget) return;
-    await resetRuntimeCoverageFile(resetTarget);
     const path = resetTarget;
-    setResetTarget(null);
-    setDetail(null);
-    await load();
-    // 若代码仍在执行，清掉的历史会被实时采集立刻补回——这正是预期行为。
-    setDetail(await getRuntimeCoverageFile(path));
-  }, [resetTarget, load]);
+    try {
+      await resetRuntimeCoverageFile(path);
+      await load();
+      // 若代码仍在执行，清掉的历史会被实时采集立刻补回——这正是预期行为。
+      await openFile(path);
+      // 全部成功后再关弹窗：ConfirmDialog 的 onConfirm 会在 resolve 后自行 onClose。
+      setResetTarget(null);
+    } catch (e) {
+      // 重新抛出交给 ConfirmDialog 在仍打开的弹窗内展示，失败不关闭让用户重试。
+      throw e;
+    }
+  }, [resetTarget, load, openFile]);
 
   const toggle = (name: string) => setExpanded((prev) => {
     const next = new Set(prev);
@@ -192,8 +209,13 @@ export default function RuntimeCoveragePage() {
             </div>
 
             {grouped.map(({ group, files }) => {
-              const matched = query.trim()
-                ? files.filter((f) => f.path.toLowerCase().includes(query.trim().toLowerCase()) || group.name.includes(query.trim()))
+              const q = query.trim().toLowerCase();
+              const matched = q
+                ? files.filter((f) =>
+                    f.path.toLowerCase().includes(q)
+                    || group.name.toLowerCase().includes(q)
+                    || group.en.toLowerCase().includes(q),
+                  )
                 : files;
               if (matched.length === 0) return null;
               const covered = matched.reduce((n, f) => n + f.data.summary.covered_lines, 0);
@@ -261,7 +283,7 @@ export default function RuntimeCoveragePage() {
 
       <Modal
         open={detail !== null}
-        onClose={() => setDetail(null)}
+        onClose={closeDetail}
         title={tr('文件覆盖率明细', 'File coverage detail')}
         size="xl"
         resizable

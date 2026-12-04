@@ -11,19 +11,14 @@ import {
 } from '@/components/ui/Popover';
 import { cn } from '@/lib/cn';
 
-const PLAN_LABEL: Record<PlanItem['status'], string> = {
-  todo: '未开始',
-  running: '进行中',
-  done: '已完成',
-  failed: '失败',
-};
-
-const MEMBER_LABEL: Record<CollaborationMember['status'], string> = {
-  running: '运行中',
-  done: '已完成',
-  failed: '失败',
-  stopped: '已停止',
-  superseded: '已替换',
+// 状态标签：中英对照集中于此，交给调用方传入的 tr 翻译成当前语言。
+const STATUS_LABEL: Record<PlanItem['status'] | CollaborationMember['status'], [string, string]> = {
+  todo: ['未开始', 'Not started'],
+  running: ['运行中', 'Running'],
+  done: ['已完成', 'Done'],
+  failed: ['失败', 'Failed'],
+  stopped: ['已停止', 'Stopped'],
+  superseded: ['已替换', 'Superseded'],
 };
 
 // 状态只用小圆点 + 文字：进行中强调色脉冲，完成中性，失败警示色。
@@ -45,7 +40,8 @@ function Status({
           : status === 'stopped'
             ? 'bg-warn'
             : 'bg-text-faint';
-  const label = PLAN_LABEL[status as PlanItem['status']] ?? MEMBER_LABEL[status as CollaborationMember['status']];
+  const [zh, en] = STATUS_LABEL[status];
+  const label = tr(zh, en);
   return (
     <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-text-muted">
       <span className={cn('h-1.5 w-1.5 rounded-full', tone)} aria-hidden />

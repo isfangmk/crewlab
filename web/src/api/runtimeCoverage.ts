@@ -9,10 +9,13 @@ export type CoverageSummary = {
   percent_covered_display: string;
 };
 
+// 逐文件 summary 不带 percent_covered_display（该字段只在顶层汇总生成）。
+export type FileSummary = Omit<CoverageSummary, 'percent_covered_display'>;
+
 export type CoverageFile = {
   executed_lines: number[];
   missing_lines: number[];
-  summary: CoverageSummary;
+  summary: FileSummary;
 };
 
 export type CoverageSnapshot = {

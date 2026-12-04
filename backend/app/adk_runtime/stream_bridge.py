@@ -55,6 +55,9 @@ class _TurnBuffer:
     had_answer_text: bool = False
     # 本回合已流式下发的正文累积，仅供插话中断时补写回 ADK session（DB 侧由 persister 落库）
     answer_parts: list[str] = field(default_factory=list)
+    # answer_parts 中已补写回 ADK session 的字符数：中断补写只处理未落库的尾部，
+    # 防止同一段正文被重复 append（ADK 终态事件已落库时尤其重要）。
+    answer_persisted_chars: int = 0
     final_partial_seen: bool = False
     # 与正文同理：跳过 ADK 终包对已推 partial 思考的整段回放
     final_thought_partial_seen: bool = False
@@ -378,10 +381,12 @@ async def _iter_runner_events(
                     session_id,
                     event_error_code,
                 )
-                # 把已流式下发的半句补进 ADK session：否则 ADK 历史里本轮只有
+                # 把尚未补写回 ADK session 的半句写入：否则 ADK 历史里本轮只有
                 # user 消息，下一轮模型会看到两条连续 user 而把插话当成补充要求，
                 # 继续答上一个问题（DB 已落半句，两轨必须一致）。
-                half_text = "".join(buf.answer_parts)
+                # 只取 answer_parts 的未落库尾部：已 append 过的正文不再重复写。
+                full_text = "".join(buf.answer_parts)
+                half_text = full_text[buf.answer_persisted_chars :]
                 if half_text:
                     try:
                         adk_session = await runner.session_service.get_session(
@@ -398,10 +403,13 @@ async def _iter_runner_events(
                                     ),
                                 ),
                             )
+                            # 补写成功才推进偏移：失败时保留未落库尾部，便于重试。
+                            buf.answer_persisted_chars = len(full_text)
                             logger.info(
-                                "插话半句已补写回 ADK session session_id=%s len=%s",
+                                "插话半句已补写回 ADK session session_id=%s len=%s total=%s",
                                 session_id,
                                 len(half_text),
+                                len(full_text),
                             )
                         else:
                             logger.warning(

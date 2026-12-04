@@ -6,6 +6,7 @@ import { Loader2, Save } from 'lucide-react';
 import { listSettings, setSetting } from '@/api/settings';
 import { useI18n } from '@/i18n/locale';
 import { errorText } from '@/lib/errors';
+import { useAuth } from '@/store/auth';
 
 // 沙箱档位策略：仅一个租户级开关，决定本租户是否允许联网档。
 const CATEGORY = 'sandbox';
@@ -13,28 +14,27 @@ const NETWORK_KEY = 'network_enabled';
 
 export default function SettingsSandbox() {
   const { tr } = useI18n();
+  // 该配置是租户级：切换租户必须重新加载，且要防止旧租户的慢响应覆盖新值。
+  const tenantId = useAuth((s) => s.tenantId);
   const [networkEnabled, setNetworkEnabled] = useState<'true' | 'false'>('false');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    try {
-      const res = await listSettings(CATEGORY);
-      const row = res.items.find((i) => i.key === NETWORK_KEY);
-      // 老租户未种入该键时按 fail-closed 处理：默认不允许联网档。
-      setNetworkEnabled(row?.value === 'true' ? 'true' : 'false');
-      setErr(null);
-    } catch (e) {
-      setErr(errorText(e));
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
   useEffect(() => {
-    void load();
-  }, [load]);
+    let cancelled = false;
+    setLoading(true);
+    void listSettings(CATEGORY)
+      .then((res) => {
+        if (cancelled) return;
+        const row = res.items.find((i) => i.key === NETWORK_KEY);
+        setNetworkEnabled(row?.value === 'true' ? 'true' : 'false');
+        setErr(null);
+      })
+      .catch((e) => { if (!cancelled) setErr(errorText(e)); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [tenantId]);
 
   const onSave = useCallback(async () => {
     setSaving(true);

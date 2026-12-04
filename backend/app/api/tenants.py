@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
@@ -17,6 +19,7 @@ from app.services.platform.auth_service import AuthUser, hash_password
 from app.services.tenant.tenant_context import tenant_session
 
 router = APIRouter(tags=["tenants"])
+logger = logging.getLogger(__name__)
 
 
 class TenantOut(BaseModel):
@@ -83,8 +86,10 @@ async def create_tenant(
     """新建租户。"""
     with bypass_tenant_filter():
         if await db.scalar(select(Tenant).where(Tenant.slug == body.slug)) is not None:
+            logger.info("新建租户失败：slug 已存在 actor=%s slug=%s", admin.id, body.slug)
             raise HTTPException(status_code=409, detail="租户 slug 已存在")
         if await db.scalar(select(Tenant).where(Tenant.name == body.name)) is not None:
+            logger.info("新建租户失败：名称已存在 actor=%s name=%s", admin.id, body.name)
             raise HTTPException(status_code=409, detail="租户名称已存在")
         row = Tenant(name=body.name, slug=body.slug, status=body.status)
         db.add(row)
@@ -102,6 +107,10 @@ async def create_tenant(
         detail={"name": row.name, "slug": row.slug},
     )
     await db.commit()
+    logger.info(
+        "新建租户成功 actor=%s tenant_id=%s name=%s slug=%s status=%s",
+        admin.id, row.id, row.name, row.slug, row.status,
+    )
     return _to_out(row)
 
 
@@ -116,9 +125,11 @@ async def update_tenant(
     with bypass_tenant_filter():
         row = await db.get(Tenant, tenant_id)
         if row is None:
+            logger.info("更新租户失败：租户不存在 actor=%s tenant_id=%s", admin.id, tenant_id)
             raise HTTPException(status_code=404, detail="租户不存在")
         dup = await db.scalar(select(Tenant).where(Tenant.name == body.name, Tenant.id != tenant_id))
         if dup is not None:
+            logger.info("更新租户失败：名称已存在 actor=%s tenant_id=%s name=%s", admin.id, tenant_id, body.name)
             raise HTTPException(status_code=409, detail="租户名称已存在")
         row.name = body.name
         row.status = body.status
@@ -130,6 +141,10 @@ async def update_tenant(
         detail={"status": body.status},
     )
     await db.commit()
+    logger.info(
+        "更新租户成功 actor=%s tenant_id=%s name=%s status=%s",
+        admin.id, tenant_id, body.name, body.status,
+    )
     return _to_out(row)
 
 
@@ -160,8 +175,10 @@ async def add_member(
     """在租户下新建成员用户（邮箱全平台唯一）。"""
     with bypass_tenant_filter():
         if await db.get(Tenant, tenant_id) is None:
+            logger.info("新增成员失败：租户不存在 actor=%s tenant_id=%s", admin.id, tenant_id)
             raise HTTPException(status_code=404, detail="租户不存在")
         if await db.scalar(select(User).where(User.email == body.email)) is not None:
+            logger.info("新增成员失败：邮箱已存在 actor=%s tenant_id=%s email=%s", admin.id, tenant_id, body.email)
             raise HTTPException(status_code=409, detail="邮箱已存在")
         row = User(
             email=body.email,
@@ -182,6 +199,10 @@ async def add_member(
         detail={"email": body.email, "role": body.role},
     )
     await db.commit()
+    logger.info(
+        "新增成员成功 actor=%s tenant_id=%s user_id=%s email=%s role=%s",
+        admin.id, tenant_id, row.id, row.email, row.role,
+    )
     return MemberOut(id=row.id, email=row.email, display_name=row.display_name, role=row.role, status=row.status)
 
 
@@ -196,8 +217,10 @@ async def remove_member(
     with bypass_tenant_filter():
         row = await db.scalar(select(User).where(User.id == user_id, User.tenant_id == tenant_id))
         if row is None:
+            logger.info("移除成员失败：成员不存在 actor=%s tenant_id=%s user_id=%s", admin.id, tenant_id, user_id)
             raise HTTPException(status_code=404, detail="成员不存在")
         if row.id == admin.id:
+            logger.info("移除成员失败：禁止禁用自己 actor=%s tenant_id=%s user_id=%s", admin.id, tenant_id, user_id)
             raise HTTPException(status_code=400, detail="不能禁用自己")
         row.status = "disabled"
     await write_audit(
@@ -208,4 +231,8 @@ async def remove_member(
         detail={"user_id": user_id},
     )
     await db.commit()
+    logger.info(
+        "移除成员成功 actor=%s tenant_id=%s user_id=%s status=disabled",
+        admin.id, tenant_id, user_id,
+    )
     return {"ok": True}

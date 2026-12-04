@@ -80,11 +80,15 @@ def hash_token(raw_token: str) -> str:
 async def ensure_bootstrap_admin(db: AsyncSession) -> User:
     """库中无用户时，用 AUTH_ADMIN_EMAIL + AUTH_TOKEN 创建首个管理员。"""
 
+    from app.db import bypass_tenant_filter
+
     admin_email = bootstrap_admin_email()
-    existing = await db.scalar(select(User).where(User.email == admin_email))
-    if existing is not None:
-        return existing
-    count = await db.scalar(select(User.id).limit(1))
+    # 身份引导在全局范围查重（启动期无请求租户），显式 bypass；禁止依赖 fail-open。
+    with bypass_tenant_filter():
+        existing = await db.scalar(select(User).where(User.email == admin_email))
+        if existing is not None:
+            return existing
+        count = await db.scalar(select(User.id).limit(1))
     if count is not None:
         raise RuntimeError(
             f"已有用户但缺少 bootstrap 管理员 {admin_email}，拒绝静默创建"
@@ -120,11 +124,15 @@ async def issue_token(db: AsyncSession, user: User, *, days: int = 30) -> str:
 
 
 async def authenticate(db: AsyncSession, email: str, password: str) -> tuple[User, str]:
+    from app.db import bypass_tenant_filter
+
     if email == "":
         raise ValueError("email 不能为空")
     if password == "":
         raise ValueError("password 不能为空")
-    user = await db.scalar(select(User).where(User.email == email))
+    # 登录按全局唯一邮箱定位身份，此时尚无租户上下文；显式 bypass，禁止依赖 fail-open。
+    with bypass_tenant_filter():
+        user = await db.scalar(select(User).where(User.email == email))
     if user is None:
         raise LookupError("邮箱或密码错误")
     if user.status != "active":
@@ -136,6 +144,8 @@ async def authenticate(db: AsyncSession, email: str, password: str) -> tuple[Use
 
 
 async def resolve_bearer(db: AsyncSession, raw_token: str) -> AuthUser:
+    from app.db import bypass_tenant_filter
+
     if raw_token == "":
         raise LookupError("无效 Token")
     th = hash_token(raw_token)
@@ -144,7 +154,9 @@ async def resolve_bearer(db: AsyncSession, raw_token: str) -> AuthUser:
         raise LookupError("无效 Token")
     if row.expires_at is not None and row.expires_at < datetime.now(timezone.utc):
         raise LookupError("Token 已过期")
-    user = await db.get(User, row.user_id)
+    # 鉴权发生在租户上下文确立之前，按全局唯一 token 反查用户；显式 bypass。
+    with bypass_tenant_filter():
+        user = await db.get(User, row.user_id)
     if user is None:
         raise LookupError("Token 对应用户不存在")
     if user.status != "active":
@@ -167,7 +179,11 @@ async def resolve_user_id(db: AsyncSession, user_id: int) -> AuthUser:
     """
     if not isinstance(user_id, int) or user_id < 1:
         raise LookupError("无效 user_id")
-    user = await db.get(User, user_id)
+    from app.db import bypass_tenant_filter
+
+    # 内部可信调用，身份确定前无租户上下文；显式 bypass 全局反查用户。
+    with bypass_tenant_filter():
+        user = await db.get(User, user_id)
     if user is None:
         raise LookupError("用户不存在")
     if user.status != "active":
@@ -196,7 +212,11 @@ async def create_user(
         raise ValueError("display_name 不能为空")
     if role not in _ROLES:
         raise ValueError(f"role 非法: {role}")
-    dup = await db.scalar(select(User).where(User.email == email))
+    from app.db import bypass_tenant_filter
+
+    # email 全局唯一，查重必须跨租户；显式 bypass，写入 tenant_id 仍由上下文提供。
+    with bypass_tenant_filter():
+        dup = await db.scalar(select(User).where(User.email == email))
     if dup is not None:
         raise ValueError(f"邮箱已存在: {email}")
     row = User(

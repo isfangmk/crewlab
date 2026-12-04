@@ -5,7 +5,9 @@
 2. 写入自动打标：在无显式 tenant_id 时按 ContextVar 落到当前租户。
 3. 共享资源 key 隔离：tenant_key / 向量 namespace 带租户前缀。
 
-测试自建专属租户（slug 前缀 itest_）与会话/记忆行，不污染用户数据。
+测试自建专属租户（itest_ 前缀）与会话/记忆行，不污染用户数据。
+跨租户隔离必须有两个不同租户才能验证，这是本文件的固有需要；
+自建租户由 conftest 白名单清理按本次新增租户 id 精确删除，绝不触碰真实租户。
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ from app.models.chat import ChatSession
 from app.models.memory import MemoryItem
 from app.models.tenant import Tenant
 from app.request_context import require_tenant_id, set_tenant_id, tenant_id_var
+from tests.conftest import TEST_TENANT_ID
 
 
 @pytest.fixture
@@ -109,11 +112,12 @@ def test_tenant_key_and_vector_namespace() -> None:
     from app.redis import tenant_key
     from app.vector_store import KNOWLEDGE_NAMESPACE, _TenantScopedVectorStore
 
-    token = _set(42)
+    # 用固定测试租户验证 key 前缀，避免硬编码非测试租户 id。
+    token = _set(TEST_TENANT_ID)
     try:
-        assert tenant_key("notify", "7") == "t42:notify:7"
-        assert tenant_key("evt", "wf", "abc") == "t42:evt:wf:abc"
-        assert _TenantScopedVectorStore._ns(KNOWLEDGE_NAMESPACE) == f"t42:{KNOWLEDGE_NAMESPACE}"
+        assert tenant_key("notify", "7") == f"t{TEST_TENANT_ID}:notify:7"
+        assert tenant_key("evt", "wf", "abc") == f"t{TEST_TENANT_ID}:evt:wf:abc"
+        assert _TenantScopedVectorStore._ns(KNOWLEDGE_NAMESPACE) == f"t{TEST_TENANT_ID}:{KNOWLEDGE_NAMESPACE}"
     finally:
         tenant_id_var.reset(token)
 

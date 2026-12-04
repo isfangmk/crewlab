@@ -177,46 +177,21 @@ async def lifespan(_app: FastAPI):
     await _run_migrations()
 
     # 多租户：全空库时建 id=1 默认租户，供启动期 seed 与请求上下文使用。
-    # 固定测试租户：测试统一在它下面造数据，与真实租户隔离（不靠测试各自随机建租户）。
     from app.request_context import set_tenant_id
     from app.db import bypass_tenant_filter
     from app.models.tenant import Tenant
-    from app.models.user import User
-    from app.services.platform.auth_service import hash_password
-    from app.services.platform.app_settings_service import ensure_default_settings
 
-    TEST_TENANT_ID = 90000001
-    TEST_ADMIN_EMAIL = "test-seed@local"
     async with SessionLocal() as db:
         with bypass_tenant_filter():
-            if await db.scalar(select(Tenant).where(Tenant.id == 1)) is None:
+            created_default_tenant = (
+                await db.scalar(select(Tenant).where(Tenant.id == 1)) is None
+            )
+            if created_default_tenant:
                 db.add(Tenant(id=1, name="默认租户", slug="default", status="active"))
-            if await db.scalar(select(Tenant).where(Tenant.id == TEST_TENANT_ID)) is None:
-                db.add(Tenant(id=TEST_TENANT_ID, name="测试租户", slug="test-seed", status="active"))
-            if await db.scalar(select(User).where(User.email == TEST_ADMIN_EMAIL)) is None:
-                db.add(User(
-                    email=TEST_ADMIN_EMAIL,
-                    display_name="Test Admin",
-                    password_hash=hash_password(settings.auth_token),
-                    role="admin",
-                    status="active",
-                    tenant_id=TEST_TENANT_ID,
-                    is_platform_admin=False,
-                ))
         await db.commit()
+    logger.info("默认租户就绪 tenant_id=1 created=%s", created_default_tenant)
 
-    # 测试租户也要有默认配置：ensure_default_settings 按当前租户 ContextVar 写，
-    # 启动期上面的 seed 只覆盖 id=1，测试租户此前从未 seed，导致审批/知识库/设置
-    # 等接口因缺 key 返回 400。这里切到测试租户补一次，幂等。
-    test_token = set_tenant_id(TEST_TENANT_ID)
-    try:
-        async with SessionLocal() as db:
-            await ensure_default_settings(db)
-    finally:
-        from app.request_context import tenant_id_var
-
-        tenant_id_var.reset(test_token)
-
+    # 启动期真实 bootstrap 全部落在 id=1 默认租户上下文
     set_tenant_id(1)
 
     # 上次进程退出时可能留下 syncing 状态；启动后统一标为可重试的失败

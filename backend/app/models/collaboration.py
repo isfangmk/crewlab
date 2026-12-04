@@ -63,11 +63,11 @@ class CollaborationMember(TenantScopedMixin, Base):
     )
     role: Mapped[str] = mapped_column(String(128), nullable=False)
     task: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    # 一次派发的批次 id：同批成员共享，用于判定「全部终态」与 supersede。
+    # 一次派发的批次 id：同批成员共享，用于判定「全部终态」。
     dispatch_id: Mapped[str] = mapped_column(
         String(36), nullable=False, default="", server_default=""
     )
-    # running | done | failed | stopped | superseded
+    # running | done | failed | stopped
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="running")
     # 边跑边落的结论（assistant 正文增量追加）；失败/停止前的部分结论也保留。
     result: Mapped[str | None] = mapped_column(Text, nullable=True)

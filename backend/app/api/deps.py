@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
+import logging
+
 from fastapi import Depends, Header, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_db
-from app.request_context import set_tenant_id, set_user_id
+from app.request_context import set_tenant_id, set_user_id, tenant_id_var
+from app.services.observability.audit_service import write_audit
 from app.services.platform.auth_service import AuthUser, resolve_bearer, resolve_user_id
 from app.services.platform.internal_call import (
     ACTOR_HEADER,
     SECRET_HEADER,
     verify_internal_secret,
 )
+
+logger = logging.getLogger(__name__)
 
 
 async def _resolve_effective_tenant(
@@ -28,8 +33,53 @@ async def _resolve_effective_tenant(
     with bypass_tenant_filter():
         tenant = await db.scalar(select(Tenant).where(Tenant.id == requested))
     if tenant is None or tenant.status != "active":
+        reason = "租户不存在" if tenant is None else "租户已禁用"
+        # 切换失败同样留痕：谁、从哪个租户、切到哪、原因
+        logger.warning(
+            "管理员跨租户切换失败 actor=%s from_tenant=%s target_tenant=%s reason=%s",
+            user.id,
+            user.tenant_id,
+            requested,
+            reason,
+        )
+        await _audit_tenant_switch(
+            user, requested, success=False, reason=reason
+        )
         raise HTTPException(status_code=403, detail="目标租户不存在或已禁用")
+    logger.info(
+        "管理员跨租户切换成功 actor=%s from_tenant=%s target_tenant=%s",
+        user.id,
+        user.tenant_id,
+        tenant.id,
+    )
+    await _audit_tenant_switch(user, tenant.id, success=True)
     return tenant.id
+
+
+async def _audit_tenant_switch(
+    user: AuthUser, target: int, *, success: bool, reason: str = ""
+) -> None:
+    """把跨租户切换写入审计表，覆盖成功与失败。
+
+    此时尚未 set_tenant_id，审计行需带租户上下文；显式用 actor 自身租户写完后恢复，
+    审计记录的目标租户放 detail，便于按操作者租户检索。
+    """
+    token = tenant_id_var.set(user.tenant_id)
+    try:
+        await write_audit(
+            actor_user_id=user.id,
+            action="tenant.switch",
+            resource_type="tenant",
+            resource_id=str(target),
+            detail={
+                "from_tenant_id": user.tenant_id,
+                "target_tenant_id": target,
+                "success": success,
+                "reason": reason,
+            },
+        )
+    finally:
+        tenant_id_var.reset(token)
 
 
 async def require_auth(

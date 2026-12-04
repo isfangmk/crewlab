@@ -94,6 +94,7 @@ class LeaderLease:
 
 _STOP_CHANNEL = "stop:signal"
 _local_active: set[str] = set()
+# 本地镜像与 Redis 键同口径：存带租户前缀的任务键，杜绝跨租户同名 task_id 串味。
 _local_stopped: set[str] = set()
 _subscriber_task: asyncio.Task[None] | None = None
 
@@ -106,14 +107,22 @@ def _active_key(task_id: str) -> str:
     return tenant_key("stop:active", task_id)
 
 
+def _local_stop_key(task_id: str) -> str:
+    """本地停止镜像键：与 _stop_key 同口径（tenant_key 带租户前缀）。"""
+
+    return _stop_key(task_id)
+
+
 async def begin(task_id: str) -> None:
     """任务开始：本地登记 + Redis 登记活跃 + 清停止标记（跨 worker 可见）。"""
 
     redis = get_redis()
-    _local_active.add(task_id)
-    _local_stopped.discard(task_id)
+    key = _local_stop_key(task_id)
+    _local_active.add(key)
+    _local_stopped.discard(key)
     await cast(Awaitable[int], redis.set(_active_key(task_id), "1", ex=3600))
     await cast(Awaitable[int], redis.delete(_stop_key(task_id)))
+    logger.info("任务开始登记 key=%s", key)
 
 
 async def request_stop(task_id: str) -> bool:
@@ -124,32 +133,36 @@ async def request_stop(task_id: str) -> bool:
     """
 
     redis = get_redis()
-    active = task_id in _local_active or bool(
+    key = _local_stop_key(task_id)
+    active = key in _local_active or bool(
         await cast(Awaitable[int], redis.exists(_active_key(task_id)))
     )
     if not active:
-        logger.info("停止请求被忽略：任务不存在或已结束 task_id=%s", task_id)
+        logger.info("停止请求被忽略：任务不存在或已结束 key=%s", key)
         return False
-    _local_stopped.add(task_id)
+    _local_stopped.add(key)
     await cast(Awaitable[int], redis.set(_stop_key(task_id), "1", ex=3600))
-    await cast(Awaitable[int], redis.publish(_STOP_CHANNEL, json.dumps({"task_id": task_id})))
-    logger.info("收到停止请求 task_id=%s", task_id)
+    # 广播带租户前缀的任务键，监听端据此写本地镜像，保持跨 worker 传播且租户隔离。
+    await cast(Awaitable[int], redis.publish(_STOP_CHANNEL, json.dumps({"key": key})))
+    logger.info("收到停止请求 key=%s", key)
     return True
 
 
 def is_stopped(task_id: str) -> bool:
-    """同步判断（高频/ADK stop_check）：只读本地集合。"""
+    """同步判断（高频/ADK stop_check）：只读本地镜像（带租户前缀键）。"""
 
-    return task_id in _local_stopped
+    return _local_stop_key(task_id) in _local_stopped
 
 
 async def end(task_id: str) -> None:
     """任务结束：清本地与 Redis。"""
 
     redis = get_redis()
-    _local_active.discard(task_id)
-    _local_stopped.discard(task_id)
+    key = _local_stop_key(task_id)
+    _local_active.discard(key)
+    _local_stopped.discard(key)
     await cast(Awaitable[int], redis.delete(_stop_key(task_id), _active_key(task_id)))
+    logger.info("任务结束清理 key=%s", key)
 
 
 # ---- 共享布尔标志（Redis + PubSub 同步本地镜像，供同步热路径读） ----
@@ -290,10 +303,10 @@ async def _listen_stops() -> None:
             except (json.JSONDecodeError, AttributeError, TypeError):
                 continue
             if channel == _STOP_CHANNEL:
-                task_id = payload.get("task_id")
-                if task_id:
-                    _local_stopped.add(task_id)
-                    logger.info("收到跨 worker 停止信号 task_id=%s", task_id)
+                key = payload.get("key")
+                if key:
+                    _local_stopped.add(key)
+                    logger.info("收到跨 worker 停止信号 key=%s", key)
             elif channel == _FLAG_CHANNEL:
                 key = payload.get("key")
                 name = payload.get("name", "")

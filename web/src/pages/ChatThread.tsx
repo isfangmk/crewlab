@@ -255,15 +255,21 @@ export default function ChatThreadPage() {
   }, [traj.events]);
 
   // 任务列表 / 协作成员：重开页面从权威接口回填，不依赖 Redis 帧留存。
+  // 版本号记录 SSE 更新：GET 是"发起时刻"的快照，返回时若期间已有 SSE 帧
+  // 更新过同一份状态，则不得用旧快照覆盖较新的实时状态。
+  const planVersionRef = useRef(0);
+  const collabVersionRef = useRef(0);
   useEffect(() => {
     let cancelled = false;
+    const planVersion = planVersionRef.current;
+    const collabVersion = collabVersionRef.current;
     Promise.all([
       getPlanItems(sessionId).catch(() => ({ items: [] as PlanItem[] })),
       getCollaborationMembers(sessionId).catch(() => ({ items: [] as CollaborationMember[] })),
     ]).then(([plan, members]) => {
       if (cancelled) return;
-      setPlanItems(plan.items);
-      setCollabMembers(members.items);
+      if (planVersion === planVersionRef.current) setPlanItems(plan.items);
+      if (collabVersion === collabVersionRef.current) setCollabMembers(members.items);
     });
     return () => { cancelled = true; };
   }, [sessionId]);
@@ -279,6 +285,18 @@ export default function ChatThreadPage() {
   const [planItems, setPlanItems] = useState<PlanItem[]>([]);
   const [collabMembers, setCollabMembers] = useState<CollaborationMember[]>([]);
   const [openSubAgent, setOpenSubAgent] = useState<CollaborationMember | null>(null);
+
+  // SSE 更新统一入口：先递增版本使在途 GET 快照失效，再写入实时状态。
+  // 协作帧携带完整成员快照（含 session_id），直接替换即可；同 role 多行
+  // （superseded + running）靠 session_id 区分，不能再按 role 合并丢行。
+  const applyPlanSnapshot = (items: PlanItem[]) => {
+    planVersionRef.current += 1;
+    setPlanItems(items);
+  };
+  const applyCollabSnapshot = (members: CollaborationMember[]) => {
+    collabVersionRef.current += 1;
+    setCollabMembers(members);
+  };
 
   // 正文内联图表：后端在正文锚点命中时发 artifact_inline，按 message_id + anchor 缓存，
   // 让 AssistantBubble 在正文流式写到锚点时就地渲染，不等回答结束。
@@ -1051,14 +1069,13 @@ export default function ChatThreadPage() {
   }, [refreshQueue, sessionId]);
 
   // 多标签页/插话新回合续流：连该回合事件流补发+续推（走 onLive 同一套渲染）。
-  // knownTurnId 来自 turn_started 通知：插话/排队触发的新回合由后端后台起，
-  // 本页没有对应 controller，必须按 turn_id 精确 attach 才能实时看到输出。
+  // turn_started 通知对同一 uid 的所有标签页广播，本函数负责判重：
+  // 发起页自己有本回合 controller（send 注册）时不重复 attach；其它标签页
+  // 没有 controller，按 turnId 精确 attach 续流。
   const tryAttachActiveTurn = useCallback((knownTurnId?: string) => {
     if (!sessionId) return;
-    // 无明确 turn_id（打开会话/切回）时才靠 controller 判断，避免重复 attach
-    if (!knownTurnId) {
-      if (getChatTurnController(sessionId) !== null) return;
-    }
+    // 发起页正在自己收流：绝不再 attach 同一回合，否则帧重复 ingest。
+    if (getChatTurnController(sessionId) !== null) return;
     // 已 attach 且未中止：避免 turn_started 重复触发时叠第二条流。
     if (attachControllerRef.current && !attachControllerRef.current.signal.aborted) return;
     const ctrl = new AbortController();
@@ -1092,36 +1109,26 @@ export default function ChatThreadPage() {
       const detail = (ev as CustomEvent<ChatLiveDetail>).detail;
       if (!detail) return;
       if (detail.type === 'turn_started') {
-        if (detail.sessionId !== sessionId) return;
-        // 只有后台起的新回合（插话/排队 source=queue、协作汇总 source=collab_summary）
-        // 才必须 attach：发起页没有自己的 SSE 流，不 attach 就看不到输出。
-        // 用户主动发起的回合维持原逻辑：发起页自己消费，其它标签靠打开会话时 attach。
-        if (detail.source !== 'queue' && detail.source !== 'collab_summary') return;
+        const currentSessionId = activeSessionRef.current;
+        if (detail.sessionId !== currentSessionId) return;
         if (!detail.turnId) return;
+        // 不再按 source 早退：通知总线对同一 uid 的所有标签页一视同仁，
+        // 发起页自己也收得到。判重交给 tryAttachActiveTurn 内部的 controller：
+        // 发起页已有本回合 controller 时直接返回，不重复 attach；其它标签页
+        // 没有 controller，据此立即 attach 续流（插话/排队/协作汇总同理）。
         tryAttachRef.current(detail.turnId);
         return;
       }
       if (detail.type === 'collaboration_updated') {
         // 子代理后台跑、主回合已结束：通知总线带来的成员快照，更新胶囊/面板。
-        if (detail.sessionId !== sessionId) return;
-        setCollabMembers((prev) => {
-          const byRole = new Map(prev.map((m) => [m.role, m]));
-          for (const incoming of detail.members) {
-            const old = byRole.get(incoming.role);
-            byRole.set(incoming.role, {
-              ...incoming,
-              session_id: incoming.session_id || old?.session_id || 'pending',
-              task: incoming.task || old?.task || '',
-            });
-          }
-          return Array.from(byRole.values());
-        });
+        if (detail.sessionId !== activeSessionRef.current) return;
+        applyCollabSnapshot(detail.members);
         return;
       }
       if (detail.type === 'busy') {
         // 带 sessionId 的 busy（attach）切会话后不得作用到当前会话；
         // 审批等无 sessionId 的广播维持原行为（作用于当前打开的会话）。
-        if (detail.sessionId !== undefined && detail.sessionId !== sessionId) return;
+        if (detail.sessionId !== undefined && detail.sessionId !== activeSessionRef.current) return;
         submittingRef.current = detail.busy;
         setSubmitting(detail.busy);
         return;
@@ -1169,23 +1176,11 @@ export default function ChatThreadPage() {
       }
       // 任务列表 / 协作胶囊快照帧：直接覆盖状态（帧携带完整列表）。
       if (action.kind === 'plan_updated') {
-        setPlanItems(action.event.items);
+        applyPlanSnapshot(action.event.items);
         return;
       }
       if (action.kind === 'collaboration_updated') {
-        setCollabMembers((prev) => {
-          const byRole = new Map(prev.map((m) => [m.role, m]));
-          for (const incoming of action.event.members) {
-            const old = byRole.get(incoming.role);
-            // 保留已有的 session_id：派发帧只有 role，回填帧才带 session_id。
-            byRole.set(incoming.role, {
-              ...incoming,
-              session_id: incoming.session_id || old?.session_id || 'pending',
-              task: incoming.task || old?.task || '',
-            });
-          }
-          return Array.from(byRole.values());
-        });
+        applyCollabSnapshot(action.event.members);
         return;
       }
 
@@ -1511,22 +1506,11 @@ export default function ChatThreadPage() {
           // 不再让每个 onXxx 各写一份账本逻辑（那是重复轮次/残留进行中的根因）。
           onFrame: (action) => {
             if (action.kind === 'plan_updated') {
-              setPlanItems(action.event.items);
+              applyPlanSnapshot(action.event.items);
               return;
             }
             if (action.kind === 'collaboration_updated') {
-              setCollabMembers((prev) => {
-                const byRole = new Map(prev.map((m) => [m.role, m]));
-                for (const incoming of action.event.members) {
-                  const old = byRole.get(incoming.role);
-                  byRole.set(incoming.role, {
-                    ...incoming,
-                    session_id: incoming.session_id || old?.session_id || 'pending',
-                    task: incoming.task || old?.task || '',
-                  });
-                }
-                return Array.from(byRole.values());
-              });
+              applyCollabSnapshot(action.event.members);
               return;
             }
             traj.ingest(action);
@@ -2552,14 +2536,30 @@ export default function ChatThreadPage() {
 
       )}
 
-      {openSubAgent && (
-        <SubAgentPanel
-          // 用最新协作状态覆盖打开时的快照：子代理后台跑完后，面板要显示终态与结论。
-          member={collabMembers.find((m) => m.role === openSubAgent.role) ?? openSubAgent}
-          onClose={() => setOpenSubAgent(null)}
-          tr={tr}
-        />
-      )}
+      {openSubAgent && (() => {
+        // 按 role + session_id 精确匹配最新快照：同 role 可有多行（superseded + running），
+        // 仅按 role 会打开另一条子代理会话。找不到对应行时显示明确状态，不静默错开会话。
+        const latest = collabMembers.find(
+          (m) => m.role === openSubAgent.role && m.session_id === openSubAgent.session_id,
+        );
+        if (!latest && openSubAgent.session_id && openSubAgent.session_id !== 'pending') {
+          return (
+            <div className="flex items-center gap-2 border-t border-border px-4 py-3 text-[11px] text-text-faint">
+              {tr('该子代理记录已被移除', 'This sub-agent record is no longer available')}
+              <button type="button" className="text-accent hover:underline" onClick={() => setOpenSubAgent(null)}>
+                {tr('关闭', 'Close')}
+              </button>
+            </div>
+          );
+        }
+        return (
+          <SubAgentPanel
+            member={latest ?? openSubAgent}
+            onClose={() => setOpenSubAgent(null)}
+            tr={tr}
+          />
+        );
+      })()}
 
       </Tabs>
 

@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import require_auth
 from app.db import get_db
 from app.models.artifact import Artifact
+from app.request_context import tenant_id_var
 from app.services.chat import artifact_service, share_service
 
 router = APIRouter(tags=["artifacts"])
@@ -75,11 +76,16 @@ async def download_shared_artifact(
 ) -> Response:
     """只读分享页的产出物下载：令牌解析出的会话必须拥有该 Artifact。"""
 
+    # 公开端点无鉴权：快照中间件置的 None，resolve_share 会显式设为分享租户，
+    # 读完在 finally 恢复，避免租户上下文泄漏到后续请求。
+    tenant_token = tenant_id_var.set(tenant_id_var.get())
     try:
-        session_id = await share_service.resolve_share(db, token)
+        session_id, _tenant_id = await share_service.resolve_share(db, token)
         row = await artifact_service.get_artifact(db, artifact_id)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        tenant_id_var.reset(tenant_token)
     if row.session_id != session_id:
         raise HTTPException(status_code=404, detail="Artifact 不存在")
     return _download_response(row)

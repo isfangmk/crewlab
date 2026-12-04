@@ -32,9 +32,6 @@ logger = logging.getLogger(__name__)
 
 _VALID_MODES = frozenset({"parallel", "serial"})
 
-# 交付物最短字数：短于此视为过程说明而非交付物（见 _final_answer_from_done）。
-_DELIVERABLE_MIN_CHARS = 200
-
 # 统筹类内置工具：只属于主助理（拆解、派发、记录推进、管生命周期）。
 # 子代理拿到它们就会自我定位成统筹者，衍生递归委派与任务列表互相覆盖。
 _COORDINATION_TOOLS = frozenset(
@@ -50,8 +47,8 @@ _COORDINATION_TOOLS = frozenset(
     }
 )
 
-# 子代理终态集合；stopped/superseded 也算终态（用于「全部完成」判定）。
-_TERMINAL_STATUSES = frozenset({"done", "failed", "stopped", "superseded"})
+# 子代理终态集合（用于「全部完成」判定）。
+_TERMINAL_STATUSES = frozenset({"done", "failed", "stopped"})
 
 # 内部汇总消息的用户侧展示文案（落库为 kind=collab_summary，前端不渲染成用户气泡）。
 _SUMMARY_PROMPT = (
@@ -105,21 +102,35 @@ never 用于「有检查但嫌慢没做」这种情况——那种要么去做�
 用用户本轮对话所用的语言书写。"""
 
 
-async def _member_builtin_tools(agent_id: str | None) -> list[str] | None:
+async def _member_builtin_tools(agent_id: str | None) -> list[str]:
     """子代理的内置工具名单：继承父助理，剔除统筹类工具。
 
-    返回 None 表示不覆盖（沿用父助理名单）；父助理没配内置工具时同样是 None。
+    返回的是受限名单，永不返回 None——None 会让子代理继承父助理全量工具
+    （含 delegate_task），重新打开递归委派。父助理没配内置工具、或查询失败时，
+    降到不含统筹工具的最小安全集合，由调用方把子会话约束在取证能力内。
     """
 
+    # 查询失败时的兜底集合：从父助理默认名单里剔除统筹工具，保证取证可用
+    # 又无法再派子代理、重置任务列表或停下自己。
+    from app.tools.builtin_names import all_builtin_tool_names
+
+    fallback = [name for name in all_builtin_tool_names() if name not in _COORDINATION_TOOLS]
     if not agent_id:
-        return None
+        logger.warning("子代理工具名单：父会话无 agent_id，降级为最小安全集合")
+        return fallback
     from app.services.agent import agent_service
 
-    async with SessionLocal() as db:
-        try:
+    try:
+        async with SessionLocal() as db:
             agent = await agent_service.get_agent(db, agent_id)
-        except LookupError:
-            return None
+    except Exception as exc:  # noqa: BLE001 - 查询失败必须 fail-closed，不能继承全量工具
+        logger.exception(
+            "子代理工具名单查询失败，降级为最小安全集合 agent_id=%s fallback=%s error=%s",
+            agent_id,
+            fallback,
+            exc,
+        )
+        return fallback
     return [name for name in agent.builtin_tools if name not in _COORDINATION_TOOLS]
 
 
@@ -325,7 +336,12 @@ async def _clear_result(row_id: int) -> None:
 
 
 async def _restore_prev_result(row_id: int, text: str) -> None:
-    """补充指令回合没产出时，把上一轮结论还回去（不丢已完成的成果）。"""
+    """把上一轮结论写回成员行（覆盖本回合未完成的增量）。
+
+    调用方已判定本回合不产出权威交付物（被打断/停止/失败），此时 result 里只可能
+    是本回合的半句增量，必须无条件覆盖回上一轮结论。无条件写入是刻意的：调用点
+    就是唯一的判定处，不在函数里再猜「是否已有新结论」。
+    """
 
     if not text:
         return
@@ -333,8 +349,6 @@ async def _restore_prev_result(row_id: int, text: str) -> None:
         row = await db.get(CollaborationMember, row_id)
         if row is None:
             return
-        if row.result:
-            return  # 新回合已产出，以新结论为准
         row.result = text
         await db.commit()
 
@@ -382,24 +396,64 @@ async def _finish_member_if_idle(row_id: int) -> bool:
         return bool(result.rowcount)
 
 
+async def _write_member_session(row_id: int, session_id: str) -> None:
+    """只回填子会话 id，不写状态——避免覆盖并发到达的停止语义。"""
+
+    async with SessionLocal() as db:
+        row = await db.get(CollaborationMember, row_id)
+        if row is None:
+            return
+        row.member_session_id = session_id
+        await db.commit()
+
+
+async def _member_is_active(
+    row_id: int,
+    *,
+    parent_session_id: str,
+    role: str,
+    owner_user_id: int | None,
+    phase: str,
+) -> bool:
+    """起回合前重新读取成员状态；已停止/终态则记日志并拒绝启动。
+
+    停止工具把状态写成 stopped 后，后台协程可能还在建会话/等槽位；若只靠写入
+    时的状态保护，执行仍会继续烧 token。每个不可逆动作前都重新校验一次权威状态。
+    """
+    async with SessionLocal() as db:
+        row = await db.get(CollaborationMember, row_id)
+        status = row.status if row is not None else "missing"
+        reason = (row.stop_reason or "") if row is not None else ""
+    if status == "running":
+        return True
+    logger.info(
+        "子代理已终态，跳过起回合 uid=%s member=%s parent=%s role=%s phase=%s status=%s reason=%s",
+        owner_user_id,
+        row_id,
+        parent_session_id,
+        role,
+        phase,
+        status,
+        reason,
+    )
+    return False
+
+
 async def _set_member_final(
     row_id: int,
     *,
     status: str,
     error: str = "",
     stop_reason: str | None = None,
-    member_session_id: str | None = None,
 ) -> None:
+    """写成员终态：只写状态与原因，不再兜底保护被覆盖的 DB 值。
+
+    停止语义由起回合前的状态校验保证：不该启动的回合根本不会启动，
+    因此不需要靠粘性检查假装停止生效。
+    """
     async with SessionLocal() as db:
         row = await db.get(CollaborationMember, row_id)
         if row is None:
-            return
-        if member_session_id is not None:
-            row.member_session_id = member_session_id
-        # stopped/superseded 是粘性终态：子回合随后收口的 done/error/running
-        # 都不得覆盖停止语义（补充指令回合会写 running，同样不能改回）。
-        if row.status in ("stopped", "superseded"):
-            await db.commit()
             return
         row.status = status
         if error:
@@ -453,8 +507,8 @@ async def _run_member_async(
                 audit_detail_extra={"parent_session_id": parent_session_id, "role": role},
             )
             child_session_id = child.id
-        # 会话一建成就回填并推帧：胶囊与新页面在子回合"运行中"就能找到 session。
-        await _set_member_final(row_id, status="running", member_session_id=child_session_id)
+        # 只回填会话 id：成员初始状态已是 running，重写状态会覆盖并发到达的停止。
+        await _write_member_session(row_id, child_session_id)
         await _publish_members(parent_session_id, await _current_members(parent_session_id), owner_user_id)
         logger.info(
             "子代理会话已创建 parent=%s member=%s role=%s model=%s/%s",
@@ -464,31 +518,14 @@ async def _run_member_async(
             provider,
             model,
         )
-        turn_id = await chat_stream_orchestrator.begin_streamed_turn(
-            session_id=child_session_id,
-            content=dispatch_prompt,
-            provider=provider,
-            model=model,
-            client_message_id=None,
-            thinking_enabled=thinking_enabled,
-            web_search_enabled=web_search_enabled,
-            attachment_ids=[],
-            locale=None,
-            mentions=None,
-            owner_uid=owner_user_id,
-            # 子代理是无人值守的一次性任务：不带建议问题块，也不带统筹类工具。
-            builtin_tools_override=builtin_tools_override,
-            include_followups=False,
-        )
 
-        done_answer = ""
         # 边跑边落要节流：assistant_delta 是逐片段帧，逐帧写库会打爆 DB。
-        # 攒够约 1.5s 或 300 字再落一次；终态用 done 帧权威全文覆盖。
+        # 攒够约 1.5s 或 300 字再落一次；终态用 done 帧权威全文覆盖或还原上一轮结论。
         pending: list[str] = []
         last_flush = time.monotonic()
         # 补充指令会打断当前回合并起新回合：一个回合 done 不等于成员完成，
         # 要取走待执行的补充指令接着做（见 _take_pending_instruction）。
-        current_turn_id = turn_id
+        current_turn_id = ""
 
         async def flush_result(force: bool = False) -> None:
             nonlocal last_flush
@@ -503,9 +540,50 @@ async def _run_member_async(
 
         stopped = False
         failed = ""
-        # 上一轮结论：补充指令回合失败/停止且无产出时还回来，不丢已完成的成果。
-        prev_result = ""
-        while True:
+        # 上一轮结论：第一个回合开始前从 DB 取（此刻 result 未被本回合增量污染）。
+        # 后续补充回合在清库前取（见下方 _clear_result），被打断/失败时还原。
+        async with SessionLocal() as db:
+            first_row = await db.get(CollaborationMember, row_id)
+            prev_result = (first_row.result or "") if first_row is not None else ""
+        # 起回合前重新校验成员状态：会话创建期间可能已被 stop_subagent 停止。
+        started = await _member_is_active(
+            row_id,
+            parent_session_id=parent_session_id,
+            role=role,
+            owner_user_id=owner_user_id,
+            phase="起首个回合",
+        )
+        if started:
+            current_turn_id = await chat_stream_orchestrator.begin_streamed_turn(
+                session_id=child_session_id,
+                content=dispatch_prompt,
+                provider=provider,
+                model=model,
+                client_message_id=None,
+                thinking_enabled=thinking_enabled,
+                web_search_enabled=web_search_enabled,
+                attachment_ids=[],
+                locale=None,
+                mentions=None,
+                owner_uid=owner_user_id,
+                # 子代理是无人值守的一次性任务：不带建议问题块，也不带统筹类工具。
+                builtin_tools_override=builtin_tools_override,
+                include_followups=False,
+            )
+            # 起回合期间成员可能已被停止：立即中止刚起的回合，不烧 token。
+            started = await _member_is_active(
+                row_id,
+                parent_session_id=parent_session_id,
+                role=role,
+                owner_user_id=owner_user_id,
+                phase="首个回合启动后",
+            )
+            if not started:
+                from app.services.chat.chat_stream_orchestrator import request_abort_local
+
+                request_abort_local(child_session_id)
+
+        while started:
             async for stream_id, event, data in chat_stream_bus.subscribe(
                 current_turn_id, last_id="0-0"
             ):
@@ -515,11 +593,31 @@ async def _run_member_async(
                 elif event == "done":
                     await flush_result(force=True)
                     stopped = bool(data.get("stopped"))
-                    done_answer = await _final_answer_from_done(data)
-                    # done 帧是权威全文：直接覆盖（避免增量拼接重复或遗漏）。
-                    # 补充指令回合按提示词约定输出的是完整交付物，故整体替换。
-                    if done_answer:
-                        await _replace_result(row_id, done_answer)
+                    interrupted = bool(data.get("interrupted"))
+                    if interrupted and not stopped:
+                        # 补充指令打断：done 正文只是本回合半句，不能覆盖上一轮完整交付物。
+                        # 先把本回合追加的增量还原掉，result 回到未被污染的上一轮结论。
+                        logger.info(
+                            "子代理回合被补充指令打断，保留上一轮结论 parent=%s member=%s role=%s turn=%s",
+                            parent_session_id,
+                            child_session_id,
+                            role,
+                            current_turn_id,
+                        )
+                        await _restore_prev_result(row_id, prev_result)
+                    else:
+                        # 正常完成（或 stop 合成帧）：done 是权威全文，覆盖增量拼接。
+                        done_answer = await _final_answer_from_done(data)
+                        if done_answer:
+                            await _replace_result(row_id, done_answer)
+                        logger.info(
+                            "子代理回合正常完成 parent=%s member=%s role=%s turn=%s answer_len=%s",
+                            parent_session_id,
+                            child_session_id,
+                            role,
+                            current_turn_id,
+                            len(done_answer),
+                        )
                     break
                 elif event == "error":
                     await flush_result(force=True)
@@ -557,10 +655,17 @@ async def _run_member_async(
                 await _restore_prev_result(row_id, prev_result)
                 await _set_member_final(row_id, status="done")
                 break
-            # 记住上一轮结论：新回合若失败/停止且没有产出，就把它还回去。
-            async with SessionLocal() as db:
-                row = await db.get(CollaborationMember, row_id)
-                prev_result = (row.result or "") if row is not None else ""
+            # 等槽位期间成员可能已被停止：起回合前重新校验，避免烧 token。
+            started = await _member_is_active(
+                row_id,
+                parent_session_id=parent_session_id,
+                role=role,
+                owner_user_id=owner_user_id,
+                phase="起补充指令回合",
+            )
+            if not started:
+                await _restore_prev_result(row_id, prev_result)
+                break
             # 先起新回合，成功后才清旧结果：起回合失败（会话被占用等）时，
             # 旧交付物还在，不会因为「先清后起」而丢失。
             try:
@@ -593,9 +698,26 @@ async def _run_member_async(
                 break
             # 新回合的产出是成员的最新结论：清掉上一轮结论，避免拼接出
             # 「旧稿+新稿」的重复内容（历史全文仍在子会话里可查）。
+            # 清之前取上一轮权威结论（此刻未被本回合增量污染），供新回合被打断时还原。
+            async with SessionLocal() as db:
+                prev_row = await db.get(CollaborationMember, row_id)
+                prev_result = (prev_row.result or "") if prev_row is not None else ""
             await _clear_result(row_id)
-            # 状态回到 running：补充指令回合期间成员仍在推进。
-            await _set_member_final(row_id, status="running")
+            # 起回合期间成员可能已被停止：再次校验并立即中止刚起的回合，
+            # 避免状态已 stopped 却继续烧 token（不写回 running 覆盖停止）。
+            if not await _member_is_active(
+                row_id,
+                parent_session_id=parent_session_id,
+                role=role,
+                owner_user_id=owner_user_id,
+                phase="补充指令回合启动后",
+            ):
+                from app.services.chat.chat_stream_orchestrator import request_abort_local
+
+                request_abort_local(child_session_id)
+                await _restore_prev_result(row_id, prev_result)
+                failed = ""
+                break
             await _publish_members(
                 parent_session_id, await _current_members(parent_session_id), owner_user_id
             )

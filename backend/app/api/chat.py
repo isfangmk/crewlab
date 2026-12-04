@@ -18,7 +18,7 @@ from sse_starlette.sse import EventSourceResponse
 
 from app.api.deps import require_auth, require_not_viewer
 from app.db import get_db
-from app.request_context import set_session_id
+from app.request_context import set_session_id, tenant_id_var
 from app.schemas.chat import (
     BatchDeleteSessionsRequest,
     ChatSessionOut,
@@ -454,15 +454,20 @@ async def read_share(
     token: str = Path(description="分享链接中的明文 token"),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """只读分享：无需登录。"""
+    """只读分享：无需登录，但按 token 对应会话所属租户显式建立上下文后读取。"""
 
+    # 中间件已置 tenant_id=None；先快照，resolve_share 内部会显式设为分享租户，
+    # 本端点读完必须在 finally 恢复，避免带租户上下文污染后续请求。
+    tenant_token = tenant_id_var.set(tenant_id_var.get())
     try:
-        session_id = await share_service.resolve_share(db, token)
+        session_id, _tenant_id = await share_service.resolve_share(db, token)
         messages = await chat_service.list_messages(db, session_id)
         items = await chat_service.messages_to_wire(db, messages)
         session = await chat_service.get_session(db, session_id)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        tenant_id_var.reset(tenant_token)
     return {
         "session": _session_out(session),
         "items": items,

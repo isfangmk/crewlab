@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.channel import PublishedChannel
 from app.models.chat import ChatSession
 from app.models.observation import ObservationTurn
+from app.db import bypass_tenant_filter
 from app.services.agent import agent_service
 from app.services.chat import chat_service
 from app.services.platform.auth_service import hash_token
@@ -182,11 +183,23 @@ async def update_channel(
     if enabled is not None:
         row.enabled = enabled
     if row.name != old_name:
-        # 观测用量按渠道名聚合：改名要同步历史回合和会话标题，否则统计断档
-        await db.execute(
+        # 观测用量按渠道名聚合：改名要同步历史回合和会话标题，否则统计断档。
+        # ORM 批量 UPDATE 不走 loader criteria，必须显式带当前渠道的 tenant_id，
+        # 否则同名渠道在别的租户下也会被改（全库写成同一渠道名）。
+        result = await db.execute(
             update(ObservationTurn)
-            .where(ObservationTurn.channel == old_name)
+            .where(
+                ObservationTurn.channel == old_name,
+                ObservationTurn.tenant_id == row.tenant_id,
+            )
             .values(channel=row.name)
+        )
+        logger.info(
+            "渠道改名同步观测回合 tenant_id=%s channel=%s->%s rows=%s",
+            row.tenant_id,
+            old_name,
+            row.name,
+            result.rowcount,
         )
         if row.session_id:
             await db.execute(
@@ -295,9 +308,12 @@ async def get_channel_detail(db: AsyncSession, channel_id: str) -> dict[str, obj
 async def resolve_channel(db: AsyncSession, raw_key: str) -> PublishedChannel:
     if not raw_key.startswith(KEY_PREFIX) or len(raw_key) <= len(KEY_PREFIX):
         raise ChannelAuthError("API Key 无效")
-    row = await db.scalar(
-        select(PublishedChannel).where(PublishedChannel.key_hash == hash_token(raw_key))
-    )
+    # Key 哈希全局唯一，鉴权发生在设置租户上下文之前；显式 bypass 按 Key 定位渠道，
+    # 命中后由调用方（require_channel）据 channel.tenant_id 建立租户上下文。
+    with bypass_tenant_filter():
+        row = await db.scalar(
+            select(PublishedChannel).where(PublishedChannel.key_hash == hash_token(raw_key))
+        )
     if row is None:
         raise ChannelAuthError("API Key 无效")
     if not row.enabled:

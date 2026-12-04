@@ -1,5 +1,5 @@
 import { useAssistantPage } from '@/lib/assistantPage';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Building2, Plus, RefreshCw, UserPlus, UserX } from 'lucide-react';
 import {
   Button,
@@ -74,7 +74,10 @@ export default function TenantsPage() {
   const [memberRole, setMemberRole] = useState<'admin' | 'developer' | 'viewer'>('developer');
   const [removeTarget, setRemoveTarget] = useState<TenantMember | null>(null);
 
-  const isPlatformAdmin = me?.is_platform_admin === true;
+  // 与 usePermissions 口径一致：/me 失败时仍认登录 JWT 携带的平台管理员标志，
+  // 真实平台管理员不会被锁在门外。
+  const authIsPlatformAdmin = useAuth((s) => s.isPlatformAdmin);
+  const isPlatformAdmin = me?.is_platform_admin === true || authIsPlatformAdmin;
 
   const load = useCallback(async (silent = false) => {
     if (silent) setRefreshing(true);
@@ -172,19 +175,34 @@ export default function TenantsPage() {
     await refreshMe();
   };
 
+  // 成员弹窗请求序号：连续打开不同租户时只接受最后一次响应，
+  // 慢的旧响应不得覆盖新租户成员列表；关闭弹窗也递增序号使在途响应作废。
+  const membersReqSeq = useRef(0);
+
   const openMembers = async (tenant: Tenant) => {
+    const current = ++membersReqSeq.current;
     setMemberTarget(tenant);
     setMembers([]);
     setMembersErr(null);
     setMembersLoading(true);
     try {
-      setMembers(await listTenantMembers(tenant.id));
+      const list = await listTenantMembers(tenant.id);
+      if (current !== membersReqSeq.current) return;
+      setMembers(list);
     } catch (e) {
+      if (current !== membersReqSeq.current) return;
       setMembersErr(errorText(e));
     } finally {
-      setMembersLoading(false);
+      if (current === membersReqSeq.current) setMembersLoading(false);
     }
   };
+
+  const closeMembers = useCallback(() => {
+    membersReqSeq.current += 1;
+    setMemberTarget(null);
+  }, []);
+
+  useEffect(() => () => { membersReqSeq.current += 1; }, []);
 
   const openMemberForm = () => {
     setMemberEmail('');
@@ -433,10 +451,10 @@ export default function TenantsPage() {
       {/* 成员管理 */}
       <Modal
         open={memberTarget !== null}
-        onClose={() => { if (!memberBusy) setMemberTarget(null); }}
+        onClose={() => { if (!memberBusy) closeMembers(); }}
         title={tr('租户成员', 'Tenant members')}
         footer={
-          <Button variant="ghost" size="sm" type="button" onClick={() => setMemberTarget(null)}>
+          <Button variant="ghost" size="sm" type="button" onClick={closeMembers}>
             {tr('关闭', 'Close')}
           </Button>
         }

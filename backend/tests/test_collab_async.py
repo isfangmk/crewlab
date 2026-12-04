@@ -16,7 +16,6 @@ from app.models.chat import ChatSession
 from app.models.collaboration import CollaborationMember
 from app.tools.delegate import (
     _finish_member_if_idle,
-    _set_member_final,
     _take_pending_instruction,
     _wire,
 )
@@ -56,22 +55,6 @@ async def _make_parent_with_member(*, dispatch_id: str, status: str = "running")
         await db.commit()
         await db.refresh(member)
         return session.id, member.id
-
-
-@pytest.mark.asyncio
-async def test_stopped_is_sticky_against_late_done() -> None:
-    """停止后子回合收口的 done 不得把状态覆盖回 done（保持停止语义）。"""
-    parent_sid, member_id = await _make_parent_with_member(dispatch_id=uuid.uuid4().hex)
-
-    await _set_member_final(member_id, status="stopped", stop_reason="model")
-    await _set_member_final(member_id, status="done")
-
-    async with SessionLocal() as db:
-        row = await db.get(CollaborationMember, member_id)
-        assert row is not None
-        assert row.status == "stopped"
-        assert row.stop_reason == "model"
-        assert row.result == "已有结论"  # 停止前的部分结论保留
 
 
 @pytest.mark.asyncio

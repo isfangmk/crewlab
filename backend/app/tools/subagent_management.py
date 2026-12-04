@@ -153,6 +153,7 @@ async def stop_subagent(
         if not child_sid:
             # 子会话还没创建：直接把成员标记 stopped，没有回合可停。
             # 条件更新：窗口内成员可能已完成，不能把 done 覆盖成 stopped。
+            # 成员协程在起回合前会重新读状态，发现 stopped 即跳过，不再烧 token。
             async with SessionLocal() as db:
                 marked = await db.execute(
                     update(CollaborationMember)
@@ -165,6 +166,12 @@ async def stop_subagent(
             if not changed:
                 continue  # 已完成，交给完成方的状态
             stopped.append({"role": row.role, "session_id": "", "result": "pending"})
+            logger.info(
+                "待创建子代理已标记停止 parent=%s role=%s member=%s",
+                parent_session_id,
+                row.role,
+                row.id,
+            )
             continue
         outcome = await chat_service.stop_session(child_sid)
         async with SessionLocal() as db:

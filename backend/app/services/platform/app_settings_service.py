@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.llm import AppSetting
+from app.request_context import require_tenant_id
 
 logger = logging.getLogger(__name__)
 
@@ -246,10 +247,12 @@ async def ensure_default_settings(db: AsyncSession) -> None:
     新建租户时在其 tenant 上下文调用，把默认配置写进该租户自己的 app_settings。
     """
 
+    tenant_id = require_tenant_id()
     await ensure_agent_runtime(db)
     await ensure_knowledge_settings(db)
     await ensure_system_timezone(db)
     await ensure_sandbox_settings(db)
+    logger.info("默认设置已就绪 tenant_id=%s", tenant_id)
 
 
 async def get_sandbox_network_enabled(db: AsyncSession) -> bool:
