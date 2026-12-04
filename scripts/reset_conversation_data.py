@@ -8,7 +8,7 @@
 - 对话/会话/交付物：chat_messages, chat_attachments, artifacts, share_tokens,
   collaboration_members, plan_items, chat_sessions
 - 观测/ADK 运行时：observation_tool_calls, observation_turns, events, sessions,
-  adk_internal_metadata, user_states, app_states
+  user_states（adk_internal_metadata / app_states 为 ADK 内部配置，保留）
 - 审批/审计/工作流/触发器/发布：approvals, approval_rules, audit_logs,
   sandbox_executions, workflow_node_runs, workflow_runs, workflows,
   trigger_runs, trigger_rules, published_channels
@@ -47,9 +47,7 @@ TABLES_TO_CLEAR: tuple[str, ...] = (
     "observation_turns",
     "events",
     "sessions",
-    "adk_internal_metadata",
     "user_states",
-    "app_states",
     # 审批/审计/工作流/触发器/发布
     "approvals",
     "approval_rules",
