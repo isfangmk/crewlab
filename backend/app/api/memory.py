@@ -31,6 +31,12 @@ class MemoryUpdateRequest(BaseModel):
     enabled: bool = Field(description="是否启用；停用后不再参与语义回忆")
 
 
+class MemoryBatchDeleteRequest(BaseModel):
+    """批量删除记忆的请求体。"""
+
+    ids: list[str] = Field(min_length=1, description="要删除的记忆 id 列表")
+
+
 def _memory_to_wire(row: MemoryItem) -> dict[str, Any]:
     return {
         "id": row.id,
@@ -121,6 +127,26 @@ async def update_memory(
         detail={"enabled": body.enabled},
     )
     return _memory_to_wire(item)
+
+
+@router.delete("/memory/batch")
+async def delete_memories_batch(
+    body: MemoryBatchDeleteRequest = Body(description="要删除的记忆 id 列表"),
+    db: AsyncSession = Depends(get_db),
+    user: Any = Depends(require_not_viewer),
+) -> dict:
+    """批量删除记忆，不可恢复；返回实际删除数量与 id。"""
+
+    deleted = await memory_service.forget_many(db, body.ids)
+    if deleted:
+        await write_audit(
+            actor_user_id=user.id,
+            action="memory.delete_batch",
+            resource_type="memory",
+            resource_id="batch",
+            detail={"count": len(deleted), "ids": deleted},
+        )
+    return {"ok": True, "deleted": len(deleted), "ids": deleted}
 
 
 @router.delete("/memory/{memory_id}")

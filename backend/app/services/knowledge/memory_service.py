@@ -239,6 +239,36 @@ async def forget(db: AsyncSession, memory_id: str) -> None:
     logger.info("已删除记忆 id=%s", memory_id)
 
 
+async def forget_many(db: AsyncSession, memory_ids: list[str]) -> list[str]:
+    """批量删除记忆（业务行 + 向量），返回实际删除的 id 列表。
+
+    只删除确实存在的 id；不存在的静默跳过，让调用方能对部分失效的批量请求
+    得到确定结果。先删业务行再删向量，语义与 forget 一致。
+    """
+
+    if not memory_ids:
+        return []
+    unique_ids = list(dict.fromkeys(memory_ids))
+    rows = (await db.scalars(
+        select(MemoryItem).where(MemoryItem.id.in_(unique_ids))
+    )).all()
+    if not rows:
+        return []
+    for row in rows:
+        await db.delete(row)
+    await db.commit()
+
+    deleted_ids = [row.id for row in rows]
+    vs = get_vector_store()
+    if vs is not None:
+        try:
+            await vs.delete_refs(MEMORY_NAMESPACE, deleted_ids)
+        except Exception:  # noqa: BLE001 — 业务行已删，向量清理失败只留日志
+            logger.exception("记忆批量向量删除失败 ids=%s", deleted_ids)
+    logger.info("已批量删除记忆 count=%s ids=%s", len(deleted_ids), deleted_ids)
+    return deleted_ids
+
+
 async def set_enabled(db: AsyncSession, memory_id: str, enabled: bool) -> MemoryItem:
     """启用/停用记忆；停用后不再参与语义回忆，向量保留以便重新启用。"""
 

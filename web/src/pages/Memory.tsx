@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Brain, Loader2, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { flash, Button, EmptyStateCard, ErrorBanner, FilterBar, Label, PageHeader, RowAction, RowActionIcon, SearchInput, Select, SortableHead, Switch, TableCard, TableHead, TablePager, Textarea, tableLayout, COL } from '@/components/ui';
+import { flash, Button, Checkbox, EmptyStateCard, ErrorBanner, FilterBar, Label, PageHeader, RowAction, RowActionIcon, SearchInput, Select, SortableHead, Switch, TableCard, TableHead, TablePager, Textarea, tableLayout, COL } from '@/components/ui';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Modal } from '@/components/Modal';
 import { errorText } from '@/lib/errors';
@@ -50,6 +50,10 @@ function deleteMemory(id: string) {
   return request<{ ok: boolean }>('DELETE', `/memory/${id}`);
 }
 
+function deleteMemories(ids: string[]) {
+  return request<{ ok: boolean; deleted: number; ids: string[] }>('DELETE', '/memory/batch', { ids });
+}
+
 export default function MemoryPage() {
   const { tr } = useI18n();
   const { canMutate } = usePermissions();
@@ -69,6 +73,9 @@ export default function MemoryPage() {
   const [saving, setSaving] = useState(false);
   const [formErr, setFormErr] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<MemoryItem | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [batchDeleting, setBatchDeleting] = useState(false);
+  const [batchConfirm, setBatchConfirm] = useState(false);
 
 
   const load = useCallback(async (silent = false) => {
@@ -145,6 +152,45 @@ export default function MemoryPage() {
     }
   };
 
+  const toggleSelected = (id: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const visibleIds = (rows ?? []).map((m) => m.id);
+  const allSelected = visibleIds.length > 0 && visibleIds.every((id) => selected.has(id));
+  const toggleSelectAll = () => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (allSelected) visibleIds.forEach((id) => next.delete(id));
+      else visibleIds.forEach((id) => next.add(id));
+      return next;
+    });
+  };
+
+  const confirmBatchDelete = async () => {
+    const ids = [...selected];
+    if (ids.length === 0) return;
+    setBatchDeleting(true);
+    try {
+      const result = await deleteMemories(ids);
+      setSelected(new Set());
+      await load(true);
+      flash(
+        'ok',
+        tr(`已删除 ${result.deleted} 条记忆`, `Deleted ${result.deleted} memories`),
+      );
+    } catch (e) {
+      flash('err', errorText(e));
+    } finally {
+      setBatchDeleting(false);
+    }
+  };
+
   const openCreate = () => {
     setNewContent('');
     setScopeAgent('');
@@ -197,6 +243,18 @@ export default function MemoryPage() {
         <span className="ml-auto text-[11px] tabular-nums text-zinc-500">
           {tr(`共 ${total} 条`, `${total} total`)}
         </span>
+        {canMutate && selected.size > 0 && (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={batchDeleting}
+            onClick={() => setBatchConfirm(true)}
+            className="border-danger/30 text-danger"
+          >
+            <Trash2 size={12} />
+            {tr(`删除选中 (${selected.size})`, `Delete selected (${selected.size})`)}
+          </Button>
+        )}
       </FilterBar>
 
       <div className="flex min-h-0 flex-1 flex-col px-6 py-4">
@@ -259,17 +317,24 @@ export default function MemoryPage() {
               />
             }
           >
-            <table {...tableLayout(64)}>
+            <table {...tableLayout(72)}>
               <colgroup>
-                <col className={COL.main} />
-                <col className={COL.tag} />
-                <col className={COL.detail} />
-                <col className={COL.tag} />
-                <col className={COL.time} />
-                <col className={COL.actionsIcon} />
+                <col style={{ width: '4%' }} />
+                <col style={{ width: '40%' }} />
+                <col style={{ width: '12%' }} />
+                <col style={{ width: '18%' }} />
+                <col style={{ width: '16%' }} />
+                <col style={{ width: '10%' }} />
               </colgroup>
               <TableHead>
                 <tr className="whitespace-nowrap">
+                  <th scope="col" className="px-3 py-2 text-left font-medium">
+                    <Checkbox
+                      checked={allSelected}
+                      onCheckedChange={toggleSelectAll}
+                      aria-label={tr('全选本页', 'Select all on page')}
+                    />
+                  </th>
                   <th scope="col" className="px-3 py-2 text-left font-medium">
                     {tr('内容', 'Content')}
                   </th>
@@ -278,9 +343,6 @@ export default function MemoryPage() {
                   </th>
                   <th scope="col" className="px-3 py-2 text-left font-medium">
                     {tr('来源会话', 'Source session')}
-                  </th>
-                  <th scope="col" className="px-3 py-2 text-left font-medium">
-                    {tr('启用', 'Enabled')}
                   </th>
                   <SortableHead
                     label={tr('创建时间', 'Created')}
@@ -299,6 +361,13 @@ export default function MemoryPage() {
               <tbody className="divide-y divide-zinc-800/40">
                 {rows.map((m) => (
                   <tr key={m.id} className="group transition-colors hover:bg-zinc-900/40">
+                    <td className="px-3 py-2">
+                      <Checkbox
+                        checked={selected.has(m.id)}
+                        onCheckedChange={() => toggleSelected(m.id)}
+                        aria-label={tr(`选择记忆 ${m.id}`, `Select memory ${m.id}`)}
+                      />
+                    </td>
                     <td className="px-3 py-2">
                       <span className="line-clamp-2 text-[12.5px] leading-5 text-zinc-200" title={m.content}>
                         {m.content}
@@ -325,23 +394,21 @@ export default function MemoryPage() {
                         <span className="text-[11px] text-zinc-600">—</span>
                       )}
                     </td>
-                    <td className="px-3 py-2">
-                      <Switch
-                        checked={m.enabled}
-                        onCheckedChange={(checked) => void toggleEnabled(m, checked)}
-                        disabled={!canMutate || togglingId === m.id}
-                        aria-label={
-                          m.enabled
-                            ? tr(`停用记忆 ${m.id}`, `Disable memory ${m.id}`)
-                            : tr(`启用记忆 ${m.id}`, `Enable memory ${m.id}`)
-                        }
-                      />
-                    </td>
                     <td className="px-3 py-2 text-[11px] text-zinc-500">
                       {m.created_at ? fullDateTime(m.created_at) : '—'}
                     </td>
                     <td className="px-3 py-2 text-right">
                       <div className="flex items-center justify-end gap-0.5 opacity-60 transition-opacity group-hover:opacity-100">
+                        <Switch
+                          checked={m.enabled}
+                          onCheckedChange={(checked) => void toggleEnabled(m, checked)}
+                          disabled={!canMutate || togglingId === m.id}
+                          aria-label={
+                            m.enabled
+                              ? tr(`停用记忆 ${m.id}`, `Disable memory ${m.id}`)
+                              : tr(`启用记忆 ${m.id}`, `Enable memory ${m.id}`)
+                          }
+                        />
                         {canMutate && (
                           <RowActionIcon
                             icon={Trash2}
@@ -425,6 +492,22 @@ export default function MemoryPage() {
             {formErr && <ErrorBanner>{formErr}</ErrorBanner>}
           </div>
         </Modal>
+      )}
+      {batchConfirm && (
+        <ConfirmDialog
+          open
+          title={tr('批量删除记忆', 'Delete memories')}
+          description={tr(
+            `将删除选中的 ${selected.size} 条记忆，不可恢复。`,
+            `Delete ${selected.size} selected memories. This cannot be undone.`,
+          )}
+          confirmLabel={tr('删除', 'Delete')}
+          onClose={() => setBatchConfirm(false)}
+          onConfirm={async () => {
+            setBatchConfirm(false);
+            await confirmBatchDelete();
+          }}
+        />
       )}
       {deleting && (
         <ConfirmDialog
