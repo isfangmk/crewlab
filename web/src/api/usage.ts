@@ -1,6 +1,6 @@
 import { request } from './client';
 
-/** 一个分组（日 / 模型 / 助理）的用量与成本。cost=null = 有未计价回合，不给半真合计。 */
+/** 一个分组（日 / 模型 / 助理）的用量。 */
 export type UsageRow = {
   key: string;
   turns: number;
@@ -8,8 +8,6 @@ export type UsageRow = {
   completion_tokens: number;
   total_tokens: number;
   duration_avg_ms: number | null;
-  cost: number | null;
-  unpriced_turns: number;
 };
 
 export type UsageStats = {
@@ -18,9 +16,6 @@ export type UsageStats = {
   completion_tokens: number;
   total_tokens: number;
   duration_avg_ms: number | null;
-  cost: number | null;
-  unpriced_turns: number;
-  unpriced_tokens: number;
 };
 
 export type UsageFacets = {

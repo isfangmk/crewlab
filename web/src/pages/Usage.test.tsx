@@ -1,8 +1,8 @@
-// 用量与成本看板测试 — 成本口径与软限额链路：
-//   1. 缺手动单价的模型成本显示「—」+ 未计价回合，不按 0 计
+// 用量看板测试 — token 用量口径与软限额链路：
+//   1. 总 tokens 与明细按日/模型/助理展示
 //   2. 今日 token 触达软限额时出警告横幅（只提醒不拦截）
 //   3. 模型筛选透传进请求；admin 可保存软限额
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,7 +10,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import UsagePage from './Usage';
 import { server } from '@/test/msw-server';
 
-// client.ts 只需要 token 取值与 401 兜底；测试里全部打桩。
 vi.mock('@/store/auth', () => ({
   useAuth: Object.assign(
     <T,>(selector: (s: { role: string }) => T): T => selector({ role: 'admin' }),
@@ -21,7 +20,6 @@ vi.mock('@/store/auth', () => ({
 vi.mock('@/store/me', () => ({
   usePermissions: () => ({ isAdmin: true, canMutate: true, role: 'admin' }),
 }));
-// echarts 画布是纯展示边界：jsdom 无 canvas，直接以空组件代替
 vi.mock('@/components/ChartCanvas', () => ({
   ChartCanvas: () => null,
   CHART_HEIGHT_CLASS: 'h-[18rem]',
@@ -38,9 +36,6 @@ function makeSummary(overrides: Record<string, unknown> = {}) {
       completion_tokens: 2_000_000,
       total_tokens: 6_000_000,
       duration_avg_ms: 1234,
-      cost: null,
-      unpriced_turns: 1,
-      unpriced_tokens: 2_000_000,
     },
     by_day: [
       {
@@ -50,8 +45,6 @@ function makeSummary(overrides: Record<string, unknown> = {}) {
         completion_tokens: 2_000_000,
         total_tokens: 6_000_000,
         duration_avg_ms: 1234,
-        cost: null,
-        unpriced_turns: 1,
       },
     ],
     by_model: [
@@ -62,8 +55,6 @@ function makeSummary(overrides: Record<string, unknown> = {}) {
         completion_tokens: 1_000_000,
         total_tokens: 4_000_000,
         duration_avg_ms: 1000,
-        cost: 17.5,
-        unpriced_turns: 0,
       },
       {
         key: 'model-b',
@@ -72,8 +63,6 @@ function makeSummary(overrides: Record<string, unknown> = {}) {
         completion_tokens: 1_000_000,
         total_tokens: 2_000_000,
         duration_avg_ms: 1500,
-        cost: null,
-        unpriced_turns: 1,
       },
     ],
     by_agent: [
@@ -84,8 +73,6 @@ function makeSummary(overrides: Record<string, unknown> = {}) {
         completion_tokens: 2_000_000,
         total_tokens: 6_000_000,
         duration_avg_ms: 1234,
-        cost: null,
-        unpriced_turns: 1,
       },
     ],
     facets: { models: ['model-a', 'model-b'], agents: ['agent-x'], channels: [''] },
@@ -100,26 +87,13 @@ describe('UsagePage', () => {
     localStorage.setItem('ongrid-locale', 'zh-CN');
   });
 
-  it('缺价目成本显示「—」并标注未计价回合', async () => {
-    const calls: string[] = [];
-    server.use(
-      http.get(summaryURL, ({ request }) => {
-        calls.push(request.url);
-        return HttpResponse.json(makeSummary());
-      }),
-    );
+  it('展示总 tokens 与按模型明细', async () => {
+    server.use(http.get(summaryURL, () => HttpResponse.json(makeSummary())));
     render(<UsagePage />);
 
-    expect(await screen.findByText('未计价回合')).toBeInTheDocument();
-    // 总成本有未计价回合 → 「—」，不给半真合计
-    expect(screen.getByText('1 回合未计价')).toBeInTheDocument();
-    expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(1);
-
-    // 按模型表：价目模型给数，缺价目给「—」
-    const modelSection = screen.getByText('按模型').closest('div')!;
-    const modelTable = within(modelSection).getByRole('table');
-    expect(within(modelTable).getByText('17.50')).toBeInTheDocument();
-    expect(within(modelTable).getAllByText('—').length).toBeGreaterThanOrEqual(1);
+    expect((await screen.findAllByText('总 tokens')).length).toBeGreaterThan(0);
+    expect(screen.getAllByText('6,000,000').length).toBeGreaterThan(0);
+    expect(screen.getByText('按模型')).toBeInTheDocument();
   });
 
   it('今日 token 触达软限额时出警告横幅', async () => {
@@ -149,7 +123,7 @@ describe('UsagePage', () => {
     );
     render(<UsagePage />);
 
-    await screen.findByText('未计价回合');
+    await screen.findAllByText('总 tokens');
     await user.click(screen.getByRole('combobox', { name: '模型' }));
     await user.click(await screen.findByRole('option', { name: 'model-a' }));
     await waitFor(() => expect(calls.length).toBeGreaterThanOrEqual(2));

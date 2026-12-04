@@ -1,20 +1,18 @@
-// 用量与成本看板 — observation_turns 的日/模型/助理聚合 + 手动单价估算。
+// 用量看板 — observation_turns 的日/模型/助理聚合。
 //
 // 骨架（与 docs/UI设计规范.md 一致）：
 //   PageHeader   标题 / 说明
 //   FilterBar    时间范围 + 模型 / 助理 / 渠道筛选；软限额设置（admin）
-//   MetricCard   回合数 / tokens / 估算成本 / 未计价 / 平均耗时
-//   ChartCanvas  日消耗（tokens 柱 + 成本线；无价目日留空，不画假点）
+//   MetricCard   回合数 / tokens / 平均耗时
+//   ChartCanvas  日 token 消耗
 //   TableCard    按模型 / 按助理 明细
 //
-// 成本口径：只认「模型配置」里手填的每 1M token 单价；缺价目显示「—」与
-// 未计价回合数，绝不按 0 计。软限额只提醒不拦截。
+// 软限额只提醒不拦截。
 import { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
-  Coins,
   Hash,
   Timer,
 } from 'lucide-react';
@@ -46,10 +44,6 @@ import { formatDurationMs, formatNumber } from '@/lib/format';
 import { useI18n } from '@/i18n/locale';
 import { errorText } from '@/lib/errors';
 
-// 成本列口径：null = 有未计价回合，给「—」而不是半真合计
-function formatCost(row: { cost: number | null }): string {
-  return row.cost === null ? '—' : row.cost.toFixed(2);
-}
 
 // 软限额超限提示条：警告语义（不是错误），提醒但不拦截
 function LimitBanner({ today, limit, tr }: { today: number; limit: number; tr: (zh: string, en: string) => string }) {
@@ -89,16 +83,12 @@ function UsageTable({
             <col className={COL.main} />
             <col className={COL.tag} />
             <col className={COL.tag} />
-            <col className={COL.tag} />
-            <col className={COL.tag} />
           </colgroup>
           <TableHead>
             <tr className="whitespace-nowrap">
               <th scope="col" className="px-3 py-2 text-left font-medium">{keyLabel}</th>
               <th scope="col" className="px-3 py-2 text-right font-medium">{tr('回合', 'Turns')}</th>
               <th scope="col" className="px-3 py-2 text-right font-medium">{tr('总 tokens', 'Tokens')}</th>
-              <th scope="col" className="px-3 py-2 text-right font-medium">{tr('估算成本', 'Est. cost')}</th>
-              <th scope="col" className="px-3 py-2 text-right font-medium">{tr('未计价', 'Unpriced')}</th>
             </tr>
           </TableHead>
           <tbody className="divide-y divide-zinc-800/40">
@@ -109,14 +99,6 @@ function UsageTable({
                 </td>
                 <td className="px-3 py-2 text-right text-[11.5px] tabular-nums text-zinc-400">{formatNumber(row.turns)}</td>
                 <td className="px-3 py-2 text-right text-[11.5px] tabular-nums text-zinc-300">{formatNumber(row.total_tokens)}</td>
-                <td className="px-3 py-2 text-right text-[11.5px] tabular-nums text-zinc-300">{formatCost(row)}</td>
-                <td className="px-3 py-2 text-right text-[11.5px] tabular-nums">
-                  {row.unpriced_turns > 0 ? (
-                    <Chip dense tone="warning">{formatNumber(row.unpriced_turns)}</Chip>
-                  ) : (
-                    <span className="text-zinc-600">0</span>
-                  )}
-                </td>
               </tr>
             ))}
           </tbody>
@@ -178,7 +160,7 @@ export default function UsagePage() {
     void fetchSummary();
   }, [fetchSummary]);
 
-  useAssistantPage('用量与成本', 'Usage & cost', {
+  useAssistantPage('用量', 'Usage', {
     preset,
     model: model || 'all',
     agent: agent || 'all',
@@ -204,28 +186,17 @@ export default function UsagePage() {
     }
   };
 
-  // 日消耗图：tokens 柱 + 成本线；成本 null 的日子留空档，不画假点
+  // 日 token 消耗图
   const chartOption = summary && summary.by_day.length > 0
     ? {
         tooltip: { trigger: 'axis' },
-        legend: { data: [tr('总 tokens', 'Tokens'), tr('估算成本', 'Est. cost')] },
         xAxis: { type: 'category', data: summary.by_day.map((d) => d.key) },
-        yAxis: [
-          { type: 'value', name: tr('tokens', 'tokens') },
-          { type: 'value', name: tr('成本', 'cost') },
-        ],
+        yAxis: { type: 'value', name: tr('tokens', 'tokens') },
         series: [
           {
             name: tr('总 tokens', 'Tokens'),
             type: 'bar',
             data: summary.by_day.map((d) => d.total_tokens),
-          },
-          {
-            name: tr('估算成本', 'Est. cost'),
-            type: 'line',
-            yAxisIndex: 1,
-            showSymbol: false,
-            data: summary.by_day.map((d) => d.cost),
           },
         ],
       }
@@ -240,10 +211,10 @@ export default function UsagePage() {
   return (
     <main className="anim-fade flex flex-1 flex-col overflow-hidden">
       <PageHeader
-        title={tr('用量与成本', 'Usage & cost')}
+        title={tr('用量', 'Usage')}
         subtitle={tr(
-          '按日 / 模型 / 助理汇总 token 用量；成本按「模型配置」里手填的单价估算，未定价显示「—」',
-          'Token usage by day / model / assistant; cost estimated from manually configured prices, unpriced shown as "—"',
+          '按日 / 模型 / 助理汇总 token 用量',
+          'Token usage by day / model / assistant',
         )}
       />
 
@@ -399,25 +370,7 @@ export default function UsagePage() {
                   label={tr('输出 tokens', 'Completion tokens')}
                   value={formatNumber(stats.completion_tokens)}
                 />
-                <MetricCard icon={Coins} label={tr('总 tokens', 'Total tokens')} value={formatNumber(stats.total_tokens)} />
-                <MetricCard
-                  icon={Coins}
-                  label={tr('估算成本', 'Est. cost')}
-                  value={formatCost(stats)}
-                  tone={stats.cost === null ? 'warn' : 'accent'}
-                  hint={
-                    stats.unpriced_turns > 0
-                      ? tr(`${formatNumber(stats.unpriced_turns)} 回合未计价`, `${formatNumber(stats.unpriced_turns)} unpriced turns`)
-                      : tr('按手动单价估算', 'manual prices')
-                  }
-                />
-                <MetricCard
-                  icon={AlertTriangle}
-                  label={tr('未计价回合', 'Unpriced turns')}
-                  value={formatNumber(stats.unpriced_turns)}
-                  tone={stats.unpriced_turns > 0 ? 'warn' : 'default'}
-                  hint={tr('缺手动单价', 'no manual price')}
-                />
+                <MetricCard icon={Hash} label={tr('总 tokens', 'Total tokens')} value={formatNumber(stats.total_tokens)} />
                 <MetricCard
                   icon={Timer}
                   label={tr('平均耗时', 'Avg duration')}

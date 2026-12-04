@@ -464,7 +464,7 @@ export function Sidebar() {
           defaultOpen
           items={[
             { key: 'observability', to: '/observability', icon: Activity, label: tr('可观测', 'Observability') },
-            { key: 'usage', to: '/usage', icon: Coins, label: tr('用量与成本', 'Usage & cost') },
+            { key: 'usage', to: '/usage', icon: Coins, label: tr('用量', 'Usage') },
             { key: 'runtime-coverage', to: '/runtime-coverage', icon: Gauge, label: tr('运行时覆盖率', 'Runtime coverage') },
           ]}
         />

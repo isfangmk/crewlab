@@ -1,4 +1,4 @@
-"""用量与成本看板：observation_turns 聚合 + 手动单价估算（只读）。"""
+"""用量看板：observation_turns 聚合（只读）。"""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ router = APIRouter(tags=["usage"])
 
 
 class UsageRowOut(BaseModel):
-    """一个分组（日 / 模型 / 助理）的用量与成本。"""
+    """一个分组（日 / 模型 / 助理）的用量。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -28,9 +28,6 @@ class UsageRowOut(BaseModel):
     completion_tokens: int
     total_tokens: int
     duration_avg_ms: float | None
-    # 缺手动单价时为 None（未计价），不按 0 计
-    cost: float | None
-    unpriced_turns: int
 
 
 class UsageStatsOut(BaseModel):
@@ -41,9 +38,6 @@ class UsageStatsOut(BaseModel):
     completion_tokens: int
     total_tokens: int
     duration_avg_ms: float | None
-    cost: float | None
-    unpriced_turns: int
-    unpriced_tokens: int
 
 
 class UsageFacetsOut(BaseModel):
@@ -78,7 +72,7 @@ async def usage_summary(
     db: AsyncSession = Depends(get_db),
     _user: AuthUser = Depends(require_auth),
 ) -> UsageSummaryOut:
-    """用量与成本汇总：按日/模型/助理分组统计 token、时长与估算成本。"""
+    """用量汇总：按日/模型/助理分组统计 token 与时长。"""
 
     try:
         result = await usage_service.usage_summary(
