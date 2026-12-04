@@ -15,7 +15,7 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.db import SessionLocal, bypass_tenant_filter
 from app.models.chat import ChatSession
@@ -82,6 +82,33 @@ async def test_db_filter_select_and_get(two_tenants) -> None:
     try:
         async with SessionLocal() as db:
             assert await db.get(ChatSession, sid) is not None
+    finally:
+        tenant_id_var.reset(token)
+
+
+async def test_db_filter_aggregate_count(two_tenants) -> None:
+    """聚合计数与行集必须同口径：select_from 聚合也按租户过滤。
+
+    `select(func.count()).select_from(Entity)` 的实体只在 FROM 侧，
+    漏掉它会让分页总数跨租户虚高，行数与 total 对不上。
+    """
+
+    tid_a, tid_b = two_tenants
+    for tag, tid in (("A", tid_a), ("B", tid_b)):
+        token = _set(tid)
+        try:
+            async with SessionLocal() as db:
+                db.add(MemoryItem(id=f"it{uuid.uuid4().hex[:30]}", content=f"{tag} 的记忆"))
+                await db.commit()
+        finally:
+            tenant_id_var.reset(token)
+
+    token = _set(tid_a)
+    try:
+        async with SessionLocal() as db:
+            count = await db.scalar(select(func.count()).select_from(MemoryItem))
+            rows = (await db.scalars(select(MemoryItem).limit(50))).all()
+            assert count == len(rows) == 1, "count 必须与行集同一租户口径"
     finally:
         tenant_id_var.reset(token)
 
