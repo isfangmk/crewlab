@@ -4,7 +4,7 @@ import { cn } from '@/lib/cn';
 type Variant = 'primary' | 'ghost' | 'outline' | 'subtle' | 'link' | 'danger' | 'dangerGhost' | 'plain';
 type Props = ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: Variant;
-  size?: 'default' | 'sm' | 'icon';
+  size?: 'default' | 'sm' | 'icon' | 'iconSm';
 };
 
 // "plain" keeps caller-owned semantic and selected-state colors with shared sizing.

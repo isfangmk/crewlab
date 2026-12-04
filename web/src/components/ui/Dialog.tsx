@@ -3,7 +3,6 @@ import { forwardRef } from 'react';
 import { Dialog as Primitive } from '@base-ui/react/dialog';
 import { cn } from '@/lib/cn';
 export const Dialog = Primitive.Root;
-export const DialogTrigger = Primitive.Trigger;
 export const DialogTitle = Primitive.Title;
 export const DialogDescription = Primitive.Description;
 export const DialogClose = Primitive.Close;

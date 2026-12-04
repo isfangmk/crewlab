@@ -10,7 +10,7 @@ import type { ChatMessage } from '@/api/chat';
 describe('applyChatMessageDelta user 帧', () => {
   it('跨标签插话的 user_message 帧即时插入用户气泡，按 id 幂等去重', () => {
     const action = { kind: 'user' as const, event: { message_id: 'u-interject', content: '看下北京的天气' } };
-    let list = applyChatMessageDelta([], action)!;
+    const list = applyChatMessageDelta([], action)!;
     expect(list).toHaveLength(1);
     expect(list[0]).toMatchObject({ id: 'u-interject', role: 'user', content: '看下北京的天气' });
 

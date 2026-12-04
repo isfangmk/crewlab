@@ -4,7 +4,7 @@ import { cn } from '@/lib/cn';
 // 表格表头：粘在表格顶部，滚动时列名保持可见。
 // 11 个列表页各写一份同样的 className，改一次要动十几个文件，这里统一一处。
 export const TABLE_HEAD_CLASS =
-  'sticky top-0 z-10 border-b border-zinc-800/60 bg-zinc-900/95 text-[11px] text-zinc-200 backdrop-blur';
+  'sticky top-0 z-10 border-b border-zinc-800/60 bg-zinc-900/95 text-[11px] text-zinc-500 backdrop-blur';
 
 type Props = {
   children: ReactNode;

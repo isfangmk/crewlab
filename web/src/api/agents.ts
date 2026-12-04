@@ -1,6 +1,5 @@
-import { request, authHeaders } from './client';
+import { request } from './client';
 import { tr as trInline } from '@/i18n/locale';
-import { consumeSseResponse, type StreamCallbacks } from './chat';
 
 export type AgentSource = 'builtin' | 'disk' | 'user';
 
@@ -127,43 +126,4 @@ export function deleteUserAgent(name: string) {
 
 export function deleteAgent(name: string) {
   return request<void>('DELETE', `/agents/${encodeURIComponent(name)}`);
-}
-
-/** Playground 试跑入参：草稿助理 + 一轮输入 + 运行开关。 */
-export type PlaygroundRunInput = {
-  agent: UserAgentInput;
-  content: string;
-  provider?: string;
-  model?: string;
-  thinkingEnabled?: boolean;
-  webSearchEnabled?: boolean;
-  locale?: string;
-};
-
-/** 草稿助理试跑：不落会话、不落观测，SSE 帧与正式会话同构。 */
-export async function playgroundStream(
-  input: PlaygroundRunInput,
-  cbs: StreamCallbacks,
-  signal?: AbortSignal,
-): Promise<void> {
-  const headers: Record<string, string> = {
-    Accept: 'text/event-stream',
-    'Content-Type': 'application/json',
-  };
-  Object.assign(headers, authHeaders());
-  const res = await fetch('/api/v1/agents/playground/stream', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      agent: input.agent,
-      content: input.content,
-      provider: input.provider ?? '',
-      model: input.model ?? '',
-      thinking_enabled: input.thinkingEnabled ?? false,
-      web_search_enabled: input.webSearchEnabled ?? false,
-      locale: input.locale ?? null,
-    }),
-    signal,
-  });
-  await consumeSseResponse(res, cbs);
 }

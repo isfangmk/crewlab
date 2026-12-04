@@ -33,7 +33,7 @@ import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Modal } from '@/components/Modal';
 import { DraftTag, RunStatusPill } from '@/components/workflow/RunStatusPill';
 import { RunWorkflowDialog } from '@/components/workflow/RunWorkflowDialog';
-import { flash, Button, Chip, ChoiceChip, COL, EmptyStateCard, ErrorBanner, FilterBar, FilterChip, FilterPill, Input, Label, PageHeader, RowAction, RowActionIcon, SearchInput, Select, SortableHead, StatusPill, TableCard, TableHead, TablePager, Textarea, tableLayout } from '@/components/ui';
+import { flash, Button, Chip, ChoiceChip, COL, EmptyStateCard, ErrorBanner, FilterBar, FilterChip, FilterPill, Input, Label, LoadingState, PageHeader, RowAction, RowActionIcon, SearchInput, Select, SortableHead, StatusPill, TableCard, TableHead, TablePager, Textarea, tableLayout } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { formatDurationMs, fullDateTime } from '@/lib/format';
 import { usePermissions } from '@/store/me';
@@ -254,7 +254,7 @@ export default function WorkflowsPage() {
           <div className="flex min-h-0 flex-1 flex-col px-6 py-4">
             {error !== null && <ErrorBar message={error} />}
             {loading ? (
-              <div className="flex h-40 items-center justify-center text-[11px] text-zinc-500">{tr('加载中…', 'Loading…')}</div>
+              <LoadingState />
             ) : error !== null && total === 0 ? null : total === 0 ? (
               <EmptyStateCard
                 icon={WorkflowIcon}
@@ -309,7 +309,7 @@ export default function WorkflowsPage() {
                     <col className={COL.detail} />
                     <col className={COL.tag} />
                     <col className={COL.detail} />
-                    <col className={COL.tag} />
+                    <col className={COL.id} />
                     <col className={COL.time} />
                     <col className={COL.actions} />
                   </colgroup>
@@ -659,7 +659,6 @@ function RunsTab({
             options={[{ value: '', label: tr('全部工作流', 'All workflows') }, ...workflowOptions]}
             aria-label={tr('按工作流筛选', 'Filter by workflow')}
             variant="ghost"
-            className="h-7 min-w-0 border-0 bg-transparent px-0 text-[12px] shadow-none"
           />
         </FilterPill>
         <span className="pl-1 text-[11px] text-zinc-500">{tr('状态', 'Status')}</span>
@@ -681,7 +680,7 @@ function RunsTab({
         {error !== null && <ErrorBar message={error} />}
         {failure !== null && <ErrorBar message={failure} />}
         {loading ? (
-          <div className="flex h-40 items-center justify-center text-[11px] text-zinc-500">{tr('加载中…', 'Loading…')}</div>
+          <LoadingState />
         ) : runs.length === 0 ? (
           <EmptyStateCard
             icon={History}
@@ -730,14 +729,14 @@ function RunsTab({
               />
             }
           >
-            <table {...tableLayout(64)}>
+            <table {...tableLayout(73)}>
               <colgroup>
                 <col className={COL.main} />
                 <col className={COL.tag} />
                 <col className={COL.tag} />
                 <col className={COL.person} />
                 <col className={COL.time} />
-                <col className={COL.tag} />
+                <col className={COL.id} />
                 <col className={COL.actionsNarrow} />
               </colgroup>
               <TableHead>

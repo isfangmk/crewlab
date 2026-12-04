@@ -4,7 +4,7 @@
 // 保存时整份定义交给后端校验。所有结构限制（唯一开始节点、结束节点无出边、
 // 分支必须带 route）在交互层先拦一次，最终仍以后端校验为准。
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   Background,
@@ -69,7 +69,7 @@ import {
   type NodeExecutionStatus,
 } from '@/components/workflow/WorkflowCanvas';
 import { WorkflowPalette } from '@/components/workflow/WorkflowPalette';
-import { flash, EmptyStateCard, ErrorBanner, Button, PageHeader, RowAction, StatusPill } from '@/components/ui';
+import { flash, EmptyStateCard, ErrorBanner, Button, PageHeader, RowActionIcon, StatusPill } from '@/components/ui';
 import { Hint } from '@/components/ui/Tooltip';
 import { cn } from '@/lib/cn';
 import { useI18n } from '@/i18n/locale';
@@ -969,10 +969,10 @@ function EditorScreen({ workflowId }: { workflowId: number }) {
         <PageHeader
           title={tr('工作流', 'Workflow')}
           leading={
-            <button type="button" onClick={() => navigate('/workflows')} className="inline-flex items-center gap-1 text-[11px] text-zinc-500 hover:text-zinc-300">
+            <Button variant="link" size="sm" onClick={() => navigate('/workflows')} className="gap-1 text-[11px] text-zinc-500 hover:text-zinc-300">
               <ArrowLeft size={12} aria-hidden />
               {tr('返回工作流', 'Back to workflows')}
-            </button>
+            </Button>
           }
         />
         <div className="p-6">
@@ -1041,33 +1041,37 @@ function EditorScreen({ workflowId }: { workflowId: number }) {
           </span>
         }
         leading={
-          <button type="button" onClick={() => navigate('/workflows')} className="inline-flex items-center gap-1 text-[11px] text-zinc-500 hover:text-zinc-300">
+          <Button variant="subtle" size="sm" onClick={() => navigate('/workflows')}>
             <ArrowLeft size={12} aria-hidden />
             {tr('返回工作流', 'Back to workflows')}
-          </button>
+          </Button>
         }
         actions={
           <>
-            <RowAction icon={ShieldCheck} onClick={() => void check()} disabled={checking || saving} iconClassName={cn(checking && 'animate-pulse')}>
+            <Button variant="subtle" size="sm" onClick={() => void check()} disabled={checking || saving}>
+              <ShieldCheck size={12} className={cn(checking && 'animate-pulse')} aria-hidden />
               {tr('校验', 'Validate')}
-            </RowAction>
+            </Button>
             {runningRunUid !== null ? (
-              <RowAction icon={Square} tone="danger" onClick={() => void stopRun()} disabled={stopping}>
+              <Button variant="dangerGhost" size="sm" onClick={() => void stopRun()} disabled={stopping}>
+                <Square size={12} aria-hidden />
                 {stopping ? tr('停止中…', 'Stopping…') : tr('停止运行', 'Stop run')}
-              </RowAction>
+              </Button>
             ) : (
-              <RowAction icon={Play} onClick={() => void openRun()} disabled={saving}>
+              <Button variant="subtle" size="sm" onClick={() => void openRun()} disabled={saving}>
+                <Play size={12} aria-hidden />
                 {tr('运行', 'Run')}
-              </RowAction>
+              </Button>
             )}
             <Button variant="danger" size="sm" onClick={() => setConfirmDelete(true)} disabled={saving}>
               <Trash2 size={12} aria-hidden />
               {tr('删除', 'Delete')}
             </Button>
             {/* 自动保存兜住日常改动，手动保存只作为「立刻落盘」的兜底入口。 */}
-            <RowAction icon={Save} onClick={() => void save()} disabled={saving || !dirty}>
+            <Button variant="subtle" size="sm" onClick={() => void save()} disabled={saving || !dirty}>
+              <Save size={12} aria-hidden />
               {saving ? tr('保存中…', 'Saving…') : tr('保存', 'Save')}
-            </RowAction>
+            </Button>
             <Button
               variant="primary"
               size="sm"
@@ -1162,40 +1166,37 @@ function EditorScreen({ workflowId }: { workflowId: number }) {
             {/* 右下角：撤销/重做、缩放 / 适应画布 / 整理布局 */}
             <Panel position="bottom-right" className="!m-3">
               <div className="flex items-center gap-0.5 rounded-xl border border-border/70 bg-card/95 px-1 py-0.5 shadow-lg backdrop-blur">
-                <IconButton label={tr('撤销', 'Undo')} disabled={historyDepth.past === 0} onClick={undo}>
-                  <Undo2 size={13} aria-hidden />
-                </IconButton>
-                <IconButton label={tr('重做', 'Redo')} disabled={historyDepth.future === 0} onClick={redo}>
-                  <Redo2 size={13} aria-hidden />
-                </IconButton>
+                <Hint content={tr('撤销', 'Undo')}>
+                  <RowActionIcon icon={Undo2} label={tr('撤销', 'Undo')} disabled={historyDepth.past === 0} onClick={undo} />
+                </Hint>
+                <Hint content={tr('重做', 'Redo')}>
+                  <RowActionIcon icon={Redo2} label={tr('重做', 'Redo')} disabled={historyDepth.future === 0} onClick={redo} />
+                </Hint>
                 <span className="mx-0.5 h-4 w-px bg-border/70" aria-hidden />
-                <IconButton label={tr('缩小', 'Zoom out')} onClick={() => void zoomOut({ duration: 120 })}>
-                  <Minus size={13} aria-hidden />
-                </IconButton>
-                <button
-                  type="button"
+                <Hint content={tr('缩小', 'Zoom out')}>
+                  <RowActionIcon icon={Minus} label={tr('缩小', 'Zoom out')} onClick={() => void zoomOut({ duration: 120 })} />
+                </Hint>
+                <Button
+                  variant="subtle"
+                  size="sm"
                   onClick={zoomToActual}
-                  className="h-7 min-w-[44px] rounded-md px-1 text-[11px] tabular-nums text-text-muted transition-colors hover:bg-zinc-500/10 hover:text-text"
                   title={tr('缩放到 100%', 'Zoom to 100%')}
+                  className="min-w-[44px] px-1 tabular-nums"
                 >
                   {Math.round(zoom * 100)}%
-                </button>
-                <IconButton label={tr('放大', 'Zoom in')} onClick={() => void zoomIn({ duration: 120 })}>
-                  <Plus size={13} aria-hidden />
-                </IconButton>
+                </Button>
+                <Hint content={tr('放大', 'Zoom in')}>
+                  <RowActionIcon icon={Plus} label={tr('放大', 'Zoom in')} onClick={() => void zoomIn({ duration: 120 })} />
+                </Hint>
                 <span className="mx-0.5 h-4 w-px bg-border/70" aria-hidden />
-                <IconButton label={tr('适应画布', 'Fit view')} onClick={fitAll}>
-                  <RefreshCw size={12} aria-hidden />
-                </IconButton>
+                <Hint content={tr('适应画布', 'Fit view')}>
+                  <RowActionIcon icon={RefreshCw} label={tr('适应画布', 'Fit view')} onClick={fitAll} />
+                </Hint>
                 <span className="mx-0.5 h-4 w-px bg-border/70" aria-hidden />
-                <button
-                  type="button"
-                  onClick={autoLayout}
-                  className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] text-text-muted transition-colors hover:bg-zinc-500/10 hover:text-text"
-                >
+                <Button variant="subtle" size="sm" onClick={autoLayout}>
                   <LayoutTemplate size={12} aria-hidden />
                   {tr('整理布局', 'Auto layout')}
-                </button>
+                </Button>
               </div>
             </Panel>
 
@@ -1216,21 +1217,10 @@ function EditorScreen({ workflowId }: { workflowId: number }) {
                       `Waiting for ${gateLabel} at "${gateName}"`,
                     )}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => navigate(`/workflows/runs/${lastRun.runUid}`)}
-                    className="rounded-md bg-warn/15 px-2 py-0.5 text-[10.5px] font-medium text-warn transition-colors hover:bg-warn/25"
-                  >
+                  <Button variant="subtle" size="sm" onClick={() => navigate(`/workflows/runs/${lastRun.runUid}`)}>
                     {tr('去处理', 'Review')}
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={tr('关闭提示', 'Dismiss')}
-                    onClick={() => setGateBannerOpen(false)}
-                    className="flex h-5 w-5 items-center justify-center rounded-md text-warn/70 transition-colors hover:bg-warn/10 hover:text-warn"
-                  >
-                    <X size={11} aria-hidden />
-                  </button>
+                  </Button>
+                  <RowActionIcon icon={X} label={tr('关闭提示', 'Dismiss')} onClick={() => setGateBannerOpen(false)} />
                 </div>
               </Panel>
             )}
@@ -1322,35 +1312,6 @@ function EditorScreen({ workflowId }: { workflowId: number }) {
   );
 }
 
-function IconButton({
-  label,
-  onClick,
-  disabled = false,
-  children,
-}: {
-  label: string;
-  onClick(): void;
-  disabled?: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <Hint content={label}>
-      <button
-        type="button"
-        aria-label={label}
-        onClick={onClick}
-        disabled={disabled}
-        className={cn(
-          'inline-flex h-7 w-7 items-center justify-center rounded-md text-text-muted transition-colors hover:bg-zinc-500/10 hover:text-text',
-          disabled && 'cursor-not-allowed opacity-35 hover:bg-transparent hover:text-text-muted',
-        )}
-      >
-        {children}
-      </button>
-    </Hint>
-  );
-}
-
 function ValidationBanner({ result, onClose }: { result: ValidationResult; onClose(): void }) {
   const { tr } = useI18n();
   const ok = result.ok;
@@ -1379,14 +1340,11 @@ function ValidationBanner({ result, onClose }: { result: ValidationResult; onClo
             </ul>
           )}
         </div>
-        <button
-          type="button"
-          aria-label={tr('关闭校验结果', 'Dismiss validation result')}
+        <RowActionIcon
+          icon={X}
+          label={tr('关闭校验结果', 'Dismiss validation result')}
           onClick={onClose}
-          className="shrink-0 rounded p-0.5 text-zinc-500 hover:bg-zinc-800/60 hover:text-zinc-300"
-        >
-          <X size={12} aria-hidden />
-        </button>
+        />
       </div>
     </div>
   );

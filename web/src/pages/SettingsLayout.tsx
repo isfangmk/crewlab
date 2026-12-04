@@ -3,7 +3,6 @@ import { Suspense } from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
 import {
   KeyRound,
-  Loader2,
   Bot,
   Database,
   Gauge,
@@ -14,7 +13,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import type { IconType } from '@/lib/icon';
-import { EmptyStateCard, PageHeader } from '@/components/ui';
+import { EmptyStateCard, LoadingState, PageHeader } from '@/components/ui';
 import { useI18n } from '@/i18n/locale';
 import { usePermissions } from '@/store/me';
 
@@ -114,10 +113,5 @@ function RailLink({ item }: { item: RailItem }) {
 }
 
 function SettingsLoading() {
-  return (
-    <div className="flex items-center gap-2 text-[11.5px] text-zinc-500">
-      <Loader2 className="animate-spin" size={14} />
-      Loading…
-    </div>
-  );
+  return <LoadingState inline />;
 }

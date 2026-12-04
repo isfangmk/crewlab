@@ -1,8 +1,7 @@
 import { useDebouncedEffect } from '@/lib/useDebouncedEffect';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Play, RefreshCw, Terminal, Timer } from 'lucide-react';
+import { useCallback, useMemo, useState } from 'react';
+import { Copy, Play, RefreshCw, Terminal, Timer } from 'lucide-react';
 import {
-  getSandboxExecution,
   getSandboxSummary,
   listSandboxExecutions,
   type SandboxExecution,
@@ -12,7 +11,7 @@ import {
 } from '@/api/sandbox';
 import { Modal } from '@/components/Modal';
 import { useI18n } from '@/i18n/locale';
-import { flash, Button, Chip, CodeBlock, COL, DetailSection, DetailStat, DetailStatGrid, EmptyStateCard, ErrorBanner, FilterBar, FilterChip, FilterPill, MetricCard, PageHeader, RowAction, SearchInput, Select, SortableHead, StatusPill, TableCard, TableHead, TablePager, tableLayout } from '@/components/ui';
+import { flash, Button, Chip, CodeBlock, COL, DetailSection, DetailStat, DetailStatGrid, EmptyStateCard, ErrorBanner, FilterBar, FilterChip, FilterPill, MetricCard, LoadingState, PageHeader, RowAction, RowActionIcon, SearchInput, Select, SortableHead, StatusPill, TableCard, TableHead, TablePager, tableLayout } from '@/components/ui';
 import { useAssistantPage } from '@/lib/assistantPage';
 import { cn } from '@/lib/cn';
 import { errorText } from '@/lib/errors';
@@ -354,9 +353,7 @@ export default function SandboxPage() {
         )}
 
         {loading ? (
-          <div className="flex h-40 items-center justify-center text-[11px] text-zinc-500">
-            {tr('加载中…', 'Loading…')}
-          </div>
+          <LoadingState />
         ) : err !== null && items.length === 0 ? null : items.length === 0 ? (
           <EmptyStateCard
             icon={Terminal}
@@ -534,15 +531,12 @@ function ExecutionModal({
           <span className="text-[11px] tabular-nums text-zinc-400">{formatDurationSandbox(execution.duration_ms)}</span>
           <span className="text-[11px] text-zinc-600">·</span>
           {/* 执行 ID 是这条记录的身份，复制入口放在它旁边，列表里不再单列一列操作 */}
-          <button
-            type="button"
+          <span className="font-sans text-[11px] text-zinc-500">{execution.id}</span>
+          <RowActionIcon
+            icon={Copy}
             onClick={() => void navigator.clipboard.writeText(execution.id).then(onCopied)}
-            aria-label={tr('复制执行 ID', 'Copy execution ID')}
-            title={tr('复制执行 ID', 'Copy execution ID')}
-            className="font-sans text-[11px] text-zinc-500 transition-colors hover:text-indigo-300"
-          >
-            {execution.id}
-          </button>
+            label={tr('复制执行 ID', 'Copy execution ID')}
+          />
         </div>
 
         <DetailStatGrid>

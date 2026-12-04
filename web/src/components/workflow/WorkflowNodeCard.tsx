@@ -11,6 +11,7 @@ import type { WorkflowNode } from '@/api/workflows';
 import { cn } from '@/lib/cn';
 import { iconOf, toneOf } from '@/lib/workflowMeta';
 import { useI18n } from '@/i18n/locale';
+import { RowActionIcon } from '@/components/ui';
 
 /** 画布上节点的一种执行状态：来自实时事件或进入页面时恢复的上次运行。 */
 export type NodeExecutionStatus = 'running' | 'succeeded' | 'failed' | 'waiting';
@@ -39,7 +40,7 @@ const STATUS_STYLE: Record<
   NodeExecutionStatus,
   { border: string; ring: string; dot: string; text: string }
 > = {
-  running: { border: 'border-accent/50', ring: 'ring-2 ring-accent/10', dot: 'bg-accent', text: 'text-accent' },
+  running: { border: 'border-info/50', ring: 'ring-2 ring-info/10', dot: 'bg-info', text: 'text-info' },
   succeeded: { border: 'border-ok/45', ring: 'ring-1 ring-ok/10', dot: 'bg-ok', text: 'text-ok' },
   failed: { border: 'border-danger/50', ring: 'ring-1 ring-danger/10', dot: 'bg-danger', text: 'text-danger' },
   waiting: { border: 'border-warn/50', ring: 'ring-2 ring-warn/10', dot: 'bg-warn', text: 'text-warn' },
@@ -76,50 +77,24 @@ export function WorkflowNodeCard({ data, selected }: NodeProps<CanvasFlowNode>) 
           onClick={(event) => event.stopPropagation()}
         >
           {onRun !== undefined && (
-            <button
-              type="button"
-              aria-label={tr('运行此步', 'Run this step')}
-              title={tr('运行此步', 'Run this step')}
+            <RowActionIcon
+              icon={running === true ? Loader2 : Play}
+              label={tr('运行此步', 'Run this step')}
               disabled={running === true}
               onClick={onRun}
-              className={cn(
-                'flex h-6 w-6 items-center justify-center rounded-md hover:bg-indigo-500/15 hover:text-indigo-400',
-                running === true && 'cursor-wait text-indigo-400',
-              )}
-            >
-              {running === true ? <Loader2 size={12} className="animate-spin" aria-hidden /> : <Play size={12} aria-hidden />}
-            </button>
+              className={cn(running === true && '[&>svg]:animate-spin')}
+            />
           )}
-          <button
-            type="button"
-            aria-label={tr('复制节点 ID', 'Copy node ID')}
-            title={tr('复制节点 ID', 'Copy node ID')}
+          <RowActionIcon
+            icon={ClipboardCopy}
+            label={tr('复制节点 ID', 'Copy node ID')}
             onClick={() => void navigator.clipboard?.writeText(node.id)}
-            className="flex h-6 w-6 items-center justify-center rounded-md hover:bg-zinc-500/10 hover:text-text"
-          >
-            <ClipboardCopy size={12} aria-hidden />
-          </button>
+          />
           {onDuplicate !== undefined && (
-            <button
-              type="button"
-              aria-label={tr('复制节点', 'Duplicate node')}
-              title={tr('复制节点', 'Duplicate node')}
-              onClick={onDuplicate}
-              className="flex h-6 w-6 items-center justify-center rounded-md hover:bg-zinc-500/10 hover:text-text"
-            >
-              <Copy size={12} aria-hidden />
-            </button>
+            <RowActionIcon icon={Copy} label={tr('复制节点', 'Duplicate node')} onClick={onDuplicate} />
           )}
           {onDelete !== undefined && node.kind !== 'start' && (
-            <button
-              type="button"
-              aria-label={tr('删除节点', 'Delete node')}
-              title={tr('删除节点', 'Delete node')}
-              onClick={onDelete}
-              className="flex h-6 w-6 items-center justify-center rounded-md hover:bg-danger/10 hover:text-danger"
-            >
-              <Trash2 size={12} aria-hidden />
-            </button>
+            <RowActionIcon icon={Trash2} label={tr('删除节点', 'Delete node')} tone="danger" onClick={onDelete} />
           )}
         </div>
       )}

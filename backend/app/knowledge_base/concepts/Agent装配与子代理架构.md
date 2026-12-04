@@ -6,7 +6,7 @@
 
 | 工厂 | 用途 | 关键装配 |
 |---|---|---|
-| `build_chat_agent` | 对话主路径、playground、审批续跑 | 模型 + 人设 + 工具 + 技能 + before_tool_callback；错误兜底由 App 插件统一挂载 |
+| `build_chat_agent` | 对话主路径、审批续跑 | 模型 + 人设 + 工具 + 技能 + before_tool_callback；错误兜底由 App 插件统一挂载 |
 | `build_workflow_agent` | 工作流节点内的模型调用 | 同上但带 `WORKFLOW_LLM_TIMEOUT_SECONDS=180` 兜底 |
 | `build_switch_agent` | 路由/切换用途的轻量 Agent | 精简装配 |
 
@@ -50,7 +50,7 @@ flowchart TD
 ## 提示词三块来源
 
 1. **CHAT_AGENT_INSTRUCTION**（全局纪律）：多工具节奏（说明→调用→结果说明→下一说明，禁止连发后补写）、澄清规则（缺必填实参/需选择时调 ask_user，禁止占位符先调用；一句话能问清才允许纯文本提问且 function call 数为 0）、图表规则（一律 `run_python` 的 chart 产出物，正文禁写 ECharts 配置或 JSON）。
-2. **compose_persona**：`agent_service.compose_persona(db, agent)` 拼助理人设 + `## 当前时间`（本地时间 + 时区标签 + 星期，每回合现算）。这是 chat / 审批恢复 / playground 三路汇合点。
+2. **compose_persona**：`agent_service.compose_persona(db, agent)` 拼助理人设 + `## 当前时间`（本地时间 + 时区标签 + 星期，每回合现算）。这是 chat / 审批恢复两路汇合点。
 3. **工具返回值**：检索结果、代码输出等走工具通道，不人工拼进提示词。
 
 长期记忆通过 `compose_memory_hint` 注入（见《记忆与工具索引架构》），同样属于第 2 块的一部分。

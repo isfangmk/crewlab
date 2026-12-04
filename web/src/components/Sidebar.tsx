@@ -28,7 +28,6 @@ import {
   Languages,
   MessageSquare,
   Share2,
-  FlaskConical,
   Brain,
   Package,
   Terminal,
@@ -47,7 +46,7 @@ import {
 } from 'lucide-react';
 import { Avatar } from './Avatar';
 import { OngridLogo } from './OngridLogo';
-import { Button } from './ui';
+import { Button, RowActionIcon, rowActionIconClass } from './ui';
 import { useI18n } from '@/i18n/locale';
 import { useThemeMode } from '@/store/mode';
 import { cn } from '@/lib/cn';
@@ -211,20 +210,17 @@ export function Sidebar() {
       <aside className="flex h-full min-h-0 w-14 shrink-0 flex-col items-center gap-2 overflow-hidden border-r border-zinc-800/60 bg-zinc-900 py-3">
         {/* Brand mark + expand toggle: logo doubles as the expand
             affordance — saves a row in the narrow column. */}
-        <Hint content={tr('Ongrid · 点击展开', 'Ongrid · click to expand')}><Button variant="subtle" size="sm"
+        <Hint content={tr('Ongrid · 点击展开', 'Ongrid · click to expand')}><Button variant="subtle" size="icon"
           type="button"
           onClick={toggleNavigation}
           aria-label={tr('展开侧边栏', 'Expand sidebar')}
-
-          className="p-1"
         >
-          <OngridLogo size={34} />
+          <OngridLogo size={28} />
         </Button></Hint>
-        <Button variant="subtle" size="sm"
+        <Button variant="subtle" size="icon"
           type="button"
           onClick={toggleNavigation}
           aria-label={tr('展开侧边栏', 'Expand sidebar')}
-          className="p-2"
         >
           <PanelLeftOpen size={16} />
         </Button>
@@ -311,9 +307,9 @@ export function Sidebar() {
         <Link
           to="/"
           aria-label={tr('Ongrid 首页', 'Ongrid home')}
-          className="flex min-w-0 items-center gap-1.5 rounded-lg px-1 py-1 -ml-1 hover:bg-zinc-800/40"
+          className="flex h-9 min-w-0 items-center gap-1.5 rounded-lg px-1.5 -ml-1.5 hover:bg-zinc-800/40"
         >
-          <OngridLogo size={32} className="-mr-0.5 shrink-0" />
+          <OngridLogo size={28} className="shrink-0" />
           <span className="text-[16px] font-semibold tracking-tight text-zinc-100">Ongrid</span>
           {/* Version moved to Settings → About (the brand mark stays clean). */}
         </Link>
@@ -341,18 +337,16 @@ export function Sidebar() {
             </div>
           </div>
         </DropdownMenuTrigger>
-        <Button variant="subtle" size="sm"
+        <Button variant="subtle" size="icon"
           type="button"
           onClick={toggleNavigation}
           aria-label={tr('折叠侧边栏', 'Collapse sidebar')}
-          className="p-1.5"
         >
           <PanelLeftClose size={15} />
         </Button>
-        <Button variant="subtle" size="sm"
+        <Button variant="subtle" size="icon"
           type="button"
           aria-label={tr('通知', 'Notifications')}
-          className="p-1.5"
         >
           <Bell size={15} />
         </Button>
@@ -403,7 +397,6 @@ export function Sidebar() {
           defaultOpen
           items={[
             { key: 'assistants', to: '/agents', icon: Bot, label: tr('助理', 'Assistants') },
-            { key: 'playground', icon: FlaskConical, label: tr('试玩台', 'Playground'), planned: true },
             { key: 'memory', to: '/memory', icon: Brain, label: tr('记忆', 'Memory') },
             { key: 'publish', to: '/publish', icon: Globe, label: tr('发布管理', 'Publishing') },
           ]}
@@ -586,18 +579,16 @@ function CollapsibleSection({
         </button>
         <div className="pointer-events-none flex items-center gap-0.5 opacity-0 transition-opacity group-hover/section:pointer-events-auto group-hover/section:opacity-100 group-focus-within/section:pointer-events-auto group-focus-within/section:opacity-100">
           <Popover open={manageOpen} onOpenChange={setManageOpen}>
-          <Hint content={tr('管理菜单', 'Manage menu')}><PopoverTrigger
+          <Hint content={tr('管理菜单', 'Manage menu')}>
+          <PopoverTrigger
             type="button"
             aria-label={tr(`管理${title}菜单`, `Manage ${title} menu`)}
             aria-expanded={manageOpen}
-
-            className={cn(
-              'rounded p-1 text-zinc-600 hover:bg-zinc-800 hover:text-zinc-300',
-              hiddenKeys.length > 0 && 'text-zinc-400',
-            )}
+            className={cn(rowActionIconClass(), hiddenKeys.length > 0 && 'text-zinc-400')}
           >
-            <Settings2 size={12} />
-          </PopoverTrigger></Hint>
+            <Settings2 size={13} />
+          </PopoverTrigger>
+          </Hint>
             <PopoverContent side="right" className="w-52" aria-label={tr(`${title}菜单项`, `${title} menu items`)}>
                 <div className="px-2 py-1 text-[11px] font-medium text-zinc-500">
                   {tr('显示的菜单', 'Visible items')}
@@ -621,18 +612,18 @@ function CollapsibleSection({
                   </Label>
                 ))}            </PopoverContent>
           </Popover>
-          <Hint content={open ? tr('折叠', 'Collapse') : tr('展开', 'Expand')}><Button variant="subtle" size="sm"
-            type="button"
-            onClick={toggle}
-            aria-label={open ? tr(`折叠${title}`, `Collapse ${title}`) : tr(`展开${title}`, `Expand ${title}`)}
-
-            className="p-1"
-          >
-            <ChevronRight
-              size={11}
-              className={cn('transition-transform duration-150', open && 'rotate-90')}
-            />
-          </Button></Hint>
+          <Hint content={open ? tr('折叠', 'Collapse') : tr('展开', 'Expand')}>
+            <button
+              type="button"
+              onClick={toggle}
+              aria-expanded={open}
+              aria-label={open ? tr(`折叠${title}`, `Collapse ${title}`) : tr(`展开${title}`, `Expand ${title}`)}
+              title={open ? tr('折叠', 'Collapse') : tr('展开', 'Expand')}
+              className={rowActionIconClass()}
+            >
+              <ChevronRight size={13} className={cn('transition-transform duration-150', open && 'rotate-90')} aria-hidden />
+            </button>
+          </Hint>
         </div>
 
 
@@ -652,15 +643,12 @@ function CollapsibleSection({
                 planned={item.planned}
                 reserveTrailingAction
               />
-              <Hint content={tr('从侧栏取消固定', 'Unpin from sidebar')}><Button variant="subtle" size="sm"
-                type="button"
+              <Hint content={tr('从侧栏取消固定', 'Unpin from sidebar')}><RowActionIcon
+                icon={PinOff}
                 onClick={() => setItemVisible(item.key, false)}
-                aria-label={tr(`从侧栏取消固定${item.label}`, `Unpin ${item.label} from sidebar`)}
-
-                className="pointer-events-none absolute right-1 top-1/2 -translate-y-1/2 p-1 opacity-0 transition-opacity group-hover/item:pointer-events-auto group-hover/item:opacity-100 group-focus-within/item:pointer-events-auto group-focus-within/item:opacity-100"
-              >
-                <PinOff size={12} />
-              </Button></Hint>
+                label={tr(`从侧栏取消固定${item.label}`, `Unpin ${item.label} from sidebar`)}
+                className="pointer-events-none absolute right-1 top-1/2 -translate-y-1/2 opacity-0 transition-opacity group-hover/item:pointer-events-auto group-hover/item:opacity-100 group-focus-within/item:pointer-events-auto group-focus-within/item:opacity-100"
+              /></Hint>
             </div>
           ))}
         </div>

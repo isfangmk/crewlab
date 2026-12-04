@@ -5,7 +5,8 @@
 // 只有一个开始节点：已存在时禁用「开始」，避免用户加了才被后端拒绝。
 
 import { useMemo, useState, type DragEvent } from 'react';
-import { Plus, Search } from 'lucide-react';
+import { Plus } from 'lucide-react';
+import { SearchInput } from '@/components/ui';
 import type { CatalogGroup, CatalogKind, NodeKind } from '@/api/workflows';
 import { cn } from '@/lib/cn';
 import { filterKinds, iconOf, toneOf } from '@/lib/workflowMeta';
@@ -34,16 +35,12 @@ export function WorkflowPalette({ groups, kinds, disabledKinds, onAdd, onDragSta
           <span className="text-[11px] font-semibold text-text">{tr('节点库', 'Node library')}</span>
           <span className="text-[10px] tabular-nums text-text-faint">{kinds.length}</span>
         </div>
-        <div className="flex h-8 items-center gap-1.5 rounded-lg border border-border/70 bg-bg/60 px-2 transition-colors focus-within:border-indigo-500/60">
-          <Search size={12} className="shrink-0 text-text-faint" aria-hidden />
-          <input
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder={tr('搜索节点', 'Search nodes')}
-            aria-label={tr('搜索节点', 'Search nodes')}
-            className="h-full w-full bg-transparent text-[11.5px] text-text placeholder:text-text-faint focus:outline-none"
-          />
-        </div>
+        <SearchInput
+          value={query}
+          onChange={setQuery}
+          placeholder={tr('搜索节点', 'Search nodes')}
+          ariaLabel={tr('搜索节点', 'Search nodes')}
+        />
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">

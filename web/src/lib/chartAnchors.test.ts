@@ -24,7 +24,7 @@ describe('segmentBodyWithCharts', () => {
     );
     // 两个锚点各取一张；第三张无锚点引用，不渲染
     expect(segs.map((s) => s.type)).toEqual(['text', 'chart', 'text', 'chart', 'text']);
-    expect(segs.filter((s) => s.type === 'chart').map((s: any) => s.artifact.title)).toEqual([
+    expect(segs.filter((s) => s.type === 'chart').map((s) => s.artifact.title)).toEqual([
       '各环节水位与告警阈值对比',
       '慢查询速率趋势',
     ]);

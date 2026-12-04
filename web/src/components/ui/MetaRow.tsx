@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Check, Copy } from 'lucide-react';
+import { RowActionIcon } from './RowAction';
 import { useI18n } from '@/i18n/locale';
 import { useTimeout } from '@/lib/useTimeout';
 
@@ -35,13 +36,11 @@ function CopyButton({ value, label }: { value: string; label: string }) {
     copyTimer(() => setCopied(false), 1500);
   };
   return (
-    <button
-      type="button"
-      aria-label={tr(`复制 ${label}`, `Copy ${label}`)}
+    <RowActionIcon
+      icon={copied ? Check : Copy}
+      label={tr(`复制 ${label}`, `Copy ${label}`)}
       onClick={() => void copy()}
-      className="shrink-0 rounded p-1 text-zinc-600 transition-colors hover:bg-zinc-800/60 hover:text-zinc-300"
-    >
-      {copied ? <Check size={11} aria-hidden /> : <Copy size={11} aria-hidden />}
-    </button>
+      className="shrink-0"
+    />
   );
 }

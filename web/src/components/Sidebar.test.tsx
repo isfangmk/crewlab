@@ -46,7 +46,7 @@ describe('Sidebar workbench nav', () => {
     expect(screen.getByRole('link', { name: '审批' })).toHaveAttribute('href', '/approvals');
     expect(screen.getByRole('link', { name: '审批规则' })).toHaveAttribute('href', '/approval-rules');
     expect(screen.getByRole('link', { name: '导出与分享' })).toHaveAttribute('href', '/share-export');
-    expect(screen.getByLabelText('试玩台（规划中）')).toBeInTheDocument();
+    expect(screen.queryByLabelText('试玩台（规划中）')).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: '记忆' })).toHaveAttribute('href', '/memory');
     expect(screen.getByLabelText('插件包（规划中）')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: '沙箱' })).toHaveAttribute('href', '/sandbox');

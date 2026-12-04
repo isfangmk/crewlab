@@ -7,11 +7,12 @@ import {
   COL,
   EmptyStateCard,
   ErrorBanner,
+  DetailSection,
+  LoadingState,
   FilterBar,
   FilterChip,
   FilterPill,
   CustomTimeRange,
-  Input,
   PageHeader,
   RowAction,
   SortableHead,
@@ -82,7 +83,6 @@ const ACTION_LABELS: Record<string, { zh: string; en: string }> = {
   'agent.update': { zh: '修改助理', en: 'Update assistant' },
   'agent.delete': { zh: '删除助理', en: 'Delete assistant' },
   'agent.rollback': { zh: '回滚助理版本', en: 'Roll back assistant' },
-  'agent.playground': { zh: '助理试跑', en: 'Assistant playground run' },
   'knowledge.doc_create': { zh: '新增文档', en: 'Create document' },
   'knowledge.doc_update': { zh: '修改文档', en: 'Update document' },
   'knowledge.doc_move': { zh: '移动文档', en: 'Move document' },
@@ -511,7 +511,6 @@ export default function AuditPage() {
             }}
             options={actionOptions}
             variant="ghost"
-            className="h-7 min-w-0 border-0 bg-transparent px-0 text-[12px] shadow-none"
           />
         </FilterPill>
         <FilterPill
@@ -532,7 +531,6 @@ export default function AuditPage() {
             }}
             options={resourceOptions}
             variant="ghost"
-            className="h-7 min-w-0 border-0 bg-transparent px-0 text-[12px] shadow-none"
           />
         </FilterPill>
         <FilterPill
@@ -553,7 +551,6 @@ export default function AuditPage() {
             }}
             options={actorOptions}
             variant="ghost"
-            className="h-7 min-w-0 border-0 bg-transparent px-0 text-[12px] shadow-none"
           />
         </FilterPill>
         <FilterPill
@@ -582,7 +579,6 @@ export default function AuditPage() {
               { value: 'custom', label: tr('自定义范围', 'Custom range') },
             ]}
             variant="ghost"
-            className="h-7 min-w-0 border-0 bg-transparent px-0 text-[12px] shadow-none"
           />
         </FilterPill>
         <span className="ml-auto text-[11px] tabular-nums text-zinc-500">
@@ -603,9 +599,7 @@ export default function AuditPage() {
               title={tr('填写完整的提交时间范围后加载', 'Fill in the full created time range to load')}
             />
           ) : loading ? (
-            <div className="flex h-40 items-center justify-center text-[11px] text-zinc-500">
-              {tr('加载中…', 'Loading…')}
-            </div>
+            <LoadingState />
           ) : err !== null && items.length === 0 ? null : items.length === 0 ? (
             <EmptyStateCard
               icon={ScrollText}
@@ -639,7 +633,7 @@ export default function AuditPage() {
                   <col className={COL.time} />
                   <col className={COL.person} />
                   <col className={COL.detail} />
-                  <col className={COL.detail} />
+                  <col className={COL.main} />
                   <col className={COL.main} />
                 </colgroup>
                 <TableHead>
@@ -739,10 +733,7 @@ export default function AuditPage() {
               <dt className="text-zinc-500">Request ID</dt>
               <dd className="break-all font-sans text-zinc-400">{detail.request_id ?? '—'}</dd>
             </dl>
-            <div>
-              <div className="mb-1 text-[11px] uppercase tracking-wide text-zinc-500">
-                {tr('详情 JSON', 'Detail JSON')}
-              </div>
+            <DetailSection title={tr('详情 JSON', 'Detail JSON')}>
               <CodeBlock>{JSON.stringify(detail.detail, null, 2)}</CodeBlock>
               <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-600">
                 {tr(
@@ -750,7 +741,7 @@ export default function AuditPage() {
                   'This is the stored payload; CSV export masks secret fields and URL credentials by default.',
                 )}
               </p>
-            </div>
+            </DetailSection>
           </div>
         )}
       </Modal>

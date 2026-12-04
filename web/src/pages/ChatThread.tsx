@@ -5,9 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { errorText } from '@/lib/errors';
 import { cn } from '@/lib/cn';
 
-import {
-  clearAllPending, clearPendingExcept
-} from '@/lib/messagePending';
+import { clearAllPending } from '@/lib/messagePending';
 import { applyChatMessageDelta } from '@/lib/chatMessageDelta';
 import { decodeChatFrame } from '@/api/chat';
 
@@ -35,7 +33,7 @@ import { SubAgentPanel } from '@/components/SubAgentPanel';
 import { Download, PanelRight, Share2 } from 'lucide-react';
 
 import {
-  ErrorBanner, PageHeader, RowAction, Tabs, TabsList, TabsTrigger, flash
+  Button, ErrorBanner, LoadingState, PageHeader, RowAction, Tabs, TabsList, TabsTrigger, WarningBanner, flash
 } from '@/components/ui';
 
 import { TrajectoryView, useTrajectoryRecorder } from '@/components/trajectory';
@@ -240,19 +238,19 @@ export default function ChatThreadPage() {
   // 页级视图：对话 / 运行轨迹。轨迹是事件流的只读投影，与消息流并存互不影响。
   type ThreadView = 'chat' | 'trajectory';
   const [view, setView] = useState<ThreadView>('chat');
-  const traj = useTrajectoryRecorder();
+  const { events: trajectoryEvents, reset: resetTrajectory, rebuild: rebuildTrajectory, ingest: ingestTrajectory } = useTrajectoryRecorder();
 
   // 思考耗时唯一真相源：轨迹 recorder 的 durationMs（后端 monotonic，与账本同源）。
   // 对话页思考面板按 messageId 注入，刷新后由 seed 从落库 stats 恢复，不再各存一份。
   const thinkingDurationByMessage = useMemo(() => {
     const map = new Map<string, number>();
-    for (const e of traj.events) {
+    for (const e of trajectoryEvents) {
       if (e.type === 'thinking' && e.messageId && e.durationMs != null) {
         map.set(e.messageId, e.durationMs);
       }
     }
     return map;
-  }, [traj.events]);
+  }, [trajectoryEvents]);
 
   // 任务列表 / 协作成员：重开页面从权威接口回填，不依赖 Redis 帧留存。
   // 版本号记录 SSE 更新：GET 是"发起时刻"的快照，返回时若期间已有 SSE 帧
@@ -776,7 +774,7 @@ export default function ChatThreadPage() {
 
     setMessages([]);
 
-    traj.reset();
+    resetTrajectory();
 
     setShowAllHistory(false);
 
@@ -786,7 +784,7 @@ export default function ChatThreadPage() {
 
     stickToBottomRef.current = true;
 
-  }, [sessionId]);
+  }, [sessionId, resetTrajectory]);
 
 
 
@@ -941,7 +939,7 @@ export default function ChatThreadPage() {
           // 保证流式收口后与刷新回放得到同一份账本。放在指纹短路之前——
           // 消息列表可因指纹未变跳过 setMessages，但账本必须对账收敛。
           // （流式期间上面的 ownsStream 守卫已让整个 then 返回，不会误重建。）
-          traj.rebuild(merged);
+          rebuildTrajectory(merged);
 
           if (!initial && fp === fingerprintRef.current) return;
 
@@ -1053,7 +1051,7 @@ export default function ChatThreadPage() {
 
     };
 
-  }, [sessionId, applySessionPrefs]);
+  }, [sessionId, applySessionPrefs, rebuildTrajectory]);
 
   // 队列刷新：切到本会话时拉取一次；全局 queue_changed 通知（经 useNotifications
   // 翻译成 window 事件）只刷新当前会话，避免被别的会话变更误导。
@@ -1172,7 +1170,7 @@ export default function ChatThreadPage() {
       // done 帧带权威快照：先用快照重建消息行，再让 done action 收口——
       // done 行的耗时/时戳来自 reply（快照里没有 done 行），ingestDone 负责写入。
       if (action.kind === 'done' && action.reply?.messages) {
-        traj.rebuild(action.reply.messages);
+        rebuildTrajectory(action.reply.messages);
       }
       // 任务列表 / 协作胶囊快照帧：直接覆盖状态（帧携带完整列表）。
       if (action.kind === 'plan_updated') {
@@ -1185,7 +1183,7 @@ export default function ChatThreadPage() {
       }
 
       // 账本唯一 ingest 入口（不再有 traj.record* 散落各处）。
-      traj.ingest(action);
+      ingestTrajectory(action);
 
       // messages 第二投影：与 send 回调共用同一 reducer，消除 pending / 工具去重分叉。
       if (action.kind === 'tool_start' || action.kind === 'tool_end') {
@@ -1204,7 +1202,7 @@ export default function ChatThreadPage() {
     };
     window.addEventListener(CHAT_LIVE_EVENT, onLive);
     return () => window.removeEventListener(CHAT_LIVE_EVENT, onLive);
-  }, []);
+  }, [ingestTrajectory, rebuildTrajectory]);
 
   // If we got here from Home with an initialPrompt and the session is
 
@@ -1513,7 +1511,7 @@ export default function ChatThreadPage() {
               applyCollabSnapshot(action.event.members);
               return;
             }
-            traj.ingest(action);
+            ingestTrajectory(action);
           },
 
           onUserMessage: (e) => {
@@ -1756,8 +1754,8 @@ export default function ChatThreadPage() {
             // 权威快照收口：done 帧带回 getMessages 同款全量消息，先重建消息行，
             // 再让 done action 写入本轮耗时（快照里没有 done 行）。
             // 无快照（异常兜底/旧后端）时降级为逐帧结果。
-            if (reply?.messages) traj.rebuild(reply.messages);
-            traj.ingest({ kind: 'done', reply });
+            if (reply?.messages) rebuildTrajectory(reply.messages);
+            ingestTrajectory({ kind: 'done', reply });
 
             setReconnectAttempt(0);
 
@@ -1885,7 +1883,7 @@ export default function ChatThreadPage() {
       if (ac.signal.aborted || (err as Error).name === 'AbortError') {
 
         // 手动中断：文本气泡不再流入，按与 turn_done 一致的语义收口为成功（内容已持久化）。
-        if (activeSessionRef.current === turnSessionID) traj.ingest({ kind: 'abort' });
+        if (activeSessionRef.current === turnSessionID) ingestTrajectory({ kind: 'abort' });
 
         return false;
 
@@ -1894,7 +1892,7 @@ export default function ChatThreadPage() {
       if (activeSessionRef.current !== turnSessionID) return false;
 
       // 所有失败路径（含 onError 抛出的）在此单点收口文本气泡状态。
-      traj.ingest({ kind: 'error', error: err instanceof Error ? err : new Error(String(err)) });
+      ingestTrajectory({ kind: 'error', error: err instanceof Error ? err : new Error(String(err)) });
 
       const msg = (err as Error).message || tr('请求失败', 'Request failed');
 
@@ -2287,7 +2285,7 @@ export default function ChatThreadPage() {
 
         {view === 'trajectory' ? (
           <div className="min-h-0 flex-1">
-            <TrajectoryView events={traj.events} />
+            <TrajectoryView events={trajectoryEvents} />
           </div>
         ) : (
 
@@ -2299,23 +2297,19 @@ export default function ChatThreadPage() {
 
               <div className="flex items-center justify-center">
 
-                <button
-
-                  type="button"
-
+                <Button
+                  variant="ghost"
+                  size="sm"
                   aria-expanded={showAllHistory}
-
                   onClick={() => setShowAllHistory((v) => !v)}
-
-                  className="rounded-full border border-zinc-800 bg-zinc-900/70 px-3 py-1 text-[11px] text-zinc-400 transition-colors hover:border-zinc-700 hover:text-zinc-200"
-
+                  className="text-[11px] text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
                 >
 
                   {showAllHistory
                     ? tr('收起较早消息', 'Collapse earlier messages')
                     : tr(`展开更早的 ${hiddenCount} 条消息`, `Show ${hiddenCount} earlier messages`)}
 
-                </button>
+                </Button>
 
               </div>
 
@@ -2323,7 +2317,7 @@ export default function ChatThreadPage() {
 
             {loading ? (
 
-              <div className="text-center text-sm text-zinc-500">{tr('加载中…', 'Loading…')}</div>
+              <LoadingState />
 
             ) : messages.length === 0 ? (
 
@@ -2420,23 +2414,12 @@ export default function ChatThreadPage() {
 
             {isViewer && (
 
-              <div
-
-                role="status"
-
-                className="rounded-lg border border-warn/40 bg-warn/10 px-3 py-1.5 text-[11px] text-warn"
-
-              >
-
+              <WarningBanner className="px-3 py-1.5 text-[11px]">
                 {tr(
-
                   '只读账号：可以提问，但 AI 只能调只读工具（不会改任何东西）',
-
                   'Viewer account: you can ask questions, but the AI only runs read-only tools (no side effects).',
-
                 )}
-
-              </div>
+              </WarningBanner>
 
             )}
 

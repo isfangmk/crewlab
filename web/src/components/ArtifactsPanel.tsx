@@ -16,8 +16,11 @@ import {
   X,
 } from 'lucide-react';
 import { ChartCanvas, chartOptionToPngBlob } from './ChartCanvas';
+import { ArtifactDataTable } from './ArtifactDataTable';
 import { MermaidGraph } from './MermaidGraph';
 import { Checkbox } from '@/components/ui/Checkbox';
+import { Button } from '@/components/ui/Button';
+import { RowAction, RowActionIcon } from '@/components/ui/RowAction';
 import {
   downloadArtifact,
   listSessionArtifacts,
@@ -192,27 +195,23 @@ export function ArtifactsPanel({
             </span>
           )}
         </span>
-        <button
-          type="button"
+        <RowActionIcon
+          icon={X}
+          label={tr('关闭产出物面板', 'Close artifacts panel')}
           onClick={onClose}
-          aria-label={tr('关闭产出物面板', 'Close artifacts panel')}
-          className="rounded p-1 text-zinc-400 transition-colors hover:bg-zinc-800/60 hover:text-zinc-200"
-        >
-          <X size={14} />
-        </button>
+        />
       </div>
 
       {err && (
         <div className="mx-3 my-2 flex items-start gap-2 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-[11px] text-danger">
           <span className="min-w-0 flex-1 break-words">{err}</span>
-          <button
-            type="button"
+          <RowAction
+            icon={RefreshCw}
+            tone="danger"
             onClick={() => void load()}
-            className="inline-flex shrink-0 items-center gap-1 rounded border border-danger/30 px-1.5 py-0.5 text-danger transition-colors hover:bg-danger/10"
           >
-            <RefreshCw size={10} />
             {tr('重试', 'Retry')}
-          </button>
+          </RowAction>
         </div>
       )}
 
@@ -277,11 +276,11 @@ export function ArtifactsPanel({
                     : tr('全选', 'Select all')}
                 </button>
                 {selected.size > 0 && (
-                  <button
-                    type="button"
+                  <Button
+                    variant="subtle"
+                    size="sm"
                     onClick={() => void downloadSelectedZip()}
                     disabled={zipping}
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-indigo-600/40 bg-indigo-600/15 px-2 py-1 text-[11px] text-indigo-200 transition-colors hover:bg-indigo-600/25 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {zipping ? (
                       <Loader2 size={12} className="animate-spin" />
@@ -289,7 +288,7 @@ export function ArtifactsPanel({
                       <Download size={12} />
                     )}
                     {tr(`下载选中 (${selected.size}) · ZIP`, `Download selected (${selected.size}) · ZIP`)}
-                  </button>
+                  </Button>
                 )}
               </div>
               <ul className="divide-y divide-zinc-800/40 overflow-y-auto">
@@ -334,31 +333,24 @@ export function ArtifactsPanel({
                       {preview.kind === 'chart' &&
                         typeof preview.payload === 'object' &&
                         preview.payload !== null && (
-                          <button
-                            type="button"
+                          <RowAction
+                            icon={ImageIcon}
                             onClick={() => void saveChartPng(preview)}
                             disabled={busyId === preview.id}
-                            className="inline-flex items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-800/60 px-2 py-1 text-[11px] text-zinc-200 transition-colors hover:border-zinc-600 hover:bg-zinc-700/60 disabled:cursor-not-allowed disabled:opacity-50"
                           >
-                            <ImageIcon size={12} />
                             {tr('PNG', 'PNG')}
-                          </button>
+                          </RowAction>
                         )}
-                      <button
-                        type="button"
+                      <RowAction
+                        icon={busyId === preview.id ? Loader2 : Download}
+                        iconClassName={busyId === preview.id ? 'animate-spin' : undefined}
                         onClick={() => void save(preview)}
                         disabled={busyId === preview.id}
-                        className="inline-flex items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-800/60 px-2 py-1 text-[11px] text-zinc-200 transition-colors hover:border-zinc-600 hover:bg-zinc-700/60 disabled:cursor-not-allowed disabled:opacity-50"
                       >
-                        {busyId === preview.id ? (
-                          <Loader2 size={12} className="animate-spin" />
-                        ) : (
-                          <Download size={12} />
-                        )}
                         {preview.kind === 'chart'
                           ? tr('JSON', 'JSON')
                           : tr('下载', 'Download')}
-                      </button>
+                      </RowAction>
                     </span>
                   </div>
                   {preview.kind === 'chart' &&
@@ -417,42 +409,5 @@ function KindFilter({
 }
 
 function ArtifactTableLite({ payload }: { payload: unknown }) {
-  let columns: string[] = [];
-  let rows: unknown[][] = [];
-  if (Array.isArray(payload)) {
-    columns = payload.length > 0 ? Object.keys(payload[0] as object) : [];
-    rows = payload.map((r) => columns.map((c) => (r as Record<string, unknown>)[c]));
-  } else if (typeof payload === 'object' && payload !== null) {
-    const p = payload as { columns?: unknown; rows?: unknown };
-    if (Array.isArray(p.columns) && Array.isArray(p.rows)) {
-      columns = p.columns.map(String);
-      rows = p.rows as unknown[][];
-    }
-  }
-  return (
-    <div className="max-h-full overflow-auto">
-      <table className="og-action-table w-full text-[11px]">
-        <thead>
-          <tr className="whitespace-nowrap">
-            {columns.map((c) => (
-              <th key={c} scope="col" className="px-2 py-1.5 text-left font-medium text-zinc-200">
-                {c}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-zinc-800/40">
-          {rows.slice(0, 100).map((r, i) => (
-            <tr key={i}>
-              {columns.map((c, j) => (
-                <td key={c} className="px-2 py-1 text-zinc-300">
-                  {r[j] === null || r[j] === undefined ? '—' : String(r[j])}
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
+  return <ArtifactDataTable payload={payload} className="max-h-full" />;
 }

@@ -9,14 +9,14 @@
 // 左侧是能力目录，右侧是按运行时口径算出的装配预览；勾选与装配数不一致时逐条说明。
 import { useMemo, useState, type ReactNode } from 'react';
 import {
-  Bot, ChevronDown, ChevronRight, Server, Sparkles,
+  Bot, ChevronDown, ChevronRight, Server, Sparkles, X,
   type LucideIcon,
 } from 'lucide-react';
 
 import {
   ErrorBanner, Checkbox, SearchInput,
 } from '@/components/ui';
-import { Button, Chip } from '@/components/ui';
+import { Chip, RowAction } from '@/components/ui';
 import { RiskBadge } from '@/components/RiskBadge';
 import type { ToolRisk } from '@/api/tools';
 import { Hint } from '@/components/ui/Tooltip';
@@ -319,13 +319,12 @@ export function CapabilityBinding({
                   ) : (
                     <>
                       <div className="flex justify-end px-2 pb-1">
-                        <button
-                          type="button"
-                          className="text-[9.5px] text-zinc-500 transition-colors hover:text-zinc-200"
+                        <RowAction
+                          icon={Sparkles}
                           onClick={() => onSelectedSkillsChange(catalog.skills.map((skill) => skill.key))}
                         >
                           {tr('恢复全部技能', 'Restore all skills')}
-                        </button>
+                        </RowAction>
                       </div>
                       {skillMatches.map((skill) => (
                         <div key={skill.key} className="flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-zinc-900/60">
@@ -520,15 +519,9 @@ export function CapabilityBinding({
         </p>
 
         {preview.mountedServers.length > 0 && (
-          <Button
-            variant="ghost"
-            size="sm"
-            type="button"
-            className="justify-start px-2 py-1 text-[10px] text-zinc-500"
-            onClick={() => onAllowedToolsChange([])}
-          >
+          <RowAction icon={X} onClick={() => onAllowedToolsChange([])}>
             {tr('清空 MCP 挂载', 'Clear MCP mounts')}
-          </Button>
+          </RowAction>
         )}
       </aside>
     </div>
@@ -637,17 +630,15 @@ function ToolRow({
         <span className="min-w-0 flex-1" />
       )}
       {risk !== undefined && <RiskBadge value={risk} />}
-      <Button
-        variant={blocked ? 'dangerGhost' : 'ghost'}
-        size="sm"
-        type="button"
-        className={cn('shrink-0 px-1.5 py-0 text-[9.5px]', !blocked && 'text-zinc-500')}
+      <RowAction
+        icon={X}
+        tone={blocked ? 'danger' : 'neutral'}
         aria-pressed={blocked}
         aria-label={blocked ? tr(`取消屏蔽 ${name}`, `Unblock ${name}`) : tr(`屏蔽 ${name}`, `Block ${name}`)}
         onClick={onToggleBlocked}
       >
         {blocked ? tr('已屏蔽', 'blocked') : tr('屏蔽', 'block')}
-      </Button>
+      </RowAction>
     </div>
   );
 }

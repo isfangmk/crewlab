@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Database, Loader2, Save } from 'lucide-react';
-import { Button, DetailSection, ErrorBanner, Input, Label, SectionCard } from '@/components/ui';
+import { Database, Save } from 'lucide-react';
+import { Button, DetailSection, ErrorBanner, Input, Label, LoadingState, SectionCard } from '@/components/ui';
 import { reindexKnowledge } from '@/api/knowledge';
 import { listSettings, setSetting } from '@/api/settings';
 import { useI18n } from '@/i18n/locale';
@@ -137,9 +137,7 @@ export default function SettingsKnowledge() {
     >
       {err && <ErrorBanner className="mb-3">{err}</ErrorBanner>}
       {loading ? (
-        <div className="flex h-7 items-center text-[11px] text-zinc-500">
-          <Loader2 size={12} className="mr-2 animate-spin" /> {tr('加载中…', 'Loading…')}
-        </div>
+        <LoadingState inline className="h-7" />
       ) : (
         <div className="space-y-5">
           <DetailSection title={tr('切块参数', 'Chunking')}>

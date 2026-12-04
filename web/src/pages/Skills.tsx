@@ -31,7 +31,7 @@ import {
 import { Modal } from '@/components/Modal';
 import { useI18n } from '@/i18n/locale';
 import { orderedGroupKeys } from '@/lib/toolSkill';
-import { ChoiceChip, Chip, CodeBlock, DetailSection, FilterBar, FilterChip, PageHeader, RowAction, SearchInput, TableCard } from '@/components/ui';
+import { ChoiceChip, Chip, CodeBlock, DetailSection, FilterBar, FilterChip, LoadingState, MetaRow, PageHeader, RowAction, SearchInput, TableCard } from '@/components/ui';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { RiskBadge } from '@/components/RiskBadge';
 import { SkillEditor, SkillImportDialog } from '@/components/SkillEditor';
@@ -48,7 +48,7 @@ type EditorState = { mode: 'create' | 'edit'; key?: string } | null;
  * 技能来源类型：内置磁盘技能没有 origin 字段，按 builtin 处理；
  * 平台内新建与 zip 导入由后端记录区分。
  */
-export function skillOrigin(s: SkillSummary): SkillOrigin {
+function skillOrigin(s: SkillSummary): SkillOrigin {
   return s.origin ?? (s.source === 'disk' ? 'builtin' : 'created');
 }
 
@@ -301,7 +301,7 @@ function CatalogTab() {
             </ErrorBanner>
           )}
           {loading ? (
-            <div className="flex h-40 items-center justify-center text-[11px] text-zinc-500">{tr('加载中…', 'Loading…')}</div>
+            <LoadingState />
           ) : err && items.length === 0 ? null : filtered.length === 0 ? (
             <EmptyState
               hasItems={!!(query.trim() || group || origin)}
@@ -315,10 +315,10 @@ function CatalogTab() {
             <TableCard className="min-h-0 flex-1">
               <table {...tableLayout(64)}>
                 <colgroup>
-                  <col className={COL.id} />
-                  <col className={COL.tag} />
-                  <col className={COL.tag} />
                   <col className={COL.main} />
+                  <col className={COL.tag} />
+                  <col className={COL.tag} />
+                  <col className={COL.detail} />
                   <col className={COL.actions} />
                 </colgroup>
                 <TableHead>
@@ -592,10 +592,7 @@ function SkillDetailModal({
         {skill.preapproved_tools && (
           <DetailSection title={tr('frontmatter', 'Frontmatter')}>
             <dl className="grid grid-cols-1 gap-2 text-[12px] md:grid-cols-3">
-              <div>
-                <dt className="text-[11px] text-zinc-500">allowed-tools</dt>
-                <dd className="font-sans text-zinc-300">{skill.preapproved_tools || '—'}</dd>
-              </div>
+              <MetaRow label="allowed-tools" value={skill.preapproved_tools} />
             </dl>
           </DetailSection>
         )}

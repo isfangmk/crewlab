@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { cn } from '@/lib/cn';
+import { RowActionIcon } from './RowAction';
 import { useI18n } from '@/i18n/locale';
 
 type FilterBarProps = {
@@ -45,8 +46,9 @@ export function FilterPill({ label, active, onClear, width, children }: FilterPi
   const { tr } = useI18n();
   return (
     <div
+      data-slot="filter-pill"
       className={cn(
-        'inline-flex h-8 items-center gap-1 rounded-lg border pl-2 pr-1 transition-colors',
+        'inline-flex h-8 items-center gap-1 rounded-lg border pl-2 pr-1 text-[12px] transition-colors',
         width,
         active
           ? 'border-indigo-500/40 bg-indigo-500/10'
@@ -58,14 +60,12 @@ export function FilterPill({ label, active, onClear, width, children }: FilterPi
       </span>
       <div className="flex min-w-0 flex-1 items-center">{children}</div>
       {active && onClear ? (
-        <button
-          type="button"
-          aria-label={tr(`清除${label}筛选`, `Clear ${label} filter`)}
+        <RowActionIcon
+          icon={X}
+          label={tr(`清除${label}筛选`, `Clear ${label} filter`)}
           onClick={onClear}
-          className="shrink-0 rounded p-0.5 text-zinc-400 transition-colors hover:bg-zinc-800/60 hover:text-zinc-100"
-        >
-          <X size={10} aria-hidden />
-        </button>
+          className="shrink-0"
+        />
       ) : null}
     </div>
   );

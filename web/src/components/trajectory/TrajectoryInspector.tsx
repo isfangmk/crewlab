@@ -3,7 +3,10 @@
  * 三页签与原型一致；token 与耗时放这里，不进主账本。
  */
 import { useEffect, useState } from 'react';
+import { X } from 'lucide-react';
 import { formatDurationMs } from '@/lib/format';
+import { CodeBlock } from '@/components/ui/CodeBlock';
+import { RowActionIcon } from '@/components/ui/RowAction';
 import type { TrajectoryEvent } from './trajectoryTypes';
 import { kindLabel } from './trajectoryTypes';
 
@@ -44,9 +47,7 @@ export function TrajectoryInspector({ event, onClose, t }: Props) {
         <div className="traj-insp-title">
           <span className={`traj-badge traj-badge-${event.type}`}>{kindLabel(event)}</span>
           <span className="traj-insp-title-text">{event.text || event.title || event.name || event.type}</span>
-          <button type="button" className="traj-insp-close" onClick={onClose} aria-label={t('关闭', 'Close')}>
-            ×
-          </button>
+          <RowActionIcon icon={X} label={t('关闭', 'Close')} onClick={onClose} />
         </div>
         <div className="traj-insp-id">
           {event.id}
@@ -117,13 +118,13 @@ export function TrajectoryInspector({ event, onClose, t }: Props) {
               {event.input != null && (
                 <>
                   <div className="traj-inp-label">Input</div>
-                  <pre className="traj-pre">{stringify(event.input)}</pre>
+                  <CodeBlock>{stringify(event.input)}</CodeBlock>
                 </>
               )}
               {event.output != null && (
                 <>
                   <div className="traj-inp-label">Output</div>
-                  <pre className="traj-pre">{stringify(event.output)}</pre>
+                  <CodeBlock>{stringify(event.output)}</CodeBlock>
                 </>
               )}
             </>
@@ -131,7 +132,7 @@ export function TrajectoryInspector({ event, onClose, t }: Props) {
             <div className="traj-insp-hint">{t('该事件无输入输出数据', 'No input/output for this event')}</div>
           )
         )}
-        {tab === 'raw' && <pre className="traj-pre">{stringify(event.raw ?? event)}</pre>}
+        {tab === 'raw' && <CodeBlock>{stringify(event.raw ?? event)}</CodeBlock>}
       </div>
     </aside>
   );

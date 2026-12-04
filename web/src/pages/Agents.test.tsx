@@ -85,10 +85,6 @@ describe('AgentsPage', () => {
       http.get(listURL, () => HttpResponse.json({ items: [], total: 0 })),
       http.get(mcpListURL, () => HttpResponse.json({ items: [], total: 0 })),
       http.get('/api/v1/tools/builtin', () => HttpResponse.json({ items: [], total: 0 })),
-      // 试跑面板拉模型目录
-      http.get('/api/v1/aiops/models', () =>
-        HttpResponse.json({ providers: [], default: { provider: '', model: '' } }),
-      ),
       // 知识范围选择器：目录 / 文档 / 命中预览
       http.get('/api/v1/knowledge/paths', () =>
         HttpResponse.json({ items: [{ path: '数据库', count: 2 }], total: 1 }),
@@ -601,18 +597,5 @@ describe('AgentsPage', () => {
     expect(within(dialog).getByText('知识范围')).toBeInTheDocument();
     expect(within(dialog).getByText('数据库')).toBeInTheDocument();
     expect(within(dialog).getByText('清单')).toBeInTheDocument();
-  });
-
-  it('编辑器 footer 的试跑按钮打开草稿试跑面板', async () => {
-    render(
-      <MemoryRouter>
-        <AgentsPage />
-      </MemoryRouter>,
-    );
-    await userEvent.click(await screen.findByRole('button', { name: '数据库专家' }));
-    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /编辑/ }));
-
-    await userEvent.click(await screen.findByRole('button', { name: '试跑' }));
-    expect(await screen.findByText('试跑不落会话、不影响正式对话')).toBeInTheDocument();
   });
 });

@@ -1,15 +1,14 @@
 import { useAssistantPage } from '@/lib/assistantPage';
-import { Button, DetailSection, ErrorBanner, Label, SectionCard } from '@/components/ui';
+import { Button, DetailSection, ErrorBanner, Label, LoadingState, SectionCard } from '@/components/ui';
 import { Hint } from '@/components/ui/Tooltip';
 import { Select } from '@/components/ui/Select';
 import { useCallback, useEffect, useState } from 'react';
-import { Check, Globe, Globe2, Loader2, Monitor, Moon, Palette, Save, Sun } from 'lucide-react';
+import { Check, Globe, Globe2, Monitor, Moon, Palette, Save, Sun } from 'lucide-react';
 import { setSetting } from '@/api/settings';
 import { ACCENT_PRESETS, useTheme } from '@/store/theme';
 import { useI18n } from '@/i18n/locale';
 import { useThemeMode, type ThemePreference } from '@/store/mode';
 import { getSystemTimezoneLabel, useSystemTimezone } from '@/store/systemTimezone';
-import { cn } from '@/lib/cn';
 import { errorText } from '@/lib/errors';
 
 const THEME_OPTIONS: { id: ThemePreference; icon: typeof Sun }[] = [
@@ -102,12 +101,8 @@ export default function SettingsPreferences() {
                 key={l}
                 type="button"
                 onClick={() => setLocale(l)}
-                className={cn(
-                  'gap-2 px-2.5 text-[11px]',
-                  active
-                    ? 'border-indigo-500/40 bg-indigo-500/10 text-zinc-100'
-                    : 'border-zinc-800 text-zinc-400 hover:bg-zinc-800/40 hover:text-zinc-200',
-                )}
+                aria-pressed={active}
+                className="text-[11px]"
               >
                 <span className="font-medium">{l === 'zh-CN' ? '中文' : 'English'}</span>
                 {active && <Check size={12} className="text-indigo-300" />}
@@ -129,9 +124,7 @@ export default function SettingsPreferences() {
       >
         {tzErr && <ErrorBanner className="mb-3">{tzErr}</ErrorBanner>}
         {tzLoading ? (
-          <div className="flex h-7 items-center text-[11px] text-zinc-500">
-            <Loader2 size={12} className="mr-2 animate-spin" /> {tr('加载中…', 'Loading…')}
-          </div>
+          <LoadingState inline className="h-7" />
         ) : (
           <Label className="block max-w-sm" htmlFor="pref-timezone">
             <span className="mb-1 block text-[11px] text-zinc-400">{tr('时区', 'Timezone')}</span>
@@ -174,12 +167,8 @@ export default function SettingsPreferences() {
                 key={id}
                 type="button"
                 onClick={() => setTheme(id)}
-                className={cn(
-                  'gap-2 px-2.5 text-[11px]',
-                  active
-                    ? 'border-indigo-500/40 bg-indigo-500/10 text-zinc-100'
-                    : 'border-zinc-800 text-zinc-400 hover:bg-zinc-800/40 hover:text-zinc-200',
-                )}
+                aria-pressed={active}
+                className="text-[11px]"
               >
                 <Icon size={12} />
                 <span className="font-medium">{label}</span>
@@ -202,15 +191,13 @@ export default function SettingsPreferences() {
             const active = p.id === accentId;
             return (
               <Hint key={p.id} content={`${p.label} · ${p.hex}`}>
-                <button
+                <Button
+                  variant="outline"
+                  size="sm"
                   type="button"
                   onClick={() => setAccent(p.id)}
-                  className={cn(
-                    'group flex h-7 items-center gap-2 rounded-md border px-2.5 text-[11px] transition',
-                    active
-                      ? 'border-indigo-500/40 bg-indigo-500/10 text-zinc-100'
-                      : 'border-zinc-800 text-zinc-400 hover:bg-zinc-800/40 hover:text-zinc-200',
-                  )}
+                  aria-pressed={active}
+                  className="group text-[11px]"
                 >
                   <span
                     aria-hidden
@@ -219,7 +206,7 @@ export default function SettingsPreferences() {
                   />
                   <span className="font-medium">{p.label}</span>
                   {active && <Check size={12} className="text-indigo-300" />}
-                </button>
+                </Button>
               </Hint>
             );
           })}

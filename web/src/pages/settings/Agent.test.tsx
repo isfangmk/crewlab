@@ -1,5 +1,5 @@
 import { selectOption } from '@/test/select-option';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { http, HttpResponse } from 'msw';
@@ -47,7 +47,9 @@ describe('SettingsAgent LLM timeout', () => {
     const user = userEvent.setup();
     await user.clear(input);
     await user.type(input, '300');
-    await user.click(screen.getByRole('button', { name: 'Save' }));
+    const timeoutSection = screen.getByRole('heading', { name: 'LLM request timeout' }).closest('section');
+    if (timeoutSection === null) throw new Error('LLM timeout section missing');
+    await user.click(within(timeoutSection).getByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(saved).toEqual({ value: '300', sensitive: false }));
   });
@@ -78,7 +80,9 @@ describe('SettingsAgent LLM timeout', () => {
     const user = userEvent.setup();
     await user.clear(input);
     await user.type(input, '29');
-    await user.click(screen.getByRole('button', { name: 'Save' }));
+    const timeoutSection = screen.getByRole('heading', { name: 'LLM request timeout' }).closest('section');
+    if (timeoutSection === null) throw new Error('LLM timeout section missing');
+    await user.click(within(timeoutSection).getByRole('button', { name: 'Save' }));
 
     expect(await screen.findByText(/Timeout must be a whole number/)).toBeInTheDocument();
     expect(calls).toBe(0);

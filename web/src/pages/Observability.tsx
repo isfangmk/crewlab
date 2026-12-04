@@ -1,7 +1,7 @@
 import { turnStatus } from '@/lib/turnStatus';
 import { useDebouncedEffect } from '@/lib/useDebouncedEffect';
 import { useAssistantPage } from '@/lib/assistantPage';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   Activity,
@@ -9,7 +9,6 @@ import {
   CircleAlert,
   Clock,
   Coins,
-  LoaderCircle,
   PlugZap,
   RefreshCw,
   Sparkles,
@@ -33,16 +32,17 @@ import {
   Button,
   Chip,
   COL,
+  CodeBlock,
   DetailSection,
   DetailStat,
   DetailStatGrid,
   EmptyStateCard,
+  LoadingState,
   ErrorBanner,
   FilterBar,
   FilterChip,
   FilterPill,
   CustomTimeRange,
-  Input,
   MetaRow,
   MetricCard,
   PageHeader,
@@ -479,7 +479,6 @@ export default function ObservabilityPage() {
           }}
           placeholder={tr('搜索 trace / 会话 / 请求 ID', 'Search trace / session / request ID')}
           ariaLabel={tr('搜索', 'Search')}
-          inputClassName="font-sans"
         />
           <FilterPill
             label={tr('状态', 'Status')}
@@ -505,7 +504,6 @@ export default function ObservabilityPage() {
                 { value: 'stopped', label: tr('已停止', 'Stopped') },
               ]}
               variant="ghost"
-              className="h-7 min-w-0 border-0 bg-transparent px-0 text-[12px] shadow-none"
             />
           </FilterPill>
           <FilterPill
@@ -526,7 +524,6 @@ export default function ObservabilityPage() {
               }}
               options={agentOptions}
               variant="ghost"
-              className="h-7 min-w-0 border-0 bg-transparent px-0 text-[12px] shadow-none"
             />
           </FilterPill>
           <FilterPill
@@ -547,7 +544,6 @@ export default function ObservabilityPage() {
               }}
               options={modelOptions}
               variant="ghost"
-              className="h-7 min-w-0 border-0 bg-transparent px-0 text-[12px] shadow-none"
             />
           </FilterPill>
           <FilterPill
@@ -568,7 +564,6 @@ export default function ObservabilityPage() {
               }}
               options={channelOptions}
               variant="ghost"
-              className="h-7 min-w-0 border-0 bg-transparent px-0 text-[12px] shadow-none"
             />
           </FilterPill>
           <FilterPill
@@ -597,7 +592,6 @@ export default function ObservabilityPage() {
                 { value: 'custom', label: tr('自定义范围', 'Custom range') },
               ]}
               variant="ghost"
-              className="h-7 min-w-0 border-0 bg-transparent px-0 text-[12px] shadow-none"
             />
           </FilterPill>
           <FilterPill
@@ -624,7 +618,6 @@ export default function ObservabilityPage() {
                 { value: '60000', label: '≥ 60 s' },
               ]}
               variant="ghost"
-              className="h-7 min-w-0 border-0 bg-transparent px-0 text-[12px] shadow-none"
             />
           </FilterPill>
       </FilterBar>
@@ -698,10 +691,7 @@ export default function ObservabilityPage() {
             title={tr('填写完整的提交时间范围后加载', 'Fill in the full created time range to load')}
           />
         ) : loading && items.length === 0 ? (
-          <div className="flex h-40 items-center justify-center gap-2 text-[11px] text-zinc-500">
-            <LoaderCircle size={12} className="animate-spin" aria-hidden />
-            {tr('加载中…', 'Loading…')}
-          </div>
+          <LoadingState />
         ) : err !== null && items.length === 0 ? null : items.length === 0 ? (
           <EmptyStateCard
             icon={Activity}
@@ -730,12 +720,12 @@ export default function ObservabilityPage() {
               />
             }
           >
-              <table {...tableLayout(58)}>
+              <table {...tableLayout(61)}>
                 <colgroup>
                   <col className={COL.time} />
                   <col className={COL.tag} />
                   <col className={COL.main} />
-                  <col className={COL.detail} />
+                  <col className={COL.tag} />
                   <col className={COL.tag} />
                   <col className={COL.detail} />
                 </colgroup>
@@ -1052,9 +1042,9 @@ function TraceDetail({ turn }: { turn: ObservationTurnDetail }) {
 
       {turn.error_message ? (
         <DetailSection title={tr('错误', 'Error')} tone="danger">
-          <p className="whitespace-pre-wrap break-words rounded-lg border border-danger/30 bg-danger/5 px-3 py-2 font-sans text-[11px] leading-5 text-danger">
+          <CodeBlock className="border-danger/30 bg-danger/5 text-danger">
             {turn.error_message}
-          </p>
+          </CodeBlock>
         </DetailSection>
       ) : null}
     </div>

@@ -10,7 +10,6 @@
 // 软限额只提醒不拦截。
 import { useCallback, useEffect, useState } from 'react';
 import {
-  AlertTriangle,
   ArrowDown,
   ArrowUp,
   Hash,
@@ -21,18 +20,20 @@ import { usePermissions } from '@/store/me';
 import {
   Button,
   COL,
-  Chip,
   CustomTimeRange,
+  DetailSection,
   EmptyStateCard,
   ErrorBanner,
   FilterBar,
   FilterPill,
   Input,
+  LoadingState,
   MetricCard,
   PageHeader,
   Select,
   TableCard,
   TableHead,
+  WarningBanner,
   flash,
   tableLayout,
 } from '@/components/ui';
@@ -48,18 +49,12 @@ import { errorText } from '@/lib/errors';
 // 软限额超限提示条：警告语义（不是错误），提醒但不拦截
 function LimitBanner({ today, limit, tr }: { today: number; limit: number; tr: (zh: string, en: string) => string }) {
   return (
-    <div
-      role="alert"
-      className="flex items-start gap-2 rounded-lg border border-warn/30 bg-warn/10 px-3 py-2 text-[11.5px] leading-5 text-warn"
-    >
-      <AlertTriangle size={12} className="mt-0.5 shrink-0" aria-hidden />
-      <span className="min-w-0 flex-1 break-words">
-        {tr(
-          `今日 token 已达软限额（${formatNumber(today)} / ${formatNumber(limit)}），只提醒不拦截。`,
-          `Today's tokens reached the soft limit (${formatNumber(today)} / ${formatNumber(limit)}); warning only.`,
-        )}
-      </span>
-    </div>
+    <WarningBanner>
+      {tr(
+        `今日 token 已达软限额（${formatNumber(today)} / ${formatNumber(limit)}），只提醒不拦截。`,
+        `Today's tokens reached the soft limit (${formatNumber(today)} / ${formatNumber(limit)}); warning only.`,
+      )}
+    </WarningBanner>
   );
 }
 
@@ -75,8 +70,7 @@ function UsageTable({
   tr: (zh: string, en: string) => string;
 }) {
   return (
-    <div>
-      <p className="mb-1.5 text-[11px] text-zinc-500">{title}</p>
+    <DetailSection title={title}>
       <TableCard>
         <table {...tableLayout(32)}>
           <colgroup>
@@ -94,7 +88,7 @@ function UsageTable({
           <tbody className="divide-y divide-zinc-800/40">
             {rows.map((row) => (
               <tr key={row.key}>
-                <td className="max-w-[14rem] truncate px-3 py-2 text-[12px] text-zinc-200" title={row.key}>
+                <td className="truncate px-3 py-2 text-[12px] text-zinc-200" title={row.key}>
                   {row.key}
                 </td>
                 <td className="px-3 py-2 text-right text-[11.5px] tabular-nums text-zinc-400">{formatNumber(row.turns)}</td>
@@ -104,7 +98,7 @@ function UsageTable({
           </tbody>
         </table>
       </TableCard>
-    </div>
+    </DetailSection>
   );
 }
 
@@ -272,7 +266,6 @@ export default function UsagePage() {
               { value: 'custom', label: tr('自定义范围', 'Custom range') },
             ]}
             variant="ghost"
-            className="h-7 min-w-0 border-0 bg-transparent px-0 text-[12px] shadow-none"
           />
         </FilterPill>
         {preset === 'custom' && (
@@ -299,7 +292,6 @@ export default function UsagePage() {
               ...(summary?.facets.models ?? []).map((m) => ({ value: m, label: m })),
             ]}
             variant="ghost"
-            className="h-7 min-w-0 border-0 bg-transparent px-0 text-[12px] shadow-none"
           />
         </FilterPill>
         <FilterPill
@@ -317,7 +309,6 @@ export default function UsagePage() {
               ...(summary?.facets.agents ?? []).map((a) => ({ value: a, label: a })),
             ]}
             variant="ghost"
-            className="h-7 min-w-0 border-0 bg-transparent px-0 text-[12px] shadow-none"
           />
         </FilterPill>
         <FilterPill
@@ -338,7 +329,6 @@ export default function UsagePage() {
               })),
             ]}
             variant="ghost"
-            className="h-7 min-w-0 border-0 bg-transparent px-0 text-[12px] shadow-none"
           />
         </FilterPill>
       </FilterBar>
@@ -408,7 +398,7 @@ export default function UsagePage() {
             title={tr('填写完整的提交时间范围后加载', 'Fill in the full created time range to load')}
           />
         ) : loading ? (
-          <div className="text-[11.5px] text-zinc-500">{tr('加载中…', 'Loading…')}</div>
+          <LoadingState />
         ) : null}
       </div>
     </main>

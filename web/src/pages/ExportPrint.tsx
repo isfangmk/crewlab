@@ -7,7 +7,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Printer } from 'lucide-react';
 import { exportSession } from '@/api/chat';
-import { ErrorBanner, PageHeader, RowAction } from '@/components/ui';
+import { ErrorBanner, LoadingState, PageHeader, RowAction } from '@/components/ui';
 import { useI18n } from '@/i18n/locale';
 import { errorText } from '@/lib/errors';
 
@@ -52,7 +52,7 @@ export default function ExportPrintPage() {
       <div className="flex-1 overflow-y-auto px-6 py-6">
         {err && <ErrorBanner>{err}</ErrorBanner>}
         {loading ? (
-          <div className="text-center text-sm text-zinc-500">{tr('加载中…', 'Loading…')}</div>
+          <LoadingState />
         ) : (
           <div className="report-print-area mx-auto w-full max-w-3xl px-8 py-8">
             <div className="md-body text-zinc-100">

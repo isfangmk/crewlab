@@ -3,7 +3,7 @@
 // 同步在服务端后台执行，页面只负责触发与观察状态：同步完成由全局通知
 // （knowledge_sync_done）即时刷新；syncing 期间保留 5 秒兜底轮询直至稳定，
 // 防止偶发通知丢失导致状态卡住；同步出的文档在知识库页只读。
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   FileText,
   FolderGit2,
@@ -14,7 +14,7 @@ import {
   RefreshCw,
   Trash2,
 } from 'lucide-react';
-import { flash, Button, Chip, COL, EmptyStateCard, ErrorBanner, FilterBar, FilterChip, FilterPill, Input, Label, PageHeader, RowAction, RowActionIcon, SearchInput, Select, SortableHead, StatusPill, TableCard, TableHead, TablePager, type StatusTone, tableLayout, type ToastTone } from '@/components/ui';
+import { flash, Button, Chip, COL, EmptyStateCard, ErrorBanner, FilterBar, FilterChip, FilterPill, Input, Label, LoadingState, PageHeader, RowAction, RowActionIcon, SearchInput, Select, SortableHead, StatusPill, TableCard, TableHead, TablePager, type StatusTone, tableLayout, type ToastTone } from '@/components/ui';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Modal } from '@/components/Modal';
 import { errorText } from '@/lib/errors';
@@ -98,7 +98,7 @@ export default function KnowledgeSourcesPage() {
     return () => window.clearInterval(timer);
   }, [anySyncing, load]);
 
-  const { filtered, paged, pageCount, safePage } = useClientList({
+  const { filtered, paged, safePage } = useClientList({
     items, query, sortDir, page, pageSize,
     searchFields: (row) => [row.name, row.location, row.knowledge_path],
     sortTime: (row) => row.last_synced_at,
@@ -212,7 +212,6 @@ export default function KnowledgeSourcesPage() {
               { value: 'git', label: 'Git' },
             ]}
             variant="ghost"
-            className="h-7 min-w-0 border-0 bg-transparent px-0 text-[12px] shadow-none"
           />
         </FilterPill>
         <span className="ml-auto shrink-0 pr-1 text-[11px] tabular-nums text-zinc-500">
@@ -223,10 +222,7 @@ export default function KnowledgeSourcesPage() {
       <div className="flex min-h-0 flex-1 flex-col px-6 py-4">
         {err && <ErrorBanner className="mb-3">{err}</ErrorBanner>}
         {loading && items === null ? (
-          <div className="flex flex-1 items-center justify-center text-[11px] text-zinc-500">
-            <Loader2 size={12} className="mr-2 animate-spin" />
-            {tr('加载中…', 'Loading…')}
-          </div>
+          <LoadingState className="flex-1" />
         ) : items !== null && items.length === 0 ? (
           <EmptyStateCard
             icon={FolderGit2}
@@ -287,7 +283,7 @@ export default function KnowledgeSourcesPage() {
                 <col className={COL.main} />
                 <col className={COL.detail} />
                 <col className={COL.tag} />
-                <col className={COL.detail} />
+                <col className={COL.tag} />
                 <col className={COL.time} />
                 <col className={COL.actionsIconWide} />
               </colgroup>
@@ -718,23 +714,27 @@ function SourceDocsModal({
             {tr('加载中…', 'Loading…')}
           </div>
         ) : items.length === 0 ? (
-          <div className="rounded-lg border border-zinc-800/60 bg-zinc-950/40 px-4 py-8 text-center">
-            <p className="text-[11.5px] text-zinc-400">{tr('还没有同步出文档', 'No synced docs yet')}</p>
-            <p className="mt-1 text-[10.5px] text-zinc-600">
-              {tr('触发一次同步后回到这里查看结果。', 'Trigger a sync, then come back to see the results.')}
-            </p>
-          </div>
+          <EmptyStateCard
+            title={tr('还没有同步出文档', 'No synced docs yet')}
+            hint={tr('触发一次同步后回到这里查看结果。', 'Trigger a sync, then come back to see the results.')}
+          />
         ) : (
-          <div className="max-h-[24rem] overflow-y-auto rounded-lg border border-zinc-800/60">
-            <table className="w-full text-left">
-              <thead className="sticky top-0 bg-zinc-950/95 text-[10.5px] text-zinc-200">
+          <TableCard className="max-h-[24rem]">
+            <table {...tableLayout(48)}>
+              <colgroup>
+                <col className={COL.main} />
+                <col className={COL.detail} />
+                <col className={COL.tag} />
+                <col className={COL.tag} />
+              </colgroup>
+              <TableHead>
                 <tr className="border-b border-zinc-800/60">
                   <th scope="col" className="px-3 py-2 font-medium">{tr('文档', 'Document')}</th>
                   <th scope="col" className="px-3 py-2 font-medium">{tr('目录', 'Folder')}</th>
                   <th scope="col" className="px-3 py-2 text-right font-medium">{tr('切块', 'Chunks')}</th>
                   <th scope="col" className="px-3 py-2 text-right font-medium">{tr('参与检索', 'Retrieval')}</th>
                 </tr>
-              </thead>
+              </TableHead>
               <tbody className="divide-y divide-zinc-800/40">
                 {items.map((doc) => (
                   <tr key={doc.id}>
@@ -764,7 +764,7 @@ function SourceDocsModal({
                 ))}
               </tbody>
             </table>
-          </div>
+          </TableCard>
         )}
       </div>
     </Modal>

@@ -33,7 +33,7 @@ import { escapeRangeTildes } from '@/lib/escapeRangeTildes';
 import { useI18n } from '@/i18n/locale';
 import { formatDurationMs } from '@/lib/format';
 import { useTimeout } from '@/lib/useTimeout';
-import { Button, Chip, ChoiceChip, CodeBlock, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Label, RowActionIcon, StatusPill, Textarea } from '@/components/ui';
+import { Button, Chip, ChoiceChip, CodeBlock, DetailSection, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Label, RowActionIcon, StatusPill, Textarea } from '@/components/ui';
 import { Modal } from '@/components/Modal';
 import { RejectApprovalDialog } from '@/components/RejectApprovalDialog';
 import { ThinkingPanel } from '@/components/ThinkingPanel';
@@ -99,7 +99,6 @@ export function MessageBubble({
     return (
       <ToolCallBlock
         call={fromSummary(message.tool_call)}
-        pending={message.pending}
         onConfirmConfigDraft={onConfirmConfigDraft}
       />
     );
@@ -598,7 +597,6 @@ function ToolBubble({ message, onConfirmConfigDraft }: Props) {
   return (
     <ToolCallBlock
       onConfirmConfigDraft={onConfirmConfigDraft}
-      pending={message.pending}
       call={{
         name: message.tool_name ?? 'tool',
         // 历史消息没有执行状态，仅从明确的结果字段恢复；错误/耗时同源恢复
@@ -617,7 +615,6 @@ function ToolBubble({ message, onConfirmConfigDraft }: Props) {
 function ToolCallBlock({
   call,
   onConfirmConfigDraft,
-  pending,
 }: {
   call: {
     name: string;
@@ -629,8 +626,6 @@ function ToolCallBlock({
     error?: string;
   };
   onConfirmConfigDraft?: ConfirmConfigDraft;
-  /** 回合未收口：排查折叠块只展示进行态 */
-  pending?: boolean;
 }) {
   // 工具卡只展示输入/输出；检索正文不在卡下罗列，引用统一在回答末尾由 SourceList 呈现。
   return (
@@ -727,26 +722,23 @@ export function ToolCallCard({
       {open && (
         <div className="border-t border-zinc-800/60 bg-zinc-950/40 px-3 py-2">
           {rawError && (
-            <div className="mb-2">
-              <div className="mb-1 text-[11px] uppercase tracking-wide text-danger">{tr('原始错误', 'Raw error')}</div>
+            <DetailSection title={tr('原始错误', 'Raw error')} tone="danger" className="mb-2">
               <CodeBlock maxHeightClassName="max-h-48">{rawError}</CodeBlock>
-            </div>
+            </DetailSection>
           )}
           {call.arguments !== undefined && (
-            <div className="mb-2">
-              <div className="mb-1 text-[11px] uppercase tracking-wide text-zinc-500">{tr('参数', 'Arguments')}</div>
+            <DetailSection title={tr('参数', 'Arguments')} className="mb-2">
               <CodeBlock maxHeightClassName="max-h-48">
                 {typeof call.arguments === 'string' ? call.arguments : (JSON.stringify(call.arguments, null, 2) ?? '')}
               </CodeBlock>
-            </div>
+            </DetailSection>
           )}
           {call.result !== undefined && (
-            <div>
-              <div className="mb-1 text-[11px] uppercase tracking-wide text-zinc-500">{tr('结果', 'Result')}</div>
+            <DetailSection title={tr('结果', 'Result')}>
               <CodeBlock>
                 {typeof call.result === 'string' ? call.result : (JSON.stringify(call.result, null, 2) ?? '')}
               </CodeBlock>
-            </div>
+            </DetailSection>
           )}
           {!rawError && call.result === undefined && isPending && (
             <div className="text-[11px] text-zinc-500">{tr('等待结果…', 'Waiting for result…')}</div>

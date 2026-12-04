@@ -1,5 +1,5 @@
 import { useAssistantPage } from '@/lib/assistantPage';
-import { flash, FilterBar, Label, Input, SearchInput, TableHead, Textarea } from '@/components/ui';
+import { COL, flash, FilterBar, Input, Label, SearchInput, StatusPill, TableCard, TableHead, Textarea, tableLayout } from '@/components/ui';
 import { Hint } from '@/components/ui/Tooltip';
 import { RiskBadge } from '@/components/RiskBadge';
 import { useTimeout } from '@/lib/useTimeout';
@@ -9,7 +9,6 @@ import { Select } from '@/components/ui/Select';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Copy,
@@ -27,7 +26,6 @@ import {
   Sparkles,
   Trash2,
   Wrench,
-  XCircle,
 } from 'lucide-react';
 import { usePermissions } from '@/store/me';
 import { ApiError } from '@/api/client';
@@ -60,7 +58,7 @@ import {
 import { listSecrets, type SecretView } from '@/api/secrets';
 import { Modal } from '@/components/Modal';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
-import { Button, Card, Chip, CodeBlock, DetailSection, EmptyStateCard, ErrorBanner, PageHeader, RowAction, RowActionIcon } from '@/components/ui';
+import { Button, Card, Chip, CodeBlock, DetailSection, EmptyStateCard, ErrorBanner, LoadingState, PageHeader, RowAction, RowActionIcon, WarningBanner } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { fullDateTime } from '@/lib/format';
 import { useI18n } from '@/i18n/locale';
@@ -258,8 +256,8 @@ export default function McpPage() {
       {err && <ErrorBanner>{err}</ErrorBanner>}
 
       {loading && servers.length === 0 ? (
-        <Card className="flex h-24 items-center justify-center text-[11px] text-zinc-500">
-          <Loader2 size={12} className="mr-2 animate-spin" /> {tr('加载中…', 'Loading…')}
+        <Card>
+          <LoadingState />
         </Card>
       ) : err && servers.length === 0 ? null : servers.length === 0 ? (
         <EmptyStateCard
@@ -453,7 +451,10 @@ function ServerRow({
             {/* 身份行：名称 + 连接状态 + 风险标记；传输方式与端点放到下一行。 */}
             <div className="flex min-w-0 flex-wrap items-center gap-1.5">
               <span className="min-w-0 truncate text-[13px] font-semibold leading-5 text-zinc-100">{server.name}</span>
-              <StatusChip status={server.status} />
+              <StatusPill
+                tone={server.status === 'ok' ? 'ok' : server.status === 'error' ? 'danger' : 'neutral'}
+                label={server.status === 'ok' ? tr('正常', 'ok') : server.status === 'error' ? tr('异常', 'error') : tr('未探测', 'untested')}
+              />
               {server.last_probed_at && (
                 <span className="text-[10px] text-zinc-500">
                   {tr(
@@ -462,7 +463,7 @@ function ServerRow({
                   )}
                 </span>
               )}
-              {!server.enabled && <Chip dense>{tr('已停用', 'disabled')}</Chip>}
+              {!server.enabled && <StatusPill tone="neutral" label={tr('已停用', 'disabled')} />}
             </div>
             <div className="mt-1 flex min-w-0 items-center gap-1.5 text-[10px] text-zinc-500">
               <span className="shrink-0 font-medium uppercase tracking-wide text-zinc-400">{server.transport}</span>
@@ -550,15 +551,12 @@ function ServerRow({
             <span className="text-[10px] text-zinc-500">{tr(`${toolCount} 个`, `${toolCount}`)}</span>
           </div>
           {loaded.error ? (
-            <div className="flex items-start gap-2 rounded-lg border border-warn/30 bg-warn/10 px-3 py-2 text-[11.5px] leading-5 text-warn">
-              <AlertTriangle size={12} className="mt-0.5 shrink-0" />
-              <span>
-                {tr(
-                  `工具缓存缺少参数定义：${loaded.error}。请点击「测试连接」重新拉取。`,
-                  `Tool cache missing schema: ${loaded.error}. Click Test to refresh.`,
-                )}
-              </span>
-            </div>
+            <WarningBanner>
+              {tr(
+                `工具缓存缺少参数定义：${loaded.error}。请点击「测试连接」重新拉取。`,
+                `Tool cache missing schema: ${loaded.error}. Click Test to refresh.`,
+              )}
+            </WarningBanner>
           ) : toolCount === 0 ? (
             <div className="text-[12px] text-zinc-500">
               {tr('暂无工具，点击右上角「测试连接」重新拉取。', 'No tools yet. Click Test in the top-right corner to refresh.')}
@@ -657,8 +655,15 @@ function ToolRow({
             {fields.length === 0 ? (
               <div className="text-[12px] text-zinc-500">{tr('无参数', 'No parameters')}</div>
             ) : (
-              <div className="overflow-hidden rounded-lg border border-zinc-800/60 bg-zinc-950/30">
-                <table className="og-action-table w-full text-left text-[12px]">
+              <TableCard className="rounded-lg">
+                <table {...tableLayout(52)}>
+                  <colgroup>
+                    <col className={COL.id} />
+                    <col className={COL.tag} />
+                    <col className={COL.tag} />
+                    <col className={COL.detail} />
+                    <col className={COL.main} />
+                  </colgroup>
                   <TableHead>
                     <tr>
                       <th scope="col" className="px-3 py-2 text-left font-medium">{tr('参数', 'Parameter')}</th>
@@ -671,11 +676,15 @@ function ToolRow({
                   <tbody className="divide-y divide-zinc-800/50">
                     {fields.map((field) => (
                       <tr key={field.name} className="transition-colors hover:bg-zinc-900/70">
-                        <td className="px-3 py-2 align-top">
-                          <Chip dense tone="info" className="font-sans">{field.name}</Chip>
+                        <td className="min-w-0 px-3 py-2 align-top">
+                          <div className="truncate" title={field.name}>
+                            <Chip dense tone="info" className="max-w-full font-sans">{field.name}</Chip>
+                          </div>
                         </td>
-                        <td className="px-3 py-2 align-top">
-                          <Chip dense className="font-sans">{field.type}</Chip>
+                        <td className="min-w-0 px-3 py-2 align-top">
+                          <div className="truncate" title={field.type}>
+                            <Chip dense className="max-w-full font-sans">{field.type}</Chip>
+                          </div>
                         </td>
                         <td className="px-3 py-2 align-top">
                           {field.required ? (
@@ -684,17 +693,17 @@ function ToolRow({
                             <Chip tone="default" dense>{tr('可选', 'optional')}</Chip>
                           )}
                         </td>
-                        <td className="px-3 py-2 align-top font-sans text-[11px] text-zinc-500">
+                        <td className="truncate px-3 py-2 align-top font-sans text-[11px] text-zinc-500" title={field.defaultValue || '—'}>
                           {field.defaultValue || '—'}
                         </td>
-                        <td className="max-w-md px-3 py-2 align-top text-[12px] leading-relaxed text-zinc-400">
+                        <td className="truncate px-3 py-2 align-top text-[12px] leading-relaxed text-zinc-400" title={field.description || '—'}>
                           {field.description || '—'}
                         </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </TableCard>
             )}
           </DetailSection>
         </div>
@@ -958,9 +967,7 @@ function ServerExtras({ server }: { server: McpServer }) {
           <span className="text-[10px] text-zinc-500">{tr(`${resources.length} 个`, `${resources.length}`)}</span>
         </div>
         {loading ? (
-          <div className="flex items-center gap-2 text-[11px] text-zinc-500">
-            <Loader2 size={12} className="animate-spin" /> {tr('加载中…', 'Loading…')}
-          </div>
+          <LoadingState inline />
         ) : resources.length === 0 && !extrasErr ? (
           <EmptyStateCard
             icon={FileText}
@@ -968,8 +975,14 @@ function ServerExtras({ server }: { server: McpServer }) {
             hint={tr('资源由 MCP Server 的 resources 能力提供。', 'Resources come from the MCP server resources capability.')}
           />
         ) : resources.length > 0 ? (
-          <div className="overflow-hidden rounded-lg border border-zinc-800/60 bg-zinc-950/30">
-            <table className="og-action-table w-full text-left text-[12px]">
+          <TableCard className="rounded-lg">
+            <table {...tableLayout(40)}>
+              <colgroup>
+                <col className={COL.main} />
+                <col className={COL.detail} />
+                <col className={COL.tag} />
+                <col className={COL.actionsNarrow} />
+              </colgroup>
               <TableHead>
                 <tr>
                   <th scope="col" className="px-3 py-2 text-left font-medium">{tr('名称', 'Name')}</th>
@@ -981,17 +994,19 @@ function ServerExtras({ server }: { server: McpServer }) {
               <tbody className="divide-y divide-zinc-800/50">
                 {resources.map((res) => (
                   <tr key={res.uri} className="transition-colors hover:bg-zinc-900/70">
-                    <td className="px-3 py-2 align-top">
-                      <span className="font-sans text-[12px] text-zinc-100">{res.name || '—'}</span>
+                    <td className="min-w-0 px-3 py-2 align-top">
+                      <span className="block truncate font-sans text-[12px] text-zinc-100" title={res.name || '—'}>{res.name || '—'}</span>
                       {res.description && (
-                        <div className="mt-0.5 line-clamp-1 text-[11px] text-zinc-500">{res.description}</div>
+                        <div className="mt-0.5 truncate text-[11px] text-zinc-500" title={res.description}>{res.description}</div>
                       )}
                     </td>
-                    <td className="max-w-xs px-3 py-2 align-top font-sans text-[11px] text-zinc-400">
-                      <span className="block truncate" title={res.uri}>{res.uri}</span>
+                    <td className="truncate px-3 py-2 align-top font-sans text-[11px] text-zinc-400" title={res.uri}>
+                      {res.uri}
                     </td>
-                    <td className="px-3 py-2 align-top">
-                      <Chip dense className="font-sans">{res.mime_type || '—'}</Chip>
+                    <td className="min-w-0 px-3 py-2 align-top">
+                      <div className="truncate" title={res.mime_type || '—'}>
+                        <Chip dense className="max-w-full font-sans">{res.mime_type || '—'}</Chip>
+                      </div>
                     </td>
                     <td className="px-3 py-2 align-top">
                       <RowAction icon={Eye} onClick={() => setReadUri(res.uri)}>
@@ -1002,7 +1017,7 @@ function ServerExtras({ server }: { server: McpServer }) {
                 ))}
               </tbody>
             </table>
-          </div>
+          </TableCard>
         ) : null}
       </div>
 
@@ -1014,9 +1029,7 @@ function ServerExtras({ server }: { server: McpServer }) {
           <span className="text-[10px] text-zinc-500">{tr(`${prompts.length} 个`, `${prompts.length}`)}</span>
         </div>
         {loading ? (
-          <div className="flex items-center gap-2 text-[11px] text-zinc-500">
-            <Loader2 size={12} className="animate-spin" /> {tr('加载中…', 'Loading…')}
-          </div>
+          <LoadingState inline />
         ) : prompts.length === 0 && !extrasErr ? (
           <EmptyStateCard
             icon={Sparkles}
@@ -1024,8 +1037,14 @@ function ServerExtras({ server }: { server: McpServer }) {
             hint={tr('提示词由 MCP Server 的 prompts 能力提供。', 'Prompts come from the MCP server prompts capability.')}
           />
         ) : prompts.length > 0 ? (
-          <div className="overflow-hidden rounded-lg border border-zinc-800/60 bg-zinc-950/30">
-            <table className="og-action-table w-full text-left text-[12px]">
+          <TableCard className="rounded-lg">
+            <table {...tableLayout(42)}>
+              <colgroup>
+                <col className={COL.id} />
+                <col className={COL.detail} />
+                <col className={COL.main} />
+                <col className={COL.actionsNarrow} />
+              </colgroup>
               <TableHead>
                 <tr>
                   <th scope="col" className="px-3 py-2 text-left font-medium">{tr('名称', 'Name')}</th>
@@ -1037,21 +1056,21 @@ function ServerExtras({ server }: { server: McpServer }) {
               <tbody className="divide-y divide-zinc-800/50">
                 {prompts.map((prompt) => (
                   <tr key={prompt.name} className="transition-colors hover:bg-zinc-900/70">
-                    <td className="px-3 py-2 align-top font-sans text-[12px] text-zinc-100">{prompt.name}</td>
+                    <td className="truncate px-3 py-2 align-top font-sans text-[12px] text-zinc-100" title={prompt.name}>{prompt.name}</td>
                     <td className="px-3 py-2 align-top">
                       <div className="flex flex-wrap gap-1">
                         {prompt.arguments.length === 0 ? (
                           <Chip dense>{tr('无参数', 'none')}</Chip>
                         ) : (
                           prompt.arguments.map((arg) => (
-                            <Chip key={arg.name} dense tone={arg.required ? 'warning' : 'default'} className="font-sans">
-                              {arg.name}
+                            <Chip key={arg.name} dense tone={arg.required ? 'warning' : 'default'} className="max-w-full truncate font-sans">
+                              <span className="truncate" title={arg.name}>{arg.name}</span>
                             </Chip>
                           ))
                         )}
                       </div>
                     </td>
-                    <td className="max-w-sm px-3 py-2 align-top text-[12px] leading-relaxed text-zinc-400">
+                    <td className="truncate px-3 py-2 align-top text-[12px] leading-relaxed text-zinc-400" title={prompt.description || '—'}>
                       {prompt.description || '—'}
                     </td>
                     <td className="px-3 py-2 align-top">
@@ -1063,7 +1082,7 @@ function ServerExtras({ server }: { server: McpServer }) {
                 ))}
               </tbody>
             </table>
-          </div>
+          </TableCard>
         ) : null}
       </div>
 
@@ -1114,9 +1133,7 @@ function ResourceReadDialog({
     <Modal open onClose={onClose} size="lg" title={tr(`读取 ${uri}`, `Read ${uri}`)}>
       <div className="space-y-3">
         {loading ? (
-          <div className="flex items-center gap-2 text-[12px] text-zinc-500">
-            <Loader2 size={12} className="animate-spin" /> {tr('读取中…', 'Reading…')}
-          </div>
+          <LoadingState inline label={tr('读取中…', 'Reading…')} />
         ) : err ? (
           <ErrorBanner>{err}</ErrorBanner>
         ) : (
@@ -1656,27 +1673,6 @@ function OAuthDialog({
   );
 }
 
-function StatusChip({ status }: { status: string }) {
-  const { tr } = useI18n();
-  if (status === 'ok') {
-    return (
-      <Chip tone="success">
-        <CheckCircle2 size={10} />
-        {tr('正常', 'ok')}
-      </Chip>
-    );
-  }
-  if (status === 'error') {
-    return (
-      <Chip tone="danger">
-        <XCircle size={10} />
-        {tr('异常', 'error')}
-      </Chip>
-    );
-  }
-  return <Chip tone="default">{tr('未探测', 'untested')}</Chip>;
-}
-
 // ---------- editor modal ------------------------------------------------------
 
 function ServerEditor({
@@ -1757,13 +1753,12 @@ function ServerEditor({
 
         {isStdio ? (
           <>
-            <div className="flex items-start gap-2 rounded-lg border border-warn/30 bg-warn/10 px-3 py-2 text-[11.5px] leading-5 text-warn">
-              <AlertTriangle size={13} className="mt-0.5 shrink-0" />
-              <span>{tr(
+            <WarningBanner>
+              {tr(
                 'stdio 服务会以服务端进程权限运行本机命令，请只登记可信命令；仅管理员可配置。',
                 'stdio servers run local commands with the server process privileges. Only register trusted commands; admins only.',
-              )}</span>
-            </div>
+              )}
+            </WarningBanner>
             <Field
               label={tr('启动命令', 'Command')}
               hint={tr('可执行文件绝对路径或 PATH 中的命令', 'Absolute path to the executable, or a command on PATH')}

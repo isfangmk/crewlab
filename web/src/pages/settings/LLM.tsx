@@ -904,15 +904,13 @@ function FieldRow({
           autoComplete="off"
         />
         {sensitive && onToggleReveal && (
-          <Button variant="subtle" size="sm"
-            type="button"
+          <RowActionIcon
+            icon={revealed ? EyeOff : Eye}
+            label={revealed ? 'Hide' : 'Show'}
             onClick={onToggleReveal}
             tabIndex={-1}
-            aria-label={revealed ? 'Hide' : 'Show'}
-            className="absolute right-1.5 top-1/2 h-7 w-7 -translate-y-1/2 p-0"
-          >
-            {revealed ? <EyeOff size={14} /> : <Eye size={14} />}
-          </Button>
+            className="absolute right-1.5 top-1/2 -translate-y-1/2"
+          />
         )}
       </div>
       {hint && <span className="mt-1 block text-[11px] text-zinc-500">{hint}</span>}

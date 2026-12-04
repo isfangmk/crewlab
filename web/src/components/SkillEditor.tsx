@@ -9,11 +9,13 @@ import { errorText } from '@/lib/errors';
 import { Modal } from '@/components/Modal';
 import {
   Button,
+  Checkbox,
   Chip,
   DetailSection,
   ErrorBanner,
   Input,
   Label,
+  RowActionIcon,
   Select,
   Tabs,
   TabsContent,
@@ -298,10 +300,10 @@ export function SkillEditor({
               ? saveBlockedHint
               : tr('技能包 = SKILL.md + references/ + assets/ + scripts/', 'A skill pack = SKILL.md + references/ + assets/ + scripts/')}
           </span>
-          <Button variant="ghost" onClick={onClose} disabled={submitting}>
+          <Button variant="ghost" size="sm" onClick={onClose} disabled={submitting}>
             {tr('取消', 'Cancel')}
           </Button>
-          <Button onClick={() => void submit()} disabled={saveDisabled}>
+          <Button size="sm" onClick={() => void submit()} disabled={saveDisabled}>
             {submitting ? tr('保存中…', 'Saving…') : tr('保存', 'Save')}
           </Button>
         </>
@@ -390,11 +392,9 @@ export function SkillEditor({
               </div>
 
               <Label className="flex cursor-pointer items-center gap-2">
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={injectState}
-                  onChange={(e) => setInjectState(e.target.checked)}
-                  className="h-3.5 w-3.5 accent-indigo-500"
+                  onCheckedChange={setInjectState}
                   aria-label={tr('在正文里注入会话状态变量', 'Inject session state variables into the body')}
                 />
                 <span className="text-[12px] text-zinc-300">metadata.adk_inject_state</span>
@@ -432,7 +432,6 @@ export function SkillEditor({
                           variant="ghost"
                           size="sm"
                           type="button"
-                          className="px-2 py-0.5 text-[11px]"
                           onClick={() => {
                             assetTarget.current = resource.kind;
                             assetInputRef.current?.click();
@@ -470,16 +469,12 @@ export function SkillEditor({
                               placeholder={tr('相对路径，例如 guide.md', 'Relative path, e.g. guide.md')}
                               className="w-full font-sans text-[11px]"
                             />
-                            <Button
-                              variant="dangerGhost"
-                              size="sm"
-                              type="button"
-                              className="shrink-0 px-1.5 py-0"
-                              aria-label={tr('删除文件', 'Remove file')}
+                            <RowActionIcon
+                              icon={Trash2}
+                              tone="danger"
+                              label={tr('删除文件', 'Remove file')}
                               onClick={() => removeFile(resource.kind, index)}
-                            >
-                              <Trash2 size={11} />
-                            </Button>
+                            />
                           </div>
                           {file.base64 !== '' ? (
                             <div className="mt-1 text-[11px] text-zinc-500">
@@ -598,10 +593,10 @@ export function SkillImportDialog({ onClose, onImported }: { onClose(): void; on
       title={tr('导入技能包（ZIP）', 'Import skill pack (ZIP)')}
       footer={
         <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
+          <Button variant="ghost" size="sm" onClick={onClose} disabled={busy}>
             {tr('取消', 'Cancel')}
           </Button>
-          <Button onClick={() => void doImport()} disabled={busy || preview === null}>
+          <Button size="sm" onClick={() => void doImport()} disabled={busy || preview === null}>
             {tr('导入', 'Import')}
           </Button>
         </>

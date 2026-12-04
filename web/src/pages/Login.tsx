@@ -1,6 +1,6 @@
 import { Button } from '@/components/ui/Button';
 import {
-  ErrorBanner, Label, Input } from '@/components/ui';
+  Card, ErrorBanner, Label, Input } from '@/components/ui';
 import { useState, type FormEvent } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { safeLoginReturn } from '@/lib/loginReturn';
@@ -61,7 +61,7 @@ export default function LoginPage() {
       />
 
 
-      <div className="relative w-full max-w-sm rounded-xl border border-zinc-800/60 bg-zinc-900/60 p-7 shadow-xl backdrop-blur">
+      <Card className="relative w-full max-w-sm bg-zinc-900/60 p-7 shadow-xl backdrop-blur">
         <div className="mb-6 text-center">
           <div className="mx-auto mb-4 flex h-20 w-20 items-center justify-center">
             <OngridLogo size={72} />
@@ -120,8 +120,7 @@ export default function LoginPage() {
             <span>{tr('登录', 'Sign in')}</span>
           </Button>
         </form>
-
-      </div>
+      </Card>
     </div>
   );
 }

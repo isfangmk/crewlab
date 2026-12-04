@@ -14,6 +14,7 @@ import { readSseFrames } from '@/api/sse';
 import { applyChatMessageDelta } from '@/lib/chatMessageDelta';
 import { MessageBubble } from '@/components/MessageBubble';
 import { Square, X } from 'lucide-react';
+import { RowActionIcon } from '@/components/ui/RowAction';
 
 type Props = {
   member: CollaborationMember;
@@ -96,26 +97,20 @@ export function SubAgentPanel({ member, onClose, tr }: Props) {
           </span>
         </span>
         {member.status === 'running' && sessionId && sessionId !== 'pending' && (
-          <button
-            type="button"
+          <RowActionIcon
+            icon={Square}
+            label={tr('停止该子代理', 'Stop this sub-agent')}
+            tone="danger"
             onClick={() => {
               void stopSession(sessionId).catch(() => {});
             }}
-            aria-label={tr('停止该子代理', 'Stop this sub-agent')}
-            title={tr('停止该子代理', 'Stop this sub-agent')}
-            className="rounded p-1 text-text-faint transition-colors hover:bg-danger/10 hover:text-danger"
-          >
-            <Square size={13} />
-          </button>
+          />
         )}
-        <button
-          type="button"
+        <RowActionIcon
+          icon={X}
+          label={tr('关闭子代理面板', 'Close sub-agent panel')}
           onClick={onClose}
-          aria-label={tr('关闭子代理面板', 'Close sub-agent panel')}
-          className="rounded p-1 text-text-muted transition-colors hover:bg-zinc-500/10 hover:text-text"
-        >
-          <X size={14} />
-        </button>
+        />
       </div>
 
       {/* 失败/停止时给出原因（done 的完整内容由消息列表呈现，不重复展示 result）。 */}

@@ -11,7 +11,7 @@ import {
   RefreshCw,
   Trash2,
 } from 'lucide-react';
-import { flash, Button, CodeBlock, EmptyStateCard, ErrorBanner, FilterBar, Input, Label, PageHeader, RowAction, RowActionIcon, SearchInput, Select, SortableHead, StatusPill, TableCard, TableHead, TablePager, COL, tableLayout } from '@/components/ui';
+import { flash, Button, CodeBlock, EmptyStateCard, ErrorBanner, FilterBar, Input, Label, LoadingState, PageHeader, RowAction, RowActionIcon, SearchInput, Select, SortableHead, StatusPill, TableCard, TableHead, TablePager, WarningBanner, COL, tableLayout } from '@/components/ui';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Modal } from '@/components/Modal';
 import { Hint } from '@/components/ui/Tooltip';
@@ -77,7 +77,7 @@ export default function PublishPage() {
     else setLoading(false);
   }, [isAdmin, load]);
 
-  const { filtered, paged, pageCount, safePage } = useClientList({
+  const { filtered, paged, safePage } = useClientList({
     items, query, sortDir, page, pageSize,
     searchFields: (row) => [row.name, row.agent_id, row.model],
     sortTime: (row) => row.usage.last_used_at,
@@ -162,10 +162,7 @@ export default function PublishPage() {
           <ErrorBanner className="mb-3">{err}</ErrorBanner>
         )}
         {loading && items === null ? (
-          <div className="flex flex-1 items-center justify-center text-[11px] text-zinc-500">
-            <Loader2 size={12} className="mr-2 animate-spin" />
-            {tr('加载中…', 'Loading…')}
-          </div>
+          <LoadingState className="flex-1" />
         ) : err !== null && items !== null && items.length === 0 ? null : items !== null && items.length === 0 ? (
           <EmptyStateCard
             icon={Globe}
@@ -692,12 +689,12 @@ function KeyRevealModal({
       }
     >
       <div className="space-y-3 text-xs text-zinc-300">
-        <p className="rounded-lg border border-warn/30 bg-warn/10 px-3 py-2 text-[12px] leading-relaxed text-warn">
+        <WarningBanner className="text-[12px] leading-relaxed">
           {tr(
             'Key 只显示这一次，关闭后无法再次查看；丢失请重新轮换。',
             'This key is shown only once and cannot be viewed again; rotate if lost.',
           )}
-        </p>
+        </WarningBanner>
         <CodeBlock maxHeightClassName="max-h-none">{apiKey}</CodeBlock>
         <div className="flex items-center gap-2">
           <Button variant="outline" size="sm" onClick={() => void copy()}>

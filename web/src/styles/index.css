@@ -4,23 +4,6 @@
 
 /* shadcn/ui selection controls, adapted to Ongrid's RGB theme tokens. */
 @layer components {
-  /* Resource inventories and capture pickers share density and selection states. */
-  .og-resource-table { @apply relative w-full text-left text-sm; }
-  .og-resource-table thead { @apply border-b border-border bg-bg text-xs text-text-muted; }
-  .og-resource-table th { @apply px-4 py-3 font-medium; }
-  .og-resource-table td { @apply px-4 py-4 align-middle; }
-  .og-resource-table tbody tr { @apply border-b border-border last:border-0; }
-  .og-resource-table tbody tr:hover { background-color: rgb(var(--text) / .025); }
-  .og-resource-table[data-variant="quiet"] thead { background: transparent; border-bottom: 0; }
-  .og-resource-table[data-variant="quiet"] tbody tr { border-color: rgb(var(--border) / .5); }
-  .og-resource-link { @apply font-medium text-text underline-offset-4 hover:underline focus-visible:underline; }
-  .og-choice-row { @apply flex min-w-0 cursor-pointer items-center gap-3 border-b border-border px-4 py-3 text-sm last:border-0; }
-  .og-choice-row:hover { background-color: rgb(var(--text) / .035); }
-  .og-choice-row:has(input:checked) { @apply bg-indigo-500/10; }
-  .og-choice-row:has(input:focus-visible) { @apply outline outline-2 -outline-offset-2 outline-indigo-500; }
-  .og-choice-row:has(input:disabled) { @apply cursor-not-allowed text-text-muted; }
-  .og-choice-row:has(input:disabled):hover { background-color: transparent; }
-
   .og-select-trigger {
     @apply inline-flex h-9 w-auto min-w-0 items-center justify-between gap-2 rounded-md border border-border bg-card px-2.5 text-xs text-text shadow-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50;
   }
@@ -32,11 +15,14 @@
   .og-select-trigger[data-variant="ghost"] { @apply border-transparent bg-transparent text-text-muted shadow-none; }
   .og-select-trigger[data-variant="ghost"]:hover:not(:disabled),
   .og-select-trigger[data-variant="ghost"][aria-expanded="true"] { border-color: transparent; background-color: rgb(var(--text) / .05); color: rgb(var(--text)); }
-  .og-filter-field { @apply inline-flex h-9 max-w-full min-w-0 items-center rounded-md border border-border bg-card text-xs transition-colors; }
+  .og-filter-field { @apply inline-flex h-8 max-w-full min-w-0 items-center rounded-md border border-border bg-card text-[12px] transition-colors; }
   .og-filter-caption { @apply inline-flex h-full shrink-0 items-center gap-1.5 whitespace-nowrap rounded-l-md border-r border-border px-2.5 text-[11px] font-medium text-text-muted; background-color: rgb(var(--text) / .025); }
   .og-filter-field > .og-select-trigger,
   .og-filter-field > .og-input { @apply h-full min-w-0 flex-1 rounded-none rounded-r-md border-0 bg-transparent shadow-none; }
-  .og-filter-field > .og-select-trigger { width: auto; }
+  .og-filter-field > .og-select-trigger { @apply px-0 text-[12px]; width: auto; }
+  .og-filter-field > .og-input { @apply px-0 text-[12px]; }
+  [data-slot="filter-pill"] > div > .og-select-trigger,
+  [data-slot="filter-pill"] > div > .og-input { @apply h-8 min-w-0 border-0 bg-transparent px-0 text-[12px] shadow-none; }
   .og-filter-field > .og-select-trigger:hover:not(:disabled) { background-color: rgb(var(--text) / .04); }
   .og-filter-field > .og-select-trigger:focus-visible,
   .og-filter-field > .og-input:focus-visible { outline: none; box-shadow: none; }
@@ -271,10 +257,6 @@ html.light .og-action-table {
   --action-header-bg: 248 250 252;
   --action-hover-bg: 245 248 251;
 }
-html.light .device-list-table,
-html.light .network-discovery-table { background-color: rgb(var(--card)); }
-html.light .device-list-table__header,
-html.light .network-discovery-table__header { background-color: rgb(248 250 252); }
 
 html.light .text-zinc-100         { color: rgb(var(--text)); }
 html.light .text-zinc-200         { color: rgb(var(--text)); }
@@ -520,23 +502,12 @@ html.light .app-header {
 }
 
 /* Page-level micro-animations. Respect reduced-motion. */
-@keyframes rise {
-  from { opacity: 0; transform: translateY(4px); }
-  to { opacity: 1; transform: none; }
-}
 @keyframes fade-in {
   from { opacity: 0; }
   to { opacity: 1; }
 }
-@keyframes scale-in {
-  from { opacity: 0; transform: scale(0.97); }
-  to { opacity: 1; transform: none; }
-}
-
 @media (prefers-reduced-motion: no-preference) {
-  .anim-rise { animation: rise 240ms ease-out both; }
   .anim-fade { animation: fade-in 200ms ease-out both; }
-  .anim-scale { animation: scale-in 180ms ease-out both; }
 }
 
 /* 思考文案 shimmer：对齐 Vercel AI Elements Reasoning 流式态 */
@@ -740,23 +711,6 @@ html.light .md-body th {
 /* Light-theme overrides — flip Controls + MiniMap to the matching
  * palette. Without these the dark rules above stay applied and the
  * controls look like a black panel dropped onto a white page. */
-/* 连线上的分支名（route）标签：SVG 默认 fill 是黑色，深色主题下必须显式给色 */
-.wf-edge-route-text {
-  fill: rgb(251, 191, 36); /* amber-400 */
-}
-.wf-edge-route-bg {
-  fill: rgb(24, 24, 27); /* zinc-900 */
-  stroke: rgb(82, 82, 91); /* zinc-600 */
-  stroke-width: 1;
-}
-html.light .wf-edge-route-text {
-  fill: rgb(146, 64, 14); /* amber-800：浅色画布上浅黄看不清 */
-}
-html.light .wf-edge-route-bg {
-  fill: rgb(254, 252, 232); /* amber-50 */
-  stroke: rgb(253, 230, 138); /* amber-200 */
-}
-
 html.light .react-flow__controls {
   background: white;
   border: 1px solid rgb(226, 232, 240); /* slate-200 */
@@ -929,6 +883,7 @@ html.dark .og-dialog-content .text-zinc-600 { color: rgb(var(--text-muted)); }
   }
   .og-button:where([data-size="sm"]) { @apply h-7 px-2.5; }
   .og-button:where([data-size="icon"]) { @apply h-9 w-9 p-0; }
+  .og-button:where([data-size="iconSm"]) { @apply h-7 w-7 p-0; }
   .og-button:where([data-variant="primary"]) { @apply border-indigo-600 bg-indigo-600 text-white; }
   .og-button:where([data-variant="primary"]):hover:not(:disabled) { @apply border-indigo-500 bg-indigo-500; }
   .og-button:where([data-variant="ghost"]), .og-button:where([data-variant="outline"]) { @apply border-border bg-card text-text; }
@@ -940,6 +895,9 @@ html.dark .og-dialog-content .text-zinc-600 { color: rgb(var(--text-muted)); }
   .og-button:where([data-variant="danger"]):hover:not(:disabled) { @apply bg-red-500; }
   .og-button:where([data-variant="dangerGhost"]) { @apply border-border bg-card text-red-500; }
   .og-button:where([data-variant="dangerGhost"]):hover:not(:disabled) { @apply border-red-500/40 bg-red-500/10; }
+  /* 选择类按钮通过无障碍状态表达选中，避免调用方覆盖共享描边与间距。 */
+  .og-button:where([aria-pressed="true"]) { @apply border-indigo-500/40 bg-indigo-500/10 text-zinc-100; }
+  .og-button:where([aria-pressed="true"]):hover:not(:disabled) { @apply border-indigo-500/40 bg-indigo-500/10 text-zinc-100; }
 }
 
 @layer components {
@@ -955,65 +913,6 @@ html.light .og-chip[data-tone="warning"] { color: rgb(180 83 9); }
 html.light .og-chip[data-tone="danger"] { color: rgb(185 28 28); }
 html.light .og-chip[data-tone="info"] { color: rgb(3 105 161); }
 html.light .og-chip[data-tone="accent"] { color: rgb(67 56 202); }
-
-
-/* 标题自然裁切，悬停时缓慢滚动，不使用渐隐或省略号。 */
-.chat-session-row:has(.chat-session-link[aria-current="page"]) .chat-session-actions,
-.chat-session-row:hover .chat-session-actions,
-.chat-session-row:focus-within .chat-session-actions,
-.chat-session-actions[data-popup-open] {
-  background-color: rgb(var(--card));
-}
-.chat-session-row:hover .chat-session-link,
-.chat-session-row:focus-within .chat-session-link,
-.chat-session-row:has([data-popup-open]) .chat-session-link {
-  background-color: rgb(var(--card));
-}
-@media (min-width: 1024px) {
-  .chat-session-row:hover .chat-session-link,
-  .chat-session-row:focus-within .chat-session-link,
-  .chat-session-row:has([data-popup-open]) .chat-session-link {
-    padding-right: 40px;
-  }
-}
-.chat-session-scroll {
-  scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
-  scrollbar-gutter: stable;
-}
-.chat-session-scroll:hover,
-.chat-session-scroll:focus-within { scrollbar-color: rgb(var(--text-muted) / .35) transparent; }
-.chat-session-scroll::-webkit-scrollbar { width: 6px; }
-.chat-session-scroll::-webkit-scrollbar-track { background: transparent; }
-.chat-session-scroll::-webkit-scrollbar-thumb { background-color: transparent; border-radius: 999px; }
-.chat-session-scroll:hover::-webkit-scrollbar-thumb,
-.chat-session-scroll:focus-within::-webkit-scrollbar-thumb { background-color: rgb(var(--text-muted) / .35); }
-.chat-session-scroll::-webkit-scrollbar-thumb:hover { background-color: rgb(var(--text-muted) / .6); }
-@media (hover: none) {
-  .chat-session-scroll { scrollbar-color: rgb(var(--text-muted) / .35) transparent; }
-  .chat-session-scroll::-webkit-scrollbar-thumb { background-color: rgb(var(--text-muted) / .35); }
-}
-@media (forced-colors: active) {
-  .chat-session-scroll { scrollbar-color: auto; }
-}
-/* 关闭按钮同时清空筛选，避免与浏览器原生搜索清除按钮重复。 */
-.chat-session-search::-webkit-search-cancel-button { -webkit-appearance: none; }
-
-.chat-session-row:hover .chat-session-title[data-overflow] .chat-session-title-text,
-.chat-session-link:focus-visible .chat-session-title[data-overflow] .chat-session-title-text {
-  animation: chat-title-scroll var(--title-duration) linear .6s infinite alternate;
-}
-@keyframes chat-title-scroll {
-  0%, 15% { transform: translateX(0); }
-  85%, 100% { transform: translateX(var(--title-travel)); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .chat-session-row:hover .chat-session-title .chat-session-title-text,
-  .chat-session-link:focus-visible .chat-session-title .chat-session-title-text { animation: none; }
-  .chat-session-row:hover .chat-session-title,
-  .chat-session-link:focus-visible .chat-session-title { white-space: normal; overflow-wrap: anywhere; }
-}
-
 .og-assistant-bounds {
   position: fixed; z-index: 40; pointer-events: none;
   inset: max(16px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
@@ -1149,7 +1048,6 @@ html.light .og-chip[data-tone="accent"] { color: rgb(67 56 202); }
   .traj-insp-head { @apply shrink-0 border-b border-border px-3.5 py-3; }
   .traj-insp-title { @apply flex items-center gap-2 text-[13px]; }
   .traj-insp-title-text { @apply min-w-0 flex-1 truncate; }
-  .traj-insp-close { @apply border-0 bg-transparent text-lg leading-none text-text-faint hover:text-text; }
   .traj-insp-id { @apply mt-1 break-all text-[10px] text-text-faint; font-variant-numeric: tabular-nums; }
   /* 检查器三页签（详情 / 输入输出 / 原始）；button 需重置默认边框与背景 */
   .traj-insp-tabs { @apply flex shrink-0 gap-0.5 border-b border-border px-2.5; }
@@ -1162,4 +1060,3 @@ html.light .og-chip[data-tone="accent"] { color: rgb(67 56 202); }
   .traj-kv-k { @apply text-text-faint; }
   .traj-kv-v { @apply break-all text-text; }
   .traj-inp-label { @apply mb-1 mt-3 text-[11px] font-medium text-text-muted; }
-  .traj-pre { @apply mb-3 overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-bg p-2.5 text-[11px] leading-relaxed text-text; }

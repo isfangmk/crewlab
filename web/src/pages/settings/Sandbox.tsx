@@ -1,5 +1,4 @@
-import { useAssistantPage } from '@/lib/assistantPage';
-import { ErrorBanner, Button, Label, SectionCard } from '@/components/ui';
+import { ErrorBanner, Button, Label, LoadingState, SectionCard } from '@/components/ui';
 import { Select } from '@/components/ui/Select';
 import { useCallback, useEffect, useState } from 'react';
 import { Loader2, Save } from 'lucide-react';
@@ -49,7 +48,7 @@ export default function SettingsSandbox() {
   }, [networkEnabled]);
 
   if (loading) {
-    return <div className="flex items-center gap-2 px-6 py-10 text-[12px] text-zinc-500"><Loader2 size={14} className="animate-spin" />{tr('加载中…', 'Loading…')}</div>;
+    return <LoadingState className="px-6 py-10" />;
   }
 
   return (

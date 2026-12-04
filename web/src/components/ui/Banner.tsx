@@ -25,6 +25,22 @@ export function ErrorBanner({ children, className }: Props) {
   );
 }
 
+/** 警告条：与错误条同构，颜色走 warn 语义色。 */
+export function WarningBanner({ children, className }: Props) {
+  return (
+    <div
+      role="alert"
+      className={cn(
+        'flex items-start gap-2 rounded-lg border border-warn/30 bg-warn/10 px-3 py-2 text-[11.5px] leading-5 text-warn',
+        className,
+      )}
+    >
+      <AlertTriangle size={12} className="mt-0.5 shrink-0" aria-hidden />
+      <span className="min-w-0 flex-1 break-words">{children}</span>
+    </div>
+  );
+}
+
 /** 成功条：与错误条同构，颜色走 ok 语义色。 */
 export function SuccessBanner({ children, className }: Props) {
   return (

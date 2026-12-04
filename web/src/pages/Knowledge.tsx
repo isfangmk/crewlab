@@ -59,7 +59,7 @@ import { splitFrontmatter } from '@/lib/frontmatter';
 import type { IconType } from '@/lib/icon';
 import { Modal } from '@/components/Modal';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
-import { flash, Button, Chip, COL, EmptyStateCard, ErrorBanner, FilterBar, FilterChip, FilterPill, Input, PageHeader, RowAction, RowActionIcon, SearchInput, Select, SortableHead, StatusPill, TableCard, TableHead, TablePager, Tabs, TabsList, TabsTrigger, Textarea, tableLayout } from '@/components/ui';
+import { flash, Button, Chip, COL, EmptyStateCard, ErrorBanner, FilterBar, FilterChip, FilterPill, Input, LoadingState, PageHeader, RowAction, RowActionIcon, SearchInput, Select, SortableHead, StatusPill, TableCard, TableHead, TablePager, Tabs, TabsList, TabsTrigger, Textarea, tableLayout } from '@/components/ui';
 import { Hint } from '@/components/ui/Tooltip';
 import { LocateBanner, SemanticSearchPanel } from '@/components/knowledge/SearchPanel';
 import { formatBytes, fullDateTime } from '@/lib/format';
@@ -674,7 +674,6 @@ export default function KnowledgePage() {
                       { value: '20', label: '20' },
                     ]}
                     variant="ghost"
-                    className="h-7 min-w-0 border-0 bg-transparent px-0 text-[12px] shadow-none"
                   />
                 </FilterPill>
                 <FilterPill
@@ -691,7 +690,7 @@ export default function KnowledgePage() {
                     onChange={(e) => setMinScoreText(e.target.value)}
                     placeholder={tr('全局', 'global')}
                     aria-label={tr('RRF 阈值覆盖', 'RRF threshold override')}
-                    className="h-7 w-full min-w-0 border-0 bg-transparent px-0 text-[12px]"
+                    className="w-full min-w-0"
                   />
                 </FilterPill>
                 <FilterPill
@@ -716,7 +715,6 @@ export default function KnowledgePage() {
                       { value: 'agent', label: tr('按助理范围', 'By assistant') },
                     ]}
                     variant="ghost"
-                    className="h-7 min-w-0 border-0 bg-transparent px-0 text-[12px] shadow-none"
                   />
                 </FilterPill>
                 {scopeMode === 'agent' && (
@@ -735,8 +733,7 @@ export default function KnowledgePage() {
                         ...agents.map((a) => ({ value: a.name, label: `${a.display_name}（${a.name}）` })),
                       ]}
                       variant="ghost"
-                      className="h-7 min-w-0 border-0 bg-transparent px-0 text-[12px] shadow-none"
-                    />
+                      />
                   </FilterPill>
                 )}
               </>
@@ -804,7 +801,6 @@ export default function KnowledgePage() {
                   }}
                   options={sourceOptions}
                   variant="ghost"
-                  className="h-7 min-w-0 border-0 bg-transparent px-0 text-[12px] shadow-none"
                 />
               </FilterPill>
             )}
@@ -872,7 +868,7 @@ export default function KnowledgePage() {
           )}
 
           {loading ? (
-            <div className="flex h-40 items-center justify-center text-[11px] text-zinc-500">{tr('加载中…', 'Loading…')}</div>
+            <LoadingState />
           ) : err !== null && total === 0 ? null : total === 0 ? (
             <EmptyStateCard
               icon={BookOpen}

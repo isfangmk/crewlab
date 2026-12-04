@@ -12,7 +12,7 @@ import type {
   WorkflowNode,
   WorkflowNodeRun,
 } from '@/api/workflows';
-import { Button, Input, StatusPill } from '@/components/ui';
+import { Button, CodeBlock, Input, StatusPill } from '@/components/ui';
 import { RunInputRows } from '@/components/workflow/RunInputRows';
 import { RunValueBlock, jsonText, useEmptyText } from '@/components/workflow/RunValueBlock';
 import { iconOf, kindTitle, toneOf } from '@/lib/workflowMeta';
@@ -129,18 +129,18 @@ export function RunNodeDetail({
 
             {record !== null && record.error !== '' && (
               <DetailBlock title={tr('错误', 'Error')}>
-                <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-danger/30 bg-danger/5 px-3 py-2 font-sans text-[11px] leading-5 text-danger">
+                <CodeBlock maxHeightClassName="max-h-56" className="border-danger/30 bg-danger/5 text-danger">
                   {record.error}
-                </pre>
+                </CodeBlock>
               </DetailBlock>
             )}
 
             {/* 节点自己没报错但整条运行失败了：把运行级错误挂在这里，否则这一页看不出为什么红 */}
             {runError !== '' && (record === null || record.error === '') && (
               <DetailBlock title={tr('运行错误', 'Run error')}>
-                <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-danger/30 bg-danger/5 px-3 py-2 font-sans text-[11px] leading-5 text-danger">
+                <CodeBlock maxHeightClassName="max-h-56" className="border-danger/30 bg-danger/5 text-danger">
                   {runError}
-                </pre>
+                </CodeBlock>
               </DetailBlock>
             )}
           </>
@@ -196,7 +196,7 @@ function GateInline({
             />
           </>
         )}
-        <Button variant="primary" size="sm" className="h-7 px-2.5 text-[11.5px]" onClick={onApprove} disabled={busy}>
+        <Button variant="primary" size="sm" onClick={onApprove} disabled={busy}>
           <Check size={12} aria-hidden />
           {busy
             ? tr('执行中…', 'Working…')
@@ -204,7 +204,7 @@ function GateInline({
               ? tr('提交并继续', 'Submit & continue')
               : tr('批准并继续', 'Approve & continue')}
         </Button>
-        <Button variant="dangerGhost" size="sm" className="h-7 px-2.5 text-[11.5px]" onClick={onReject} disabled={busy}>
+        <Button variant="dangerGhost" size="sm" onClick={onReject} disabled={busy}>
           <X size={12} aria-hidden />
           {tr('拒绝', 'Reject')}
         </Button>

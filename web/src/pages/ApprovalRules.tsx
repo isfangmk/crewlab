@@ -21,9 +21,11 @@ import {
   ErrorBanner,
   Input,
   Label,
+  LoadingState,
   PageHeader,
   RowActionIcon,
   Select,
+  StatusPill,
   TableCard,
   TableHead,
   flash,
@@ -201,7 +203,7 @@ export default function ApprovalRulesPage() {
         {err && <ErrorBanner>{err}</ErrorBanner>}
 
         {loading ? (
-          <div className="text-[11.5px] text-zinc-500">{tr('加载中…', 'Loading…')}</div>
+          <LoadingState inline />
         ) : rules.length === 0 ? (
           <EmptyStateCard
             icon={ShieldCheck}
@@ -252,11 +254,10 @@ export default function ApprovalRulesPage() {
                     <td className="px-3 py-2">{actionChip(rule.action, tr)}</td>
                     <td className="px-3 py-2 text-right text-[11.5px] tabular-nums text-zinc-400">{rule.priority}</td>
                     <td className="px-3 py-2">
-                      {rule.enabled ? (
-                        <Chip dense tone="success">{tr('启用', 'On')}</Chip>
-                      ) : (
-                        <Chip dense>{tr('停用', 'Off')}</Chip>
-                      )}
+                      <StatusPill
+                        tone={rule.enabled ? 'ok' : 'neutral'}
+                        label={rule.enabled ? tr('启用', 'On') : tr('停用', 'Off')}
+                      />
                     </td>
                     <td className="px-3 py-2 text-[11px] tabular-nums text-zinc-600">#{index + 1}</td>
                     <td className="px-3 py-2 text-right">

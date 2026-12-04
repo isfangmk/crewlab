@@ -148,7 +148,7 @@ describe('KnowledgePage', () => {
 
     // 无需手动切换来源组/点标题：深链直接打开对应文档的查看器
     expect(await screen.findByText('第一步：查看告警上下文')).toBeInTheDocument();
-    expect(screen.getByRole('table')).toBeInTheDocument();
+    expect(screen.getAllByRole('table').length).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: /复制为组织文档/ })).toBeInTheDocument();
   });
 

@@ -6,7 +6,7 @@
 import { useEffect, useState } from 'react';
 import { validateDefinition, type WorkflowDefinition } from '@/api/workflows';
 import { Modal } from '@/components/Modal';
-import { Button } from '@/components/ui';
+import { Button, ErrorBanner } from '@/components/ui';
 import { buildPayload, initialValues, VariableFields } from '@/components/workflow/RunInputs';
 import { useI18n } from '@/i18n/locale';
 import { errorText } from '@/lib/errors';
@@ -66,13 +66,12 @@ export function RunWorkflowDialog({ workflowId, workflowName, definition, onClos
           <span className="mr-auto text-[11px] text-text-faint">
             {tr('执行由 ADK 图驱动，节点按连线顺序运行', 'Execution is driven by the ADK graph')}
           </span>
-          <Button variant="outline" size="sm" className="h-7 px-3 text-[11.5px]" onClick={onClose} disabled={busy}>
+          <Button variant="ghost" size="sm" onClick={onClose} disabled={busy}>
             {tr('取消', 'Cancel')}
           </Button>
           <Button
             variant="primary"
             size="sm"
-            className="h-7 px-3 text-[11.5px]"
             onClick={() => void submit()}
             disabled={busy || missing.length > 0}
           >
@@ -82,11 +81,7 @@ export function RunWorkflowDialog({ workflowId, workflowName, definition, onClos
       }
     >
       <div className="space-y-3">
-        {err !== null && (
-          <div role="alert" className="rounded-md border border-danger/40 bg-danger/5 px-3 py-2 text-[11.5px] leading-5 text-danger">
-            {err}
-          </div>
-        )}
+        {err !== null && <ErrorBanner>{err}</ErrorBanner>}
 
         {start === null ? (
           <div className="rounded-md border border-warn/30 bg-warn/5 px-3 py-2 text-[11.5px] text-warn">

@@ -1,5 +1,5 @@
 import { useAssistantPage } from '@/lib/assistantPage';
-import { Button, Chip, EmptyState, ErrorBanner, Input, Label, RowAction, RowActionIcon, SectionCard, StatusPill, SuccessBanner, TableCard, TableHead } from '@/components/ui';
+import { Button, Chip, COL, EmptyState, ErrorBanner, Input, Label, LoadingState, RowAction, RowActionIcon, SectionCard, StatusPill, SuccessBanner, TableCard, TableHead, tableLayout } from '@/components/ui';
 import { Hint } from '@/components/ui/Tooltip';
 import { Select } from '@/components/ui/Select';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -295,7 +295,7 @@ export default function SecretsPage() {
                 </Hint>
               </div>
             ))}
-            <Button variant="subtle" size="sm" type="button" onClick={addRow} className="gap-1 text-indigo-400">
+            <Button variant="subtle" size="sm" type="button" onClick={addRow}>
               <Plus size={12} />
               {tr('加字段', 'Add field')}
             </Button>
@@ -304,7 +304,14 @@ export default function SecretsPage() {
       </SectionCard>
 
       <TableCard>
-        <table className="og-action-table w-full text-left">
+        <table {...tableLayout(51)}>
+          <colgroup>
+            <col className={COL.main} />
+            <col className={COL.tag} />
+            <col className={COL.detail} />
+            <col className={COL.time} />
+            <col className={COL.actionsNarrow} />
+          </colgroup>
           <TableHead>
             <tr>
               <th scope="col" className="px-3 py-2 font-medium">{tr('名称', 'Name')}</th>
@@ -317,8 +324,8 @@ export default function SecretsPage() {
           <tbody className="divide-y divide-zinc-800/50">
             {loading ? (
               <tr>
-                <td colSpan={5} className="px-3 py-6 text-center text-[11px] text-zinc-500">
-                  {tr('加载中…', 'Loading…')}
+                <td colSpan={5}>
+                  <LoadingState />
                 </td>
               </tr>
             ) : items.length === 0 ? (
@@ -337,9 +344,9 @@ export default function SecretsPage() {
                 const healthItem = health[s.id];
                 return (
                   <tr key={s.id} className="transition-colors hover:bg-zinc-800/30">
-                    <td className="px-3 py-2 font-sans text-[12.5px] text-zinc-100">
-                      <span className="inline-flex items-center gap-1.5">
-                        {s.name}
+                    <td className="min-w-0 px-3 py-2 font-sans text-[12.5px] text-zinc-100">
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <span className="truncate" title={s.name}>{s.name}</span>
                         {healthItem !== undefined && !healthItem.ok ? (
                           <StatusPill tone="danger" label={tr('不可解密', 'Undecryptable')} />
                         ) : null}
@@ -349,12 +356,12 @@ export default function SecretsPage() {
                       <Chip>{types.find((t) => t.name === s.type)?.label ?? s.type ?? CUSTOM}</Chip>
                     </td>
                     <td className="px-3 py-2">
-                      <div className="flex flex-wrap gap-1">
+                      <div className="flex flex-wrap gap-1" title={s.field_keys.join('、')}>
                         {s.field_keys.length === 0 ? (
                           <span className="text-[11px] text-zinc-600">—</span>
                         ) : (
                           s.field_keys.map((k) => (
-                            <Chip key={k} dense className="font-sans">{k}</Chip>
+                            <Chip key={k} dense className="max-w-full truncate font-sans">{k}</Chip>
                           ))
                         )}
                       </div>

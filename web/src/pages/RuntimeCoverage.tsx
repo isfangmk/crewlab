@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   BarChart3,
   Bot,
+  ChevronDown,
+  ChevronRight,
   FileText,
   Link2,
   MessageSquare,
@@ -18,7 +20,10 @@ import { errorText } from '@/lib/errors';
 import { fullDateTime } from '@/lib/format';
 import { useAssistantPage } from '@/lib/assistantPage';
 import {
+  Card,
+  CodeBlock,
   ErrorBanner,
+  LoadingState,
   MetricCard,
   PageHeader,
   RowAction,
@@ -148,7 +153,8 @@ export default function RuntimeCoveragePage() {
       // 全部成功后再关弹窗：ConfirmDialog 的 onConfirm 会在 resolve 后自行 onClose。
       setResetTarget(null);
     } catch (e) {
-      // 重新抛出交给 ConfirmDialog 在仍打开的弹窗内展示，失败不关闭让用户重试。
+      // 记录失败上下文，并交由 ConfirmDialog 在原弹窗展示错误，供用户重试。
+      console.error('重置运行覆盖率失败', path, e);
       throw e;
     }
   }, [resetTarget, load, openFile]);
@@ -223,9 +229,9 @@ export default function RuntimeCoveragePage() {
               const open = expanded.has(group.name) || Boolean(query.trim());
               const Icon = group.icon;
               return (
-                <div key={group.name} className="overflow-hidden rounded-xl border border-zinc-800/60 bg-zinc-900/40">
+                <Card key={group.name} className="gap-0 overflow-hidden p-0">
                   <button type="button" onClick={() => toggle(group.name)} className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-zinc-800/40">
-                    <span className="text-[10px] text-zinc-600">{open ? '▾' : '▸'}</span>
+                    {open ? <ChevronDown size={11} className="shrink-0 text-zinc-600" aria-hidden /> : <ChevronRight size={11} className="shrink-0 text-zinc-600" aria-hidden />}
                     <Icon size={15} className="shrink-0 text-accent" aria-hidden />
                     <span className="min-w-0">
                       <span className="block text-[12.5px] font-semibold text-zinc-100">{tr(group.name, group.en)}</span>
@@ -270,14 +276,14 @@ export default function RuntimeCoveragePage() {
                       })}
                     </div>
                   )}
-                </div>
+                </Card>
               );
             })}
 
-            {detailLoading && <div className="text-[11.5px] text-zinc-500">{tr('加载明细…', 'Loading detail…')}</div>}
+            {detailLoading && <LoadingState inline label={tr('加载明细…', 'Loading detail…')} />}
           </>
         ) : loading ? (
-          <div className="text-[11.5px] text-zinc-500">{tr('加载中…', 'Loading…')}</div>
+          <LoadingState />
         ) : null}
       </div>
 
@@ -301,7 +307,7 @@ export default function RuntimeCoveragePage() {
                 <span className="text-danger">- {tr('未覆盖', 'missing')}</span>
               </span>
             </div>
-            <pre className="max-h-[60vh] overflow-auto rounded-lg border border-zinc-800/60 bg-zinc-950 px-3 py-2 font-sans text-[11px] leading-5 text-zinc-300">
+            <CodeBlock maxHeightClassName="max-h-[60vh]" wrap={false}>
               {[...new Set([...detail.executed_lines, ...detail.missing_lines])].sort((a, b) => a - b).map((n) => (
                 <div key={n} className={detail.missing_lines.includes(n) ? 'bg-danger/[0.06]' : undefined}>
                   <span className={`inline-block w-4 text-center ${detail.missing_lines.includes(n) ? 'text-danger' : 'text-ok'}`}>
@@ -311,7 +317,7 @@ export default function RuntimeCoveragePage() {
                   <span>{detail.source[String(n)] ?? ''}</span>
                 </div>
               ))}
-            </pre>
+            </CodeBlock>
           </div>
         )}
       </Modal>

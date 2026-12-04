@@ -10,6 +10,7 @@ import { useState } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { useI18n } from '@/i18n/locale';
+import { RowActionIcon } from '@/components/ui';
 
 type Tone = 'info' | 'ok' | 'danger' | 'warn';
 
@@ -61,15 +62,12 @@ function CopyButton({ text, name }: { text: string; name: string }) {
   };
 
   return (
-    <button
-      type="button"
+    <RowActionIcon
+      icon={copied ? Check : Copy}
       onClick={() => void copy()}
-      className="ml-auto shrink-0 rounded px-1 text-text-faint transition-colors hover:bg-zinc-500/10 hover:text-text-muted"
-      aria-label={tr(`复制 ${name}`, `Copy ${name}`)}
-      title={copied ? tr('已复制', 'Copied') : tr('复制', 'Copy')}
-    >
-      {copied ? <Check size={10} aria-hidden /> : <Copy size={10} aria-hidden />}
-    </button>
+      label={copied ? tr('已复制', 'Copied') : tr(`复制 ${name}`, `Copy ${name}`)}
+      className="ml-auto"
+    />
   );
 }
 

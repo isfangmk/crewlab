@@ -6,6 +6,7 @@ import {
   Chip,
   COL,
   EmptyStateCard,
+  LoadingState,
   ErrorBanner,
   Input,
   Label,
@@ -300,9 +301,7 @@ export default function TenantsPage() {
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-6 py-4">
         {err && <ErrorBanner>{err}</ErrorBanner>}
         {loading ? (
-          <div className="flex h-40 items-center justify-center text-[11px] text-zinc-500">
-            {tr('加载中…', 'Loading…')}
-          </div>
+          <LoadingState />
         ) : items.length === 0 ? (
           <EmptyStateCard
             icon={Building2}
@@ -311,13 +310,13 @@ export default function TenantsPage() {
           />
         ) : (
           <TableCard className="min-h-0 flex-1">
-            <table {...tableLayout(60)}>
+            <table {...tableLayout(74)}>
               <colgroup>
                 <col className={COL.main} />
+                <col className={COL.id} />
                 <col className={COL.tag} />
                 <col className={COL.tag} />
-                <col className={COL.tag} />
-                <col className={COL.actions} />
+                <col className={COL.actionsWide} />
               </colgroup>
               <TableHead>
                 <tr className="whitespace-nowrap">
@@ -343,7 +342,7 @@ export default function TenantsPage() {
                         )}
                       </td>
                       <td className="min-w-0 px-3 py-2">
-                        <span className="block truncate font-mono text-[11px] text-zinc-400">{tenant.slug}</span>
+                        <span className="block truncate font-sans text-[11px] text-zinc-400">{tenant.slug}</span>
                       </td>
                       <td className="px-3 py-2 text-[12px] tabular-nums text-zinc-300">
                         {tenant.user_count ?? 0}

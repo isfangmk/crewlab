@@ -12,6 +12,7 @@ import {
   FilterPill,
   Input,
   Label,
+  LoadingState,
   PageHeader,
   RowAction,
   RowActionIcon,
@@ -413,7 +414,6 @@ export default function UsersPage() {
               ...ROLE_OPTIONS.map((r) => ({ value: r.value, label: tr(r.zh, r.en) })),
             ]}
             variant="ghost"
-            className="h-7 min-w-0 border-0 bg-transparent px-0 text-[12px] shadow-none"
           />
         </FilterPill>
         <FilterPill
@@ -432,7 +432,6 @@ export default function UsersPage() {
               { value: 'disabled', label: tr('已禁用', 'Disabled') },
             ]}
             variant="ghost"
-            className="h-7 min-w-0 border-0 bg-transparent px-0 text-[12px] shadow-none"
           />
         </FilterPill>
         <span className="ml-auto text-[11px] tabular-nums text-zinc-500">
@@ -448,9 +447,7 @@ export default function UsersPage() {
         )}
         <div className="flex min-h-0 flex-1 flex-col">
           {loading ? (
-            <div className="flex h-40 items-center justify-center text-[11px] text-zinc-500">
-              {tr('加载中…', 'Loading…')}
-            </div>
+            <LoadingState />
           ) : err !== null && items.length === 0 ? null : items.length === 0 ? (
             <EmptyStateCard
               icon={UserCheck}
@@ -499,14 +496,14 @@ export default function UsersPage() {
                 />
               }
             >
-              <table {...tableLayout(70)}>
+              <table {...tableLayout(74)}>
                 <colgroup>
                   <col className={COL.main} />
                   <col className={COL.person} />
                   <col className={COL.tag} />
                   <col className={COL.tag} />
                   <col className={COL.time} />
-                  <col className={COL.actions} />
+                  <col className={COL.actionsMixed} />
                 </colgroup>
                 <TableHead>
                   <tr className="whitespace-nowrap">

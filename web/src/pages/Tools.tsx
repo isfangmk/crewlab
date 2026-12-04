@@ -26,6 +26,7 @@ import {
   FilterChip,
   Input,
   Label,
+  LoadingState,
   MetricCard,
   PageHeader,
   RowAction,
@@ -286,9 +287,7 @@ export default function ToolsPage() {
             </ErrorBanner>
           )}
           {loading ? (
-            <div className="flex h-40 items-center justify-center text-[11px] text-zinc-500">
-              {tr('加载中…', 'Loading…')}
-            </div>
+            <LoadingState />
           ) : err && items.length === 0 ? null : filtered.length === 0 ? (
             <EmptyState
               hasFilter={query.trim() !== '' || risk !== ''}
@@ -464,32 +463,41 @@ function ToolDetailModal({
           {params.length === 0 ? (
             <div className="text-[12px] text-zinc-500">{tr('无参数', 'No parameters')}</div>
           ) : (
-            <div className="overflow-hidden rounded-lg border border-zinc-800/60">
-              <table className="og-action-table w-full text-[12px]">
-                <thead className="border-b border-zinc-800/60 text-[11px] text-zinc-200">
+            <TableCard className="rounded-lg">
+              <table {...tableLayout(44)}>
+                <colgroup>
+                  <col className={COL.id} />
+                  <col className={COL.tag} />
+                  <col className={COL.tag} />
+                  <col className={COL.detail} />
+                </colgroup>
+                <TableHead>
                   <tr className="whitespace-nowrap">
                     <th scope="col" className="px-3 py-2 text-left font-medium">{tr('名称', 'Name')}</th>
                     <th scope="col" className="px-3 py-2 text-left font-medium">{tr('类型', 'Type')}</th>
                     <th scope="col" className="px-3 py-2 text-left font-medium">{tr('必填', 'Required')}</th>
                     <th scope="col" className="px-3 py-2 text-left font-medium">{tr('默认值', 'Default')}</th>
                   </tr>
-                </thead>
+                </TableHead>
                 <tbody className="divide-y divide-zinc-800/60">
-                  {params.map((p) => (
-                    <tr key={p.name}>
-                      <td className="whitespace-nowrap px-3 py-2 font-sans text-zinc-200">{p.name}</td>
-                      <td className="whitespace-nowrap px-3 py-2 text-zinc-400">{p.type}</td>
-                      <td className="whitespace-nowrap px-3 py-2 text-zinc-400">
-                        {p.required ? tr('是', 'Yes') : '—'}
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-2 font-sans text-zinc-400">
-                        {p.default === undefined || p.default === null ? '—' : String(p.default)}
-                      </td>
-                    </tr>
-                  ))}
+                  {params.map((p) => {
+                    const defaultValue = p.default === undefined || p.default === null ? '—' : String(p.default);
+                    return (
+                      <tr key={p.name}>
+                        <td className="truncate px-3 py-2 font-sans text-zinc-200" title={p.name}>{p.name}</td>
+                        <td className="truncate px-3 py-2 text-zinc-400" title={p.type}>{p.type}</td>
+                        <td className="px-3 py-2 text-zinc-400">
+                          {p.required ? tr('是', 'Yes') : '—'}
+                        </td>
+                        <td className="truncate px-3 py-2 font-sans text-zinc-400" title={defaultValue}>
+                          {defaultValue}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
-            </div>
+            </TableCard>
           )}
         </DetailSection>
 
@@ -614,18 +622,19 @@ function ToolRunModal({ tool, onClose }: { tool: BuiltinTool; onClose(): void })
 
         {runErr && <ErrorBanner>{runErr}</ErrorBanner>}
         {resultText != null && (
-          <div>
-            <div className="mb-1.5 flex items-center justify-between text-[11px] uppercase tracking-wide text-zinc-500">
-              <span>{tr('运行结果', 'Result')}</span>
+          <DetailSection
+            title={tr('运行结果', 'Result')}
+            actions={
               <RowAction
                 icon={Copy}
                 onClick={() => void navigator.clipboard.writeText(resultText)}
               >
                 {tr('复制', 'Copy')}
               </RowAction>
-            </div>
+            }
+          >
             <CodeBlock maxHeightClassName="max-h-72">{resultText}</CodeBlock>
-          </div>
+          </DetailSection>
         )}
       </div>
     </Modal>

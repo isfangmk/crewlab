@@ -9,6 +9,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/Popover';
+import { RowActionIcon } from '@/components/ui/RowAction';
 import { cn } from '@/lib/cn';
 
 // 状态标签：中英对照集中于此，交给调用方传入的 tr 翻译成当前语言。
@@ -127,15 +128,12 @@ function MemberRow({
         <Status status={member.status} tr={tr} />
       </button>
       {member.status === 'running' && member.session_id && member.session_id !== 'pending' && (
-        <button
-          type="button"
+        <RowActionIcon
+          icon={Square}
+          label={tr('停止该子代理', 'Stop this sub-agent')}
+          tone="danger"
           onClick={onStop}
-          className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-text-faint transition-colors hover:bg-danger/10 hover:text-danger"
-          title={tr('停止该子代理', 'Stop this sub-agent')}
-          aria-label={tr('停止该子代理', 'Stop this sub-agent')}
-        >
-          <Square size={11} aria-hidden />
-        </button>
+        />
       )}
     </div>
   );

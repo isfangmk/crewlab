@@ -3,25 +3,19 @@
 from __future__ import annotations
 
 import json
-import logging
-
 from fastapi import APIRouter, Body, Depends, HTTPException, Path
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
-from sse_starlette.sse import EventSourceResponse
 
 from app.api.deps import require_auth, require_not_viewer
 from app.db import get_db
-from app.services.agent import agent_service, playground_service
+from app.services.agent import agent_service
 from app.services.knowledge.knowledge_scope import KnowledgeScope, parse_scope, validate_scope
 from app.services.mcp import mcp_service
 from app.services.observability.audit_service import write_audit
 from app.services.platform.auth_service import AuthUser
 
 router = APIRouter(tags=["agents"])
-
-logger = logging.getLogger(__name__)
-
 
 class KnowledgeScopeInput(BaseModel):
     """助理可用的知识范围：知识库目录与文档 id 的并集。"""
@@ -261,82 +255,6 @@ async def update_user_agent(
     return agent_service.agent_to_wire(
         agent, mcp_servers=agent_service.mcp_server_count(agent, available)
     )
-
-
-class PlaygroundRequest(BaseModel):
-    """草稿助理试跑的 request body。"""
-
-    model_config = ConfigDict(extra="forbid")
-
-    agent: UserAgentInput = Field(description="要试跑的草稿助理完整配置，name 必填")
-    content: str = Field(min_length=1, description="本次试跑的用户输入内容，至少 1 字")
-    provider: str = Field(default="", description="模型服务商标识；留空用默认服务商")
-    model: str = Field(default="", description="覆盖模型标识；留空用草稿助理配置的模型")
-    thinking_enabled: bool = Field(default=False, description="是否开启模型思考模式")
-    web_search_enabled: bool = Field(default=False, description="是否开启联网搜索")
-    locale: str | None = Field(default=None, description="语言/地区标识（如 zh-CN）；留空用默认")
-
-
-@router.post("/agents/playground/stream")
-async def playground_stream(
-    body: PlaygroundRequest = Body(description="草稿助理配置与本次试跑输入"),
-    db: AsyncSession = Depends(get_db),
-    user: AuthUser = Depends(require_not_viewer),
-):
-    """草稿助理试跑：不落会话、不落观测，跑完即弃。"""
-
-    draft = body.agent
-    if draft.name is None or draft.name == "":
-        raise HTTPException(status_code=400, detail="试跑前请先填写助理标识 name")
-    scope = await _resolve_agent_scope(db, draft)
-    allowed_tools, disallowed_tools = await _resolve_agent_tools(db, draft)
-    try:
-        agent = await agent_service.resolve_draft_agent(
-            name=draft.name,
-            display_name=draft.display_name,
-            description=draft.description,
-            when_to_use=draft.when_to_use,
-            system_prompt=draft.system_prompt,
-            critical_reminder=draft.critical_reminder,
-            allowed_tools=allowed_tools,
-            disallowed_tools=disallowed_tools,
-            permission_mode=draft.permission_mode,
-            model=draft.model,
-            max_turns=draft.max_turns,
-            max_tool_result_chars=draft.max_tool_result_chars,
-            context_compaction_threshold=draft.context_compaction_threshold,
-            output_format=draft.output_format,
-            knowledge_scope=scope,
-            skills=draft.skills,
-            builtin_tools=draft.builtin_tools,
-        )
-    except (ValueError, TypeError, json.JSONDecodeError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    async def gen():
-        try:
-            async for frame in playground_service.stream_preview(
-                db,
-                agent=agent,
-                content=body.content,
-                provider=body.provider,
-                model=body.model,
-                thinking_enabled=body.thinking_enabled,
-                web_search_enabled=body.web_search_enabled,
-                locale=body.locale,
-            ):
-                yield {
-                    "event": frame.event,
-                    "data": json.dumps(frame.data, ensure_ascii=False),
-                }
-        except Exception as exc:
-            logger.exception("Playground 试跑失败")
-            yield {
-                "event": "error",
-                "data": json.dumps({"error": str(exc)}, ensure_ascii=False),
-            }
-
-    return EventSourceResponse(gen(), sep="\n")
 
 
 @router.delete("/agents/custom/{name}")

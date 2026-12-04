@@ -30,8 +30,7 @@ _WRITE_SAFE_OIDS = {
 }
 
 _EXCLUDE_OID_TOKENS = (
-    "stream",          # SSE / 流式：/events、messages/stream、approve/stream、playground
-    "playground",      # 真调 LLM
+    "stream",          # SSE / 流式：/events、messages/stream、approve/stream
     "run_tool",        # 执行 MCP 工具
     "run_builtin_tool",# 执行内置工具
     "reindex",         # 全量重建索引

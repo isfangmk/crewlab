@@ -66,7 +66,7 @@ export function ConfirmDialog({
       size="sm"
       footer={
         <>
-          <Button variant="outline" size="sm" type="button" onClick={close} disabled={busy} className="px-3 py-1.5">
+          <Button variant="ghost" size="sm" type="button" onClick={close} disabled={busy}>
             {tr('取消', 'Cancel')}
           </Button>
           <Button
@@ -75,7 +75,6 @@ export function ConfirmDialog({
             type="button"
             onClick={() => void submit()}
             disabled={busy}
-            className="px-3 py-1.5 font-medium"
           >
             {busy
               ? tr('处理中…', 'Working…')

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, KeyRound, Loader2, ShieldCheck } from 'lucide-react';
-import { Button, Chip, CodeBlock, Input, Label, StatusPill } from '@/components/ui';
+import { KeyRound, Loader2, ShieldCheck } from 'lucide-react';
+import { Button, Chip, CodeBlock, COL, DetailSection, ErrorBanner, Input, Label, StatusPill, SuccessBanner, TableCard, TableHead, tableLayout } from '@/components/ui';
 import { Modal } from '@/components/Modal';
 import {
   getSecretUsage,
@@ -216,18 +216,11 @@ export function SecretRotateDialog({ secret, types, health, onClose, onRotated }
             );
           })}
           {step === DONE_STEP ? (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-ok/30 bg-ok/10 px-2 py-[2px] text-[11px] text-ok">
-              <CheckCircle2 size={11} aria-hidden />
-              {tr('已轮换', 'Rotated')}
-            </span>
+            <StatusPill tone="ok" label={tr('已轮换', 'Rotated')} />
           ) : null}
         </div>
 
-        {err ? (
-          <div className="rounded-lg border border-danger/40 bg-danger/5 px-3 py-2 text-[11px] text-danger">
-            {err}
-          </div>
-        ) : null}
+        {err && <ErrorBanner>{err}</ErrorBanner>}
 
         {step === 0 ? (
           <div className="space-y-3">
@@ -263,21 +256,15 @@ export function SecretRotateDialog({ secret, types, health, onClose, onRotated }
             </dl>
 
             {broken ? (
-              <div className="flex items-start gap-2 rounded-lg border border-danger/40 bg-danger/5 px-3 py-2 text-[11px] text-danger">
-                <AlertTriangle size={13} className="mt-[1px] shrink-0" aria-hidden />
-                <span>
-                  {tr(
-                    '这条密文与当前 CREDENTIAL_ENCRYPTION_KEY 不匹配。轮换是唯一修复路径，必须补全全部字段的新值。',
-                    'This ciphertext does not match the current CREDENTIAL_ENCRYPTION_KEY. Rotation is the only repair path and requires new values for every field.',
-                  )}
-                </span>
-              </div>
+              <ErrorBanner>
+                {tr(
+                  '这条密文与当前 CREDENTIAL_ENCRYPTION_KEY 不匹配。轮换是唯一修复路径，必须补全全部字段的新值。',
+                  'This ciphertext does not match the current CREDENTIAL_ENCRYPTION_KEY. Rotation is the only repair path and requires new values for every field.',
+                )}
+              </ErrorBanner>
             ) : null}
 
-            <div>
-              <div className="mb-1.5 text-[11px] uppercase tracking-wide text-zinc-500">
-                {tr('影响面', 'Impact')}
-              </div>
+            <DetailSection title={tr('影响面', 'Impact')}>
               {loadingUsage ? (
                 <div className="flex items-center gap-2 text-[11px] text-zinc-500">
                   <Loader2 size={12} className="animate-spin" aria-hidden />
@@ -291,21 +278,25 @@ export function SecretRotateDialog({ secret, types, health, onClose, onRotated }
                   )}
                 </div>
               ) : (
-                <div className="overflow-hidden rounded-lg border border-zinc-800/60">
-                  <table className="og-action-table w-full text-left text-[12px]">
-                    <thead className="border-b border-zinc-800/60 bg-zinc-900/60 text-[11px] text-zinc-200">
+                <TableCard className="rounded-lg">
+                  <table {...tableLayout(24)}>
+                    <colgroup>
+                      <col className={COL.main} />
+                      <col className={COL.tag} />
+                    </colgroup>
+                    <TableHead>
                       <tr>
-                        <th className="px-3 py-1.5 font-medium">{tr('MCP Server', 'MCP server')}</th>
-                        <th className="px-3 py-1.5 font-medium">{tr('状态', 'Status')}</th>
+                        <th scope="col" className="px-3 py-2 font-medium">{tr('MCP Server', 'MCP server')}</th>
+                        <th scope="col" className="px-3 py-2 font-medium">{tr('状态', 'Status')}</th>
                       </tr>
-                    </thead>
+                    </TableHead>
                     <tbody className="divide-y divide-zinc-800/50">
                       {usage.map((item) => (
                         <tr key={item.id}>
-                          <td className="px-3 py-1.5 font-sans text-[12px] text-zinc-200">
+                          <td className="truncate px-3 py-2 font-sans text-[12px] text-zinc-200" title={item.name}>
                             {item.name}
                           </td>
-                          <td className="px-3 py-1.5">
+                          <td className="px-3 py-2">
                             <StatusPill
                               tone={item.enabled ? 'ok' : 'neutral'}
                               label={item.enabled ? tr('启用', 'Enabled') : tr('已停用', 'Disabled')}
@@ -315,7 +306,7 @@ export function SecretRotateDialog({ secret, types, health, onClose, onRotated }
                       ))}
                     </tbody>
                   </table>
-                </div>
+                </TableCard>
               )}
               <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-600">
                 {tr(
@@ -323,7 +314,7 @@ export function SecretRotateDialog({ secret, types, health, onClose, onRotated }
                   'After rotation, referencing MCP servers pick up the new value on their next connection; running sessions are unaffected.',
                 )}
               </p>
-            </div>
+            </DetailSection>
           </div>
         ) : null}
 
@@ -417,15 +408,12 @@ export function SecretRotateDialog({ secret, types, health, onClose, onRotated }
 
         {step === DONE_STEP && rotated ? (
           <div className="space-y-3">
-            <div className="flex items-start gap-2 rounded-lg border border-ok/30 bg-ok/5 px-3 py-2 text-[11px] text-ok">
-              <CheckCircle2 size={13} className="mt-[1px] shrink-0" aria-hidden />
-              <span>
-                {tr(
-                  `已轮换 ${filled.length} 个字段，密文已用当前加密密钥重写。`,
-                  `Rotated ${filled.length} field(s); ciphertext rewritten with the current encryption key.`,
-                )}
-              </span>
-            </div>
+            <SuccessBanner>
+              {tr(
+                `已轮换 ${filled.length} 个字段，密文已用当前加密密钥重写。`,
+                `Rotated ${filled.length} field(s); ciphertext rewritten with the current encryption key.`,
+              )}
+            </SuccessBanner>
             <dl className="grid grid-cols-[8rem_1fr] gap-x-3 gap-y-1.5">
               <dt className="text-zinc-500">{tr('轮换时间', 'Rotated at')}</dt>
               <dd className="tabular-nums text-zinc-200">{fullDateTime(rotated.updated_at)}</dd>
@@ -440,15 +428,20 @@ export function SecretRotateDialog({ secret, types, health, onClose, onRotated }
             </dl>
 
             {verifyItems !== null ? (
-              <div className="overflow-hidden rounded-lg border border-zinc-800/60">
-                <table className="og-action-table w-full text-left text-[12px]">
-                  <thead className="border-b border-zinc-800/60 bg-zinc-900/60 text-[11px] text-zinc-200">
+              <TableCard className="rounded-lg">
+                <table {...tableLayout(31)}>
+                  <colgroup>
+                    <col className={COL.main} />
+                    <col className={COL.detail} />
+                    <col className={COL.tag} />
+                  </colgroup>
+                  <TableHead>
                     <tr>
-                      <th className="px-3 py-1.5 font-medium">{tr('MCP Server', 'MCP server')}</th>
-                      <th className="px-3 py-1.5 font-medium">{tr('探测结果', 'Probe result')}</th>
-                      <th className="px-3 py-1.5 font-medium">{tr('工具数', 'Tools')}</th>
+                      <th scope="col" className="px-3 py-2 font-medium">{tr('MCP Server', 'MCP server')}</th>
+                      <th scope="col" className="px-3 py-2 font-medium">{tr('探测结果', 'Probe result')}</th>
+                      <th scope="col" className="px-3 py-2 font-medium">{tr('工具数', 'Tools')}</th>
                     </tr>
-                  </thead>
+                  </TableHead>
                   <tbody className="divide-y divide-zinc-800/50">
                     {verifyItems.length === 0 ? (
                       <tr>
@@ -459,21 +452,21 @@ export function SecretRotateDialog({ secret, types, health, onClose, onRotated }
                     ) : (
                       verifyItems.map((item) => (
                         <tr key={item.id}>
-                          <td className="px-3 py-1.5 font-sans text-[12px] text-zinc-200">
+                          <td className="truncate px-3 py-2 font-sans text-[12px] text-zinc-200" title={item.name}>
                             {item.name}
                           </td>
-                          <td className="px-3 py-1.5">
+                          <td className="min-w-0 px-3 py-2">
                             {item.skipped ? (
-                              <span className="text-[11px] text-zinc-500">{item.error}</span>
+                              <span className="block truncate text-[11px] text-zinc-500" title={item.error ?? undefined}>{item.error ?? '—'}</span>
                             ) : item.ok ? (
                               <StatusPill tone="ok" label={tr('连接成功', 'Connected')} />
                             ) : (
-                              <span className="text-[11px] text-danger" title={item.error ?? ''}>
+                              <span className="block truncate text-[11px] text-danger" title={item.error ?? ''}>
                                 {item.error}
                               </span>
                             )}
                           </td>
-                          <td className="px-3 py-1.5 tabular-nums text-zinc-400">
+                          <td className="px-3 py-2 tabular-nums text-zinc-400">
                             {item.skipped ? '—' : item.tool_count}
                           </td>
                         </tr>
@@ -481,7 +474,7 @@ export function SecretRotateDialog({ secret, types, health, onClose, onRotated }
                     )}
                   </tbody>
                 </table>
-              </div>
+              </TableCard>
             ) : null}
           </div>
         ) : null}

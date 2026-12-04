@@ -2,7 +2,7 @@
 //
 // 这几块在运行时由 compose_persona 拼进人设；编辑时一并给出，避免只填了正文
 // 却以为关键提醒与输出格式也会生效。
-import { Button, Label, Select, Textarea } from '@/components/ui';
+import { Button, ErrorBanner, Field, FieldGroup, Select, Textarea } from '@/components/ui';
 import { useI18n } from '@/i18n/locale';
 import type { OutputFormat } from '@/api/agents';
 import { OUTPUT_FORMATS } from '@/api/agents';
@@ -53,10 +53,7 @@ export function PersonaFields({
 
   return (
     <div className="space-y-4">
-      <div>
-        <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-zinc-400">
-          {tr('人设模板', 'Persona template')}
-        </div>
+      <FieldGroup label={tr('人设模板', 'Persona template')}>
         <div className="flex flex-wrap gap-1.5">
           {PERSONA_TEMPLATES.map((tpl) => (
             <Button
@@ -64,7 +61,6 @@ export function PersonaFields({
               type="button"
               variant="outline"
               size="sm"
-              className="px-2 py-0.5 text-[11px]"
               onClick={() => applyTemplate(tpl)}
             >
               {tr(tpl.zh, tpl.en)}
@@ -77,12 +73,9 @@ export function PersonaFields({
             'Applying a template overwrites the prompt, reminder and output format.',
           )}
         </div>
-      </div>
+      </FieldGroup>
 
-      <div>
-        <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-zinc-400">
-          {tr('系统提示', 'System prompt')} <span className="text-danger">*</span>
-        </div>
+      <Field label={tr('系统提示', 'System prompt')} required>
         <Textarea
           value={value.systemPrompt}
           onChange={(e) => onChange({ systemPrompt: e.target.value })}
@@ -92,13 +85,10 @@ export function PersonaFields({
           )}
           className="h-32 w-full resize-y"
         />
-      </div>
+      </Field>
 
       <div>
-        <Label className="block">
-          <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-zinc-400">
-            {tr('关键提醒', 'Critical reminder')}
-          </div>
+        <Field label={tr('关键提醒', 'Critical reminder')}>
           <Textarea
             value={value.criticalReminder}
             onChange={(e) => onChange({ criticalReminder: e.target.value })}
@@ -108,7 +98,7 @@ export function PersonaFields({
             )}
             className="h-20 w-full resize-y"
           />
-        </Label>
+        </Field>
         <div className="mt-1 text-[11px] text-zinc-500">
           {tr(
             '运行时拼在系统提示之后，优先级高于正文。',
@@ -118,10 +108,7 @@ export function PersonaFields({
       </div>
 
       <div>
-        <Label className="block">
-          <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-zinc-400">
-            {tr('输出格式', 'Output format')}
-          </div>
+        <Field label={tr('输出格式', 'Output format')}>
           <Select
             label={tr('输出格式', 'Output format')}
             value={value.outputFormat}
@@ -134,7 +121,7 @@ export function PersonaFields({
               </option>
             ))}
           </Select>
-        </Label>
+        </Field>
         <div className="mt-1 text-[11px] text-zinc-500">
           {tr(
             OUTPUT_FORMAT_LABELS[value.outputFormat].hint.zh,
@@ -143,11 +130,7 @@ export function PersonaFields({
         </div>
       </div>
 
-      {error && (
-        <div className="rounded-lg border border-danger/40 bg-danger/5 px-3 py-2 text-danger">
-          {error}
-        </div>
-      )}
+      {error && <ErrorBanner>{error}</ErrorBanner>}
     </div>
   );
 }

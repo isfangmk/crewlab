@@ -131,7 +131,7 @@ def build_chat_agent(
     不能对所有 provider 强加 openai/ 前缀或 DeepSeek 的 thinking 字段。
     max_turns 在此校验并记入装配日志；实际限轮由 Runner 的 RunConfig.max_llm_calls 生效。
     include_ask_user=False 用于子 Agent：澄清提问只在与用户直接对话的根 Agent 上。
-    include_followups=False 用于子 Agent 与试跑台：建议问题块只在与用户直接对话时输出。
+    include_followups=False 用于子 Agent：建议问题块只在与用户直接对话时输出。
     """
 
     if llm_timeout_seconds < 30 or llm_timeout_seconds > 900:

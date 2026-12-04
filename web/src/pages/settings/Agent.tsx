@@ -1,9 +1,9 @@
 import { useAssistantPage } from '@/lib/assistantPage';
 import {
-  ErrorBanner, Button, Input, Label, SectionCard } from '@/components/ui';
+  ErrorBanner, Button, Input, Label, LoadingState, SectionCard } from '@/components/ui';
 import { Select } from '@/components/ui/Select';
 import { useCallback, useEffect, useState } from 'react';
-import { Clock3, Gauge, Languages, Layers3, Loader2, Save } from 'lucide-react';
+import { Clock3, Gauge, Languages, Layers3, Save } from 'lucide-react';
 import { listSettings, setSetting } from '@/api/settings';
 import { useI18n } from '@/i18n/locale';
 import { errorText } from '@/lib/errors';
@@ -178,9 +178,7 @@ export default function SettingsAgent() {
         ) : undefined}
       >
         {loading ? (
-          <div className="flex h-7 items-center text-[11px] text-zinc-500">
-            <Loader2 size={12} className="mr-2 animate-spin" /> {tr('加载中…', 'Loading…')}
-          </div>
+          <LoadingState inline className="h-7" />
         ) : (
           <Label className="block max-w-sm" htmlFor="agent-output-locale">
             <span className="mb-1 block text-[11px] text-zinc-400">
@@ -211,9 +209,7 @@ export default function SettingsAgent() {
         ) : undefined}
       >
         {loading ? (
-          <div className="flex h-7 items-center text-[11px] text-zinc-500">
-            <Loader2 size={12} className="mr-2 animate-spin" /> {tr('加载中…', 'Loading…')}
-          </div>
+          <LoadingState inline className="h-7" />
         ) : (
           <div className="max-w-sm">
             <Label className="mb-1 block text-[11px] text-zinc-400" htmlFor="agent-llm-timeout-seconds">
@@ -256,9 +252,7 @@ export default function SettingsAgent() {
         ) : undefined}
       >
         {loading ? (
-          <div className="flex h-7 items-center text-[11px] text-zinc-500">
-            <Loader2 size={12} className="mr-2 animate-spin" /> {tr('加载中…', 'Loading…')}
-          </div>
+          <LoadingState inline className="h-7" />
         ) : (
           <div className="max-w-sm">
             <Label className="mb-1 block text-[11px] text-zinc-400" htmlFor="agent-max-tool-result-chars">
@@ -301,9 +295,7 @@ export default function SettingsAgent() {
         ) : undefined}
       >
         {loading ? (
-          <div className="flex h-7 items-center text-[11px] text-zinc-500">
-            <Loader2 size={12} className="mr-2 animate-spin" /> {tr('加载中…', 'Loading…')}
-          </div>
+          <LoadingState inline className="h-7" />
         ) : (
           <div className="max-w-sm">
             <Label className="mb-1 block text-[11px] text-zinc-400" htmlFor="agent-context-compaction-threshold">

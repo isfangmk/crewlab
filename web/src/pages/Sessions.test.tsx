@@ -79,7 +79,7 @@ describe('SessionsPage', () => {
     // 最近活动列用相对时间扫读，精确时间挂在 title 上
     expect(screen.getByRole('columnheader', { name: /最近活动/ })).toBeInTheDocument();
 
-    await userEvent.type(screen.getByPlaceholderText('搜索标题或模型…'), 'deepseek');
+    await userEvent.type(screen.getByPlaceholderText('搜索标题、模型或消息正文…'), 'deepseek');
     await waitFor(() => {
       expect(screen.getByRole('link', { name: /数据库状态/ })).toBeInTheDocument();
       expect(screen.queryByRole('link', { name: /排查 MCP 配置/ })).not.toBeInTheDocument();

@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { ModelDropdown, WebSearchToggle } from '@/components/ChatModelControls';
 import { MessageBubble } from '@/components/MessageBubble';
-import { Button, EmptyState, Textarea } from '@/components/ui';
+import { Button, EmptyState, ErrorBanner, Textarea } from '@/components/ui';
 import { Dialog, DialogClose, DialogContent, DialogTitle } from '@/components/ui/Dialog';
 import { useDialogs } from '@/components/ui/useDialogs';
 import {
@@ -146,7 +146,7 @@ function FloatingAssistant() {
         return;
       if (
         event.target instanceof Element &&
-        event.target.closest('.xterm, [role="dialog"]:not([data-placement="assistant"])')
+        event.target.closest('[role="dialog"]:not([data-placement="assistant"])')
       )
         return;
       event.preventDefault();
@@ -657,11 +657,7 @@ function FloatingAssistant() {
                       {tr('查看待审批操作', 'Review pending approval')}
                     </Button>
                   )}{' '}
-                  {error && (
-                    <p role='alert' className='mt-3 text-sm text-danger'>
-                      {error}
-                    </p>
-                  )}{' '}
+                  {error && <ErrorBanner className="mt-3">{error}</ErrorBanner>}{' '}
                   {uncertain && (
                     <Button variant='link' onClick={fullChat}>
                       {tr('在完整会话核对结果', 'Check result in full conversation')}
@@ -865,15 +861,14 @@ function AssistantHistory({
       </Button>{' '}
       <h2 className='my-4 text-xl font-semibold'>{tr('会话历史', 'Conversation history')}</h2>{' '}
       {error && (
-        <div role='alert' className='mb-3 flex flex-wrap items-center gap-2 text-sm text-danger'>
-          {' '}
+        <ErrorBanner className="mb-3">
           {error}
           {sessions === null && (
-            <Button size='sm' onClick={() => setAttempt((n) => n + 1)}>
+            <Button size='sm' className="ml-2" onClick={() => setAttempt((n) => n + 1)}>
               {tr('重试', 'Retry')}
             </Button>
-          )}{' '}
-        </div>
+          )}
+        </ErrorBanner>
       )}{' '}
       {sessions === null ? (
         !error && (

@@ -2,7 +2,7 @@
 //   1. 规则表按判定顺序渲染，动作标签四档可辨
 //   2. 新建弹窗提交把完整配置发给 /approval-rules
 //   3. 非 admin 看不到新建/编辑/删除入口
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { http, HttpResponse } from 'msw';

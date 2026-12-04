@@ -33,12 +33,13 @@ import {
   FilterBar,
   Input,
   Label,
+  LoadingState,
   PageHeader,
   RowAction,
   RowActionIcon,
   SearchInput,
   Select,
-  SortButton,
+  SortableHead,
   StatusPill,
   TableCard,
   TableHead,
@@ -392,9 +393,9 @@ export default function ExportSharePage() {
         className="mx-6 mt-3"
         footer={
           hasActiveFilters ? (
-            <button
-              type="button"
-              className="text-[11px] text-zinc-500 hover:text-zinc-300"
+            <Button
+              variant="ghost"
+              size="sm"
               onClick={() => {
                 setQ('');
                 setKind('all');
@@ -403,7 +404,7 @@ export default function ExportSharePage() {
               }}
             >
               {tr('清除全部', 'Clear all')}
-            </button>
+            </Button>
           ) : null
         }
       >
@@ -447,7 +448,7 @@ export default function ExportSharePage() {
       {err && <ErrorBanner className="mx-6 mt-3">{err}</ErrorBanner>}
 
       {loading ? (
-        <div className="p-6 text-center text-sm text-zinc-500">{tr('加载中…', 'Loading…')}</div>
+        <LoadingState />
       ) : items.length === 0 ? (
         <EmptyStateCard
           className="mx-6 mt-6"
@@ -507,32 +508,28 @@ export default function ExportSharePage() {
             </colgroup>
             <TableHead>
               <tr>
-                <th className="px-3 py-2 text-left text-[11px] font-medium text-zinc-200">
+                <th className="px-3 py-2 text-left text-[11px] font-medium">
                   {tr('类型', 'Type')}
                 </th>
-                <th className="px-3 py-2 text-left text-[11px] font-medium text-zinc-200">
+                <th className="px-3 py-2 text-left text-[11px] font-medium">
                   {tr('对象', 'Object')}
                 </th>
-                <th className="px-3 py-2 text-left text-[11px] font-medium text-zinc-200">
+                <th className="px-3 py-2 text-left text-[11px] font-medium">
                   {tr('创建人', 'Creator')}
                 </th>
-                <th className="px-3 py-2 text-left text-[11px] font-medium text-zinc-200">
-                  <SortButton
-                    label={tr('创建于', 'Created')}
-                    active={sortBy === 'created_at'}
-                    order={sortDir}
-                    onClick={() => toggleSort('created_at')}
-                  />
-                </th>
-                <th className="px-3 py-2 text-left text-[11px] font-medium text-zinc-200">
-                  <SortButton
-                    label={tr('有效期至', 'Expires')}
-                    active={sortBy === 'expires_at'}
-                    order={sortDir}
-                    onClick={() => toggleSort('expires_at')}
-                  />
-                </th>
-                <th className="px-3 py-2 text-right text-[11px] font-medium text-zinc-200">
+                <SortableHead
+                  label={tr('创建于', 'Created')}
+                  active={sortBy === 'created_at'}
+                  order={sortDir}
+                  onClick={() => toggleSort('created_at')}
+                />
+                <SortableHead
+                  label={tr('有效期至', 'Expires')}
+                  active={sortBy === 'expires_at'}
+                  order={sortDir}
+                  onClick={() => toggleSort('expires_at')}
+                />
+                <th className="px-3 py-2 text-right text-[11px] font-medium">
                   {tr('操作', 'Actions')}
                 </th>
               </tr>
@@ -566,7 +563,7 @@ export default function ExportSharePage() {
                         {fullDateTime(item.expires_at)}
                       </span>
                       {item.expired ? (
-                        <StatusPill tone="danger" label={tr('已过期', 'Expired')} />
+                        <StatusPill tone="neutral" label={tr('已过期', 'Expired')} />
                       ) : (
                         <StatusPill tone="ok" label={tr('有效', 'Active')} />
                       )}
@@ -584,15 +581,9 @@ export default function ExportSharePage() {
                       <DropdownMenu>
                         <DropdownMenuTrigger
                           render={
-                            <button
-                              type="button"
-                              aria-label={tr('导出', 'Export')}
-                              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-zinc-800/60 hover:text-zinc-200"
-                            />
+                            <RowActionIcon icon={Download} label={tr('导出', 'Export')} />
                           }
-                        >
-                          <Download size={14} aria-hidden />
-                        </DropdownMenuTrigger>
+                        />
                         <DropdownMenuContent align="end">
                           <DropdownMenuItem onClick={() => void runExport(item, 'markdown')}>
                             <FileText size={12} aria-hidden className="mr-1.5" />

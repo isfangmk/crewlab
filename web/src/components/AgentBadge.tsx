@@ -4,7 +4,7 @@ import { Bot } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { tr as trInline, useI18n } from '@/i18n/locale';
 
-export type AgentBadgeSize = 'xs' | 'sm';
+type AgentBadgeSize = 'xs' | 'sm';
 
 const AGENT_LABELS_ZH: Record<string, string> = {
   default: '默认助理',

@@ -1,7 +1,7 @@
 // 自动化触发器：Cron / Webhook 驱动工作流或助理会话。
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { CalendarClock, Check, Copy, Loader2, Plus, Power, RefreshCw, Trash2 } from 'lucide-react';
-import { flash, Button, Chip, CodeBlock, EmptyStateCard, ErrorBanner, FilterBar, Input, Label, PageHeader, RowAction, RowActionIcon, SearchInput, Select, SortableHead, StatusPill, TableCard, TableHead, TablePager, Textarea, tableLayout, COL } from '@/components/ui';
+import { flash, Button, Chip, CodeBlock, EmptyStateCard, ErrorBanner, FilterBar, Input, Label, LoadingState, PageHeader, RowAction, RowActionIcon, SearchInput, Select, SortableHead, StatusPill, TableCard, TableHead, TablePager, Textarea, WarningBanner, tableLayout, COL } from '@/components/ui';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Modal } from '@/components/Modal';
 import { Hint } from '@/components/ui/Tooltip';
@@ -87,7 +87,7 @@ export default function TriggersPage() {
       });
   }, []);
 
-  const { filtered, paged, pageCount, safePage } = useClientList({
+  const { filtered, paged, safePage } = useClientList({
     items, query, sortDir, page, pageSize,
     searchFields: (row) => [row.name],
     sortTime: (row) => row.last_fired_at,
@@ -172,10 +172,7 @@ export default function TriggersPage() {
           <ErrorBanner className="mb-3">{err}</ErrorBanner>
         )}
         {loading && items === null ? (
-          <div className="flex flex-1 items-center justify-center text-[11px] text-zinc-500">
-            <Loader2 size={12} className="mr-2 animate-spin" />
-            {tr('加载中…', 'Loading…')}
-          </div>
+          <LoadingState className="flex-1" />
         ) : err !== null && items !== null && items.length === 0 ? null : items !== null && items.length === 0 ? (
           <EmptyStateCard
             icon={CalendarClock}
@@ -394,10 +391,7 @@ export default function TriggersPage() {
           size="md"
         >
           {runs === null ? (
-            <div className="flex h-24 items-center justify-center text-[11px] text-zinc-500">
-              <Loader2 size={12} className="mr-2 animate-spin" />
-              {tr('加载中…', 'Loading…')}
-            </div>
+            <LoadingState />
           ) : runs.length === 0 ? (
             <p className="py-6 text-center text-[11.5px] text-zinc-500">
               {tr('还没有触发记录', 'No runs yet')}
@@ -933,12 +927,12 @@ function WebhookRevealModal({
       }
     >
       <div className="space-y-3 text-xs text-zinc-300">
-        <p className="rounded-lg border border-warn/30 bg-warn/10 px-3 py-2 text-[12px] leading-relaxed text-warn">
+        <WarningBanner className="text-[12px] leading-relaxed">
           {tr(
             '地址只显示这一次，关闭后无法再次查看；丢失请重新创建触发器。',
             'This URL is shown only once and cannot be viewed again; recreate the trigger if lost.',
           )}
-        </p>
+        </WarningBanner>
         <CodeBlock maxHeightClassName="max-h-none">{url}</CodeBlock>
         <div className="flex items-center gap-2">
           <Button variant="outline" size="sm" onClick={() => void copy()}>

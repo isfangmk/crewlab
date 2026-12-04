@@ -4,11 +4,13 @@
 import { createContext, useContext, useState } from 'react';
 import { Download } from 'lucide-react';
 import { ChartCanvas } from './ChartCanvas';
+import { ArtifactDataTable } from './ArtifactDataTable';
 import { MermaidGraph } from './MermaidGraph';
 import { downloadArtifact } from '@/api/artifacts';
 import { saveBlob } from '@/lib/download';
 import { errorText } from '@/lib/errors';
 import { useI18n } from '@/i18n/locale';
+import { RowAction } from '@/components/ui/RowAction';
 
 /** 只读分享页没有登录态，下载产出物要走分享令牌作用域的公开端点。 */
 export const ArtifactShareContext = createContext<string | null>(null);
@@ -54,67 +56,16 @@ function ArtifactFileButton({ artifact }: { artifact: InterpreterArtifact }) {
   };
   return (
     <div className="flex items-center gap-2">
-      <button
-        type="button"
-        onClick={() => void save()}
-        disabled={busy || !artifact.id}
-        className="inline-flex items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-800/60 px-2 py-1 text-[11px] text-zinc-200 transition-colors hover:border-zinc-600 hover:bg-zinc-700/60 disabled:cursor-not-allowed disabled:opacity-50"
-      >
-        <Download size={12} />
+      <RowAction icon={Download} onClick={() => void save()} disabled={busy || !artifact.id}>
         {tr('下载', 'Download')}
-      </button>
+      </RowAction>
       {err && <span className="text-[11px] text-danger">{err}</span>}
     </div>
   );
 }
 
 function ArtifactTable({ payload }: { payload: unknown }) {
-  let columns: string[] = [];
-  let rows: unknown[][] = [];
-  if (Array.isArray(payload)) {
-    columns = payload.length > 0 ? Object.keys(payload[0] as object) : [];
-    rows = payload.map((r) => columns.map((c) => (r as Record<string, unknown>)[c]));
-  } else if (typeof payload === 'object' && payload !== null) {
-    const p = payload as { columns?: unknown; rows?: unknown };
-    if (Array.isArray(p.columns) && Array.isArray(p.rows)) {
-      columns = p.columns.map(String);
-      rows = p.rows as unknown[][];
-    }
-  }
-  if (columns.length === 0) {
-    return <p className="text-[11px] text-zinc-500">表格数据为空。</p>;
-  }
-  return (
-    <div className="max-h-64 overflow-auto">
-      <table className="og-action-table w-full text-[11px]">
-        <thead>
-          <tr className="whitespace-nowrap">
-            {columns.map((c) => (
-              <th key={c} scope="col" className="px-2 py-1.5 text-left font-medium text-zinc-200">
-                {c}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-zinc-800/40">
-          {rows.slice(0, 100).map((r, i) => (
-            <tr key={i}>
-              {columns.map((c, j) => (
-                <td key={c} className="px-2 py-1 text-zinc-300">
-                  {r[j] === null || r[j] === undefined ? '—' : String(r[j])}
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {rows.length > 100 && (
-        <p className="px-2 py-1 text-[10px] text-zinc-500">
-          仅展示前 100 行，完整数据请下载。
-        </p>
-      )}
-    </div>
-  );
+  return <ArtifactDataTable payload={payload} className="max-h-64" />;
 }
 
 function ArtifactCard({ artifact }: { artifact: InterpreterArtifact }) {

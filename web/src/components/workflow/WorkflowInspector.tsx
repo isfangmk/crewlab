@@ -38,9 +38,10 @@ import {
   type WorkflowStatus,
   type WorkflowVariable,
 } from '@/api/workflows';
-import { Checkbox, Input, Select, Textarea } from '@/components/ui';
+import { Button, Checkbox, CodeBlock, ErrorBanner, Input, RowActionIcon, Select, Textarea } from '@/components/ui';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/DropdownMenu';
 import { RunInputRows } from '@/components/workflow/RunInputRows';
+import { RunStatusPill } from '@/components/workflow/RunStatusPill';
 import { cn } from '@/lib/cn';
 import { fullDateTime } from '@/lib/format';
 import { availableVariables, iconOf, kindTitle, nodeIssue, toneOf, VAR_PATTERN } from '@/lib/workflowMeta';
@@ -184,13 +185,13 @@ function NodePanel({
             onCommit={(next) => onNodeChange({ label: next })}
           />
           {canRun && (
-            <PanelIconButton
+            <RowActionIcon
+              icon={running ? Loader2 : Play}
               label={running ? tr('试跑中…', 'Running…') : tr('运行此步', 'Run this step')}
               onClick={onRunNode}
-              active={running}
-            >
-              {running ? <Loader2 size={14} className="animate-spin" aria-hidden /> : <Play size={14} aria-hidden />}
-            </PanelIconButton>
+              disabled={running}
+              className={cn(running && '[&>svg]:animate-spin')}
+            />
           )}
           <NodeMenu
             node={node}
@@ -199,9 +200,7 @@ function NodePanel({
             onDelete={onDeleteNode}
             onClose={onClose}
           />
-          <PanelIconButton label={tr('关闭面板', 'Close panel')} onClick={onClose}>
-            <X size={14} aria-hidden />
-          </PanelIconButton>
+          <RowActionIcon icon={X} label={tr('关闭面板', 'Close panel')} onClick={onClose} />
         </div>
 
         <div className="flex items-center gap-3 px-3.5 pb-1">
@@ -291,19 +290,15 @@ function ResultVarRow({
       <div className="flex items-center gap-2">
         <span className="shrink-0 text-[10px] font-medium uppercase tracking-wider text-text-faint">{tr('结果变量', 'Result variable')}</span>
         <span className="min-w-0 flex-1 truncate font-sans text-[11px] text-text">{token}</span>
-        <button
-          type="button"
-          aria-label={tr('复制结果变量', 'Copy result variable')}
-          title={tr('复制结果变量', 'Copy result variable')}
+        <RowActionIcon
+          icon={copied ? Check : Copy}
+          label={copied ? tr('已复制', 'Copied') : tr('复制结果变量', 'Copy result variable')}
           onClick={() => {
             void navigator.clipboard?.writeText(token);
             setCopied(true);
             window.setTimeout(() => setCopied(false), 1200);
           }}
-          className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-text-faint transition-colors hover:bg-zinc-500/10 hover:text-text"
-        >
-          {copied ? <Check size={11} aria-hidden /> : <Copy size={11} aria-hidden />}
-        </button>
+        />
       </div>
       <div className="mt-0.5 text-[10px] leading-4 text-text-faint">
         {tr(
@@ -887,7 +882,8 @@ function InlineText({
     onCommit(next);
   };
   return (
-    <input
+    <Input
+      size="sm"
       value={draft}
       aria-label={ariaLabel}
       placeholder={placeholder}
@@ -899,10 +895,7 @@ function InlineText({
         }
         if (event.key === 'Escape') setDraft(value);
       }}
-      className={cn(
-        'h-7 min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-1 text-text outline-none transition-colors placeholder:text-text-faint hover:border-border/60 focus:border-indigo-500 focus:bg-bg/60',
-        className,
-      )}
+      className={cn('min-w-0 flex-1 px-1', className)}
     />
   );
 }
@@ -920,34 +913,6 @@ function PanelTab({ active, onClick, children }: { active: boolean; onClick(): v
     >
       {children}
       {active && <span className="absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-indigo-500" aria-hidden />}
-    </button>
-  );
-}
-
-
-function PanelIconButton({
-  label,
-  onClick,
-  children,
-  active,
-}: {
-  label: string;
-  onClick(): void;
-  children: ReactNode;
-  active?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      aria-label={label}
-      title={label}
-      onClick={onClick}
-      className={cn(
-        'flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors',
-        active === true ? 'text-indigo-400' : 'text-text-faint hover:bg-zinc-500/10 hover:text-text',
-      )}
-    >
-      {children}
     </button>
   );
 }
@@ -970,10 +935,8 @@ function NodeMenu({
     <DropdownMenu>
       <DropdownMenuTrigger
         aria-label={tr('更多操作', 'More actions')}
-        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-text-faint transition-colors hover:bg-zinc-500/10 hover:text-text"
-      >
-        <MoreHorizontal size={14} aria-hidden />
-      </DropdownMenuTrigger>
+        render={<RowActionIcon icon={MoreHorizontal} label={tr('更多操作', 'More actions')} />}
+      />
       <DropdownMenuContent align="end" className="w-44">
         <DropdownMenuItem className="gap-2 text-[11.5px]" onClick={() => void navigator.clipboard?.writeText(node.id)}>
           <ClipboardCopy size={12} aria-hidden />
@@ -1051,24 +1014,22 @@ function KeyValueEditor({
             onChange={(event) => emit(rows.map((item, i) => (i === index ? { ...item, value: event.target.value } : item)))}
             className="h-7 min-w-0 flex-[1.4] font-sans text-[11px]"
           />
-          <button
-            type="button"
-            aria-label={tr('删除该行', 'Remove row')}
+          <RowActionIcon
+            icon={X}
+            label={tr('删除该行', 'Remove row')}
+            tone="danger"
             onClick={() => emit(rows.filter((_, i) => i !== index))}
-            className="flex h-7 w-6 shrink-0 items-center justify-center rounded text-text-faint transition-colors hover:bg-danger/10 hover:text-danger"
-          >
-            <X size={11} aria-hidden />
-          </button>
+          />
         </div>
       ))}
-      <button
-        type="button"
+      <Button
+        variant="subtle"
+        size="sm"
         onClick={() => setRows([...rows, { key: '', value: '' }])}
-        className="inline-flex items-center gap-1 rounded-md px-1 py-0.5 text-[10.5px] text-text-faint transition-colors hover:text-text"
       >
-        <Plus size={10} aria-hidden />
+        <Plus size={12} aria-hidden />
         {tr('添加一行', 'Add row')}
-      </button>
+      </Button>
     </div>
   );
 }
@@ -1111,24 +1072,18 @@ function StringListEditor({
             onChange={(event) => emit(drafts.map((item, i) => (i === index ? event.target.value : item)))}
             className={cn('h-7 min-w-0 flex-1 font-sans text-[11px]', draft !== '' && !VAR_PATTERN.test(draft) && 'border-danger/60')}
           />
-          <button
-            type="button"
-            aria-label={tr('删除分支', 'Remove branch')}
+          <RowActionIcon
+            icon={X}
+            label={tr('删除分支', 'Remove branch')}
+            tone="danger"
             onClick={() => emit(drafts.filter((_, i) => i !== index))}
-            className="flex h-7 w-6 shrink-0 items-center justify-center rounded text-text-faint transition-colors hover:bg-danger/10 hover:text-danger"
-          >
-            <X size={11} aria-hidden />
-          </button>
+          />
         </div>
       ))}
-      <button
-        type="button"
-        onClick={() => setDrafts([...drafts, ''])}
-        className="inline-flex items-center gap-1 rounded-md px-1 py-0.5 text-[10.5px] text-text-faint transition-colors hover:text-text"
-      >
-        <Plus size={10} aria-hidden />
+      <Button variant="subtle" size="sm" onClick={() => setDrafts([...drafts, ''])}>
+        <Plus size={12} aria-hidden />
         {addLabel}
-      </button>
+      </Button>
     </div>
   );
 }
@@ -1176,14 +1131,12 @@ function VariablesEditor({ variables, onChange }: { variables: WorkflowVariable[
                 aria-label={tr('变量类型', 'Variable type')}
                 className="h-7 w-[72px] text-[10.5px]"
               />
-              <button
-                type="button"
-                aria-label={tr('删除变量', 'Remove variable')}
+              <RowActionIcon
+                icon={X}
+                label={tr('删除变量', 'Remove variable')}
+                tone="danger"
                 onClick={() => onChange(variables.filter((_, i) => i !== index))}
-                className="flex h-7 w-6 shrink-0 items-center justify-center rounded text-text-faint transition-colors hover:bg-danger/10 hover:text-danger"
-              >
-                <X size={11} aria-hidden />
-              </button>
+              />
             </div>
             <Input
               value={variable.description}
@@ -1219,14 +1172,14 @@ function VariablesEditor({ variables, onChange }: { variables: WorkflowVariable[
         );
       })}
 
-      <button
-        type="button"
+      <Button
+        variant="subtle"
+        size="sm"
         onClick={() => onChange([...variables, { name: '', type: 'string', description: '', required: true, default: null }])}
-        className="inline-flex items-center gap-1 rounded-md px-1 py-0.5 text-[10.5px] text-text-faint transition-colors hover:text-text"
       >
-        <Plus size={10} aria-hidden />
+        <Plus size={12} aria-hidden />
         {tr('添加变量', 'Add variable')}
-      </button>
+      </Button>
     </div>
   );
 }
@@ -1351,27 +1304,18 @@ function LastRunBody({
               ? tr('最近一次运行', 'Most recent run')
               : tr('本次试跑', 'This test run')}
         </span>
-        <button
-          type="button"
+        <RowActionIcon
+          icon={RefreshCw}
+          label={tr('刷新运行结果', 'Refresh run result')}
           onClick={() => void load()}
           disabled={recent !== null}
-          aria-label={tr('刷新运行结果', 'Refresh run result')}
-          className={cn(
-            'flex h-6 w-6 items-center justify-center rounded-md text-text-faint transition-colors hover:bg-zinc-500/10 hover:text-text',
-            recent !== null && 'invisible',
-          )}
-        >
-          <RefreshCw size={11} className={cn(loading && 'animate-spin')} aria-hidden />
-        </button>
+          className={cn(recent !== null && 'invisible', loading && '[&>svg]:animate-spin')}
+        />
       </div>
 
       {loading && <div className="py-8 text-center text-[11px] text-text-faint">{tr('读取运行结果…', 'Loading run result…')}</div>}
 
-      {!loading && error !== null && (
-        <div role="alert" className="rounded-lg border border-danger/40 bg-danger/5 px-2.5 py-2 text-[11px] text-danger">
-          {error}
-        </div>
-      )}
+      {!loading && error !== null && <ErrorBanner>{error}</ErrorBanner>}
 
       {!loading && error === null && view === null && (
         <div className="rounded-lg border border-dashed border-border/70 px-3 py-6 text-center text-[11px] leading-5 text-text-faint">
@@ -1382,36 +1326,14 @@ function LastRunBody({
       {view !== null && (
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
-            <span
-              className={cn(
-                'inline-flex items-center gap-1 rounded-full px-1.5 leading-4',
-                view.status === 'succeeded'
-                  ? 'bg-ok/10 text-ok'
-                  : view.status === 'running'
-                    ? 'bg-info/10 text-info'
-                    : 'bg-danger/10 text-danger',
-              )}
-            >
-              {view.status === 'running' ? (
-                <Loader2 size={9} className="animate-spin" aria-hidden />
-              ) : view.status === 'succeeded' ? (
-                <Check size={9} aria-hidden />
-              ) : (
-                <X size={9} aria-hidden />
-              )}
-              {view.status === 'running'
-                ? tr('运行中', 'Running')
-                : view.status === 'succeeded'
-                  ? tr('成功', 'Succeeded')
-                  : tr('失败', 'Failed')}
-            </span>
+            <RunStatusPill status={view.status} />
             {view.status !== 'running' && <span className="tabular-nums text-text-faint">{view.durationMs} ms</span>}
             {view.attempt > 1 && <span className="text-text-faint">{tr(`第 ${view.attempt} 次尝试`, `attempt ${view.attempt}`)}</span>}
             {view.createdAt !== '' && <span className="ml-auto tabular-nums text-text-faint">{fullDateTime(view.createdAt)}</span>}
           </div>
 
           {view.error !== '' && (
-            <pre className="max-h-40 overflow-auto rounded-lg border border-danger/30 bg-danger/5 px-2.5 py-2 font-sans text-[10.5px] leading-4 text-danger">{view.error}</pre>
+            <CodeBlock maxHeightClassName="max-h-40" className="border-danger/30 bg-danger/5 text-[10.5px] leading-4 text-danger">{view.error}</CodeBlock>
           )}
 
           {/* 先输入、再输出，方便对照这一步吃了什么、吐出什么 */}
@@ -1422,7 +1344,7 @@ function LastRunBody({
           <RunInputRows input={view.input} />
 
           <div className="text-[10px] font-medium uppercase tracking-wider text-text-faint">{tr('输出', 'Output')}</div>
-          <pre className="max-h-[28vh] overflow-auto rounded-lg border border-border/60 bg-bg/60 px-2.5 py-2 font-sans text-[10.5px] leading-4 text-text">
+          <CodeBlock maxHeightClassName="max-h-[28vh]" className="border-border/60 bg-bg/60 px-2.5 py-2 text-[10.5px] leading-4 text-text">
             {view.status === 'running'
               ? tr('这一步还在执行，输出跑完即到…', 'Still running; output arrives when this step finishes…')
               : view.output === null
@@ -1430,7 +1352,7 @@ function LastRunBody({
                 : typeof view.output === 'string'
                   ? view.output
                   : JSON.stringify(view.output, null, 2)}
-          </pre>
+          </CodeBlock>
           {fromLive && view.status !== 'running' && (
             <div className="text-[10px] leading-4 text-text-faint">
               {tr('本次运行的实时结果；运行记录里可查看完整详情。', 'Live result of this run; full details are in the run record.')}
@@ -1466,9 +1388,7 @@ function WorkflowPanel({ meta, definition, onMetaChange, onClose }: Props) {
             {tr('运行输入在开始节点上配置', 'Run inputs are configured on the start node')}
           </div>
         </div>
-        <PanelIconButton label={tr('关闭面板', 'Close panel')} onClick={onClose}>
-          <X size={14} aria-hidden />
-        </PanelIconButton>
+        <RowActionIcon icon={X} label={tr('关闭面板', 'Close panel')} onClick={onClose} />
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-3.5 py-3">

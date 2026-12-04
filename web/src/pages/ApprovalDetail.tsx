@@ -11,9 +11,11 @@ import {
   DetailStatGrid,
   EmptyStateCard,
   ErrorBanner,
+  LoadingState,
   PageHeader,
   RowAction,
   StatusPill,
+  WarningBanner,
 } from '@/components/ui';
 import { RejectApprovalDialog } from '@/components/RejectApprovalDialog';
 import { useI18n } from '@/i18n/locale';
@@ -165,7 +167,7 @@ export default function ApprovalDetailPage() {
             <>
               {error && <ErrorBanner>{error}</ErrorBanner>}
               {loading ? (
-                <p className="text-[12px] text-zinc-500">{tr('加载中…', 'Loading…')}</p>
+                <LoadingState inline />
               ) : item ? (
                 <>
                   <header className="min-w-0 space-y-1">
@@ -204,9 +206,9 @@ export default function ApprovalDetailPage() {
                   ) : null}
 
                   {item.status === 'approved' ? (
-                    <p className="rounded-lg border border-warn/30 bg-warn/10 px-3 py-2 text-[11.5px] leading-5 text-warn">
+                    <WarningBanner>
                       {tr('批准不代表执行完成；结果未确认前请勿重新发起相同操作。', 'Approval does not mean completion. Do not repeat the operation while its result is unconfirmed.')}
-                    </p>
+                    </WarningBanner>
                   ) : null}
                 </>
               ) : (

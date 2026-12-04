@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Brain, Loader2, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { flash, Button, Checkbox, EmptyStateCard, ErrorBanner, FilterBar, Label, PageHeader, RowAction, RowActionIcon, SearchInput, Select, SortableHead, Switch, TableCard, TableHead, TablePager, Textarea, tableLayout, COL } from '@/components/ui';
+import { flash, Button, Checkbox, EmptyStateCard, ErrorBanner, FilterBar, Label, LoadingState, PageHeader, RowAction, RowActionIcon, SearchInput, Select, SortableHead, Switch, TableCard, TableHead, TablePager, Textarea, tableLayout, COL } from '@/components/ui';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Modal } from '@/components/Modal';
 import { errorText } from '@/lib/errors';
@@ -245,11 +245,10 @@ export default function MemoryPage() {
         </span>
         {canMutate && selected.size > 0 && (
           <Button
-            variant="outline"
+            variant="danger"
             size="sm"
             disabled={batchDeleting}
             onClick={() => setBatchConfirm(true)}
-            className="border-danger/30 text-danger"
           >
             <Trash2 size={12} />
             {tr(`删除选中 (${selected.size})`, `Delete selected (${selected.size})`)}
@@ -262,10 +261,7 @@ export default function MemoryPage() {
           <ErrorBanner className="mb-3">{err}</ErrorBanner>
         )}
         {loading && items === null ? (
-          <div className="flex flex-1 items-center justify-center text-[11px] text-zinc-500">
-            <Loader2 size={12} className="mr-2 animate-spin" />
-            {tr('加载中…', 'Loading…')}
-          </div>
+          <LoadingState className="flex-1" />
         ) : err !== null && rows.length === 0 ? null : total === 0 ? (
           <EmptyStateCard
             icon={Brain}
@@ -317,14 +313,14 @@ export default function MemoryPage() {
               />
             }
           >
-            <table {...tableLayout(72)}>
+            <table {...tableLayout(62)}>
               <colgroup>
-                <col style={{ width: '4%' }} />
-                <col style={{ width: '40%' }} />
-                <col style={{ width: '12%' }} />
-                <col style={{ width: '18%' }} />
-                <col style={{ width: '16%' }} />
-                <col style={{ width: '10%' }} />
+                <col className={COL.select} />
+                <col className={COL.main} />
+                <col className={COL.id} />
+                <col className={COL.detail} />
+                <col className={COL.time} />
+                <col className={COL.actionsIconWide} />
               </colgroup>
               <TableHead>
                 <tr className="whitespace-nowrap">

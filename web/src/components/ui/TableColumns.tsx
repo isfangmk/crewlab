@@ -28,6 +28,10 @@ export const COL = {
   actions: 'w-[13rem]',
   /** 操作列：一到两个短文字按钮（运行 / 再次运行）。 */
   actionsNarrow: 'w-[8rem]',
+  /** 操作列：一个文字按钮搭配三个图标按钮。 */
+  actionsMixed: 'w-[17rem]',
+  /** 操作列：四个短文字按钮。 */
+  actionsWide: 'w-[27rem]',
   /** 操作列：纯图标按钮。 */
   actionsIcon: 'w-[5.5rem]',
   /** 操作列：三到四个纯图标按钮。 */

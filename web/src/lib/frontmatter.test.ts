@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { splitFrontmatter, stripFrontmatter } from './frontmatter';
+import { splitFrontmatter } from './frontmatter';
 
 describe('splitFrontmatter', () => {
   it('parses scalar and inline-array values, body excludes the block', () => {
@@ -39,15 +39,5 @@ describe('splitFrontmatter', () => {
 
   it('returns null for a leading thematic break with no key: value content', () => {
     expect(splitFrontmatter('---\n\n---\nbody')).toBeNull();
-  });
-});
-
-describe('stripFrontmatter', () => {
-  it('returns the body when frontmatter exists', () => {
-    expect(stripFrontmatter('---\na: 1\n---\nbody')).toBe('body');
-  });
-
-  it('returns input unchanged when there is none', () => {
-    expect(stripFrontmatter('plain **md**')).toBe('plain **md**');
   });
 });

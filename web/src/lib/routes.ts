@@ -1,8 +1,8 @@
 // 命令面板（⌘P）路由目录：分组与侧栏 IA 一致，只收录已上线路由。
-// 侧栏里的规划中占位（Playground、IM 渠道等）不进命令面板。
+// 侧栏里的规划中占位（IM 渠道等）不进命令面板。
 import { tr as trInline } from '@/i18n/locale';
 
-export type AppRouteGroup = '主页' | '对话' | '助理' | '能力' | '知识库' | '工作流' | '治理' | '设置';
+type AppRouteGroup = '主页' | '对话' | '助理' | '能力' | '知识库' | '工作流' | '治理' | '设置';
 
 export type AppRoute = {
   path: string;

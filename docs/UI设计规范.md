@@ -80,6 +80,8 @@ TablePager            分页（客户端分页时才需要）
 | `COL.detail` | `12rem` | 路径、URL、动作名 |
 | `COL.actions` | `13rem` | 带文字的行内操作 |
 | `COL.actionsNarrow` | `8rem` | 一到两个短文字操作 |
+| `COL.actionsMixed` | `17rem` | 一个文字操作搭配三个图标操作 |
+| `COL.actionsWide` | `27rem` | 四个短文字操作 |
 | `COL.actionsIcon` | `5.5rem` | 一到两个纯图标操作 |
 | `COL.actionsIconWide` | `9.5rem` | 三到四个纯图标操作 |
 | `COL.index` | `3rem` | 序号列 |
@@ -321,6 +323,7 @@ MCP 服务保持整行卡片与内联展开，不套用助理的网格卡；重�
 | --- | --- | --- |
 | `RowAction` | `h-7`、`px-2`、`gap-1`、`text-[11px]`、图标 12px、`outline` 表面 | 带文案的动作：批准 / 拒绝 / 运行 / 设为默认 |
 | `RowActionIcon` | `h-7 w-7`、图标 13px、无边框 `subtle`、hover 底色 | 纯图标动作：编辑 / 删除 / 置顶 / 归档 / 导出 / 复制 |
+| `Button size="iconSm"` | `h-7 w-7 p-0`、共享 `subtle` / `outline` 表面 | 弹窗关闭、分页等紧凑图标按钮；不再用 `size="sm"` 加 `p-*` 自造尺寸 |
 
 - 语义色由 `tone` 控制：`neutral`（默认）、`positive`（`text-ok`）、`danger`（红色文字 + hover 红色底）。
 - 危险动作只改颜色，不改尺寸与表面。

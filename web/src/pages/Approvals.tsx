@@ -8,13 +8,13 @@ import {
   CodeBlock,
   COL,
   DetailSection,
+  LoadingState,
   EmptyStateCard,
   ErrorBanner,
   FilterBar,
   FilterChip,
   FilterPill,
   CustomTimeRange,
-  Input,
   MetricCard,
   PageHeader,
   RowAction,
@@ -486,7 +486,6 @@ export default function ApprovalsPage() {
                 { value: 'custom', label: tr('自定义范围', 'Custom range') },
               ]}
               variant="ghost"
-              className="h-7 min-w-0 border-0 bg-transparent px-0 text-[12px] shadow-none"
             />
           </FilterPill>
           <div className="ml-auto flex items-center gap-2">
@@ -555,9 +554,7 @@ export default function ApprovalsPage() {
             </ErrorBanner>
           )}
           {loading ? (
-            <div className="flex h-40 items-center justify-center text-[11px] text-zinc-500">
-              {tr('加载中…', 'Loading…')}
-            </div>
+            <LoadingState />
           ) : customIncomplete ? (
             <EmptyStateCard
               icon={Clock}

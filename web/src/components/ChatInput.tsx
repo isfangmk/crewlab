@@ -1,5 +1,5 @@
 import { autoUpdate, flip, offset, shift, size, useFloating } from '@floating-ui/react';
-import { Button, Label, Textarea } from '@/components/ui';
+import { Button, ErrorBanner, Label, Textarea } from '@/components/ui';
 import {
   AgentDropdown,
   ModelDropdown,
@@ -499,7 +499,7 @@ export function ChatInput({
             ))}
           </div>
         )}
-        {attachmentError && <p role="alert" className="px-4 pt-2 text-xs text-danger">{attachmentError}</p>}
+        {attachmentError && <ErrorBanner className="mx-4 mt-2">{attachmentError}</ErrorBanner>}
         <Label htmlFor="chat-input" className="sr-only">
           {tr('消息输入框', 'Message input')}
         </Label>

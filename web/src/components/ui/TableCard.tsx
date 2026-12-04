@@ -73,7 +73,8 @@ export function TablePager({
           value={String(pageSize)}
           onValueChange={(v) => onPageSizeChange(Number.parseInt(v, 10))}
           options={pageSizeOptions.map((n) => ({ value: String(n), label: tr(`${n} 条/页`, `${n} / page`) }))}
-          className="h-7 w-[7.5rem] text-[11px]"
+          size="sm"
+          className="w-[7.5rem]"
         />
       ) : null}
       <span className="text-[11px] tabular-nums text-zinc-500">
@@ -82,12 +83,11 @@ export function TablePager({
       <div className="ml-auto flex items-center gap-1.5">
         <Button
           variant="outline"
-          size="sm"
+          size="iconSm"
           type="button"
           aria-label={tr('上一页', 'Previous page')}
           disabled={loading || currentPage === 0}
           onClick={() => onPageChange(Math.max(0, currentPage - 1))}
-          className="h-7 w-7 p-0"
         >
           <ChevronLeft size={13} aria-hidden />
         </Button>
@@ -96,12 +96,11 @@ export function TablePager({
         </span>
         <Button
           variant="outline"
-          size="sm"
+          size="iconSm"
           type="button"
           aria-label={tr('下一页', 'Next page')}
           disabled={loading || currentPage + 1 >= pageCount}
           onClick={() => onPageChange(currentPage + 1)}
-          className="h-7 w-7 p-0"
         >
           <ChevronRight size={13} aria-hidden />
         </Button>

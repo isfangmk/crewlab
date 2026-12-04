@@ -31,7 +31,6 @@ import {
   Check,
   ChevronRight,
   Copy,
-  FlaskConical,
   ListChecks,
   MessageSquarePlus,
   Pencil,
@@ -45,7 +44,7 @@ import { mcpToolWireName } from '@/lib/mcpWire';
 import { Modal } from '@/components/Modal';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Button, Card, Chip, CodeBlock, DetailSection, EmptyStateCard,
-  ErrorBanner, FilterBar, Input, Label, PageHeader, RowAction, RowActionIcon, SearchInput, Textarea,
+  ErrorBanner, Field, FieldGroup, FilterBar, Input, LoadingState, PageHeader, RowAction, RowActionIcon, SearchInput, Textarea, WarningBanner,
   Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui';
 import {
   createUserAgent,
@@ -68,7 +67,6 @@ import { useModelSelection } from '@/store/modelSelection';
 import { CapabilityBinding } from '@/components/CapabilityBinding';
 import { KnowledgeScopePicker, scopeSelectionFromWire, scopeSelectionIsIncomplete, scopeSelectionToWire, type ScopeSelection } from '@/components/KnowledgeScopePicker';
 import { PersonaFields, OUTPUT_FORMAT_LABELS } from '@/components/PersonaFields';
-import { AgentPlaygroundPanel } from '@/components/AgentPlaygroundPanel';
 import type { CapabilityCatalog } from '@/lib/capabilityPreview';
 import type { ScopePreview } from '@/api/knowledge';
 import type { OutputFormat } from '@/api/agents';
@@ -221,7 +219,7 @@ export default function AgentsPage() {
           </ErrorBanner>
         )}
         {loading ? (
-          <div className="flex h-40 items-center justify-center text-[11px] text-zinc-500">{tr('加载中…', 'Loading…')}</div>
+          <LoadingState />
         ) : err && items.length === 0 ? null : filtered.length === 0 ? (
           <AgentsEmpty canCreate={canMutate} hasItems={!!query.trim()} onClear={() => setQuery('')} onCreate={() => setEditing({ mode: 'create' })} />
         ) : (
@@ -651,10 +649,9 @@ function AgentDetailModal({
 
         {agent.critical_reminder && (
           <DetailSection title={tr('关键提醒', 'Critical reminder')}>
-            {/* 提醒条走 warn 语义色，深浅主题自动切换 */}
-            <p className="whitespace-pre-wrap rounded-lg border border-warn/30 bg-warn/10 p-3 text-[12px] leading-relaxed text-warn">
+            <WarningBanner className="whitespace-pre-wrap p-3 text-[12px] leading-relaxed">
               {agent.critical_reminder}
-            </p>
+            </WarningBanner>
           </DetailSection>
         )}
 
@@ -870,8 +867,6 @@ function AgentEditor({
   const [err, setErr] = useState<string | null>(null);
   // 配置项按用途分区，避免单页纵向滚动过长；切换分区不丢草稿。
   const [section, setSection] = useState<EditorSection>('basic');
-  // 试跑面板用当前草稿，不需先保存
-  const [showPlayground, setShowPlayground] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -1027,7 +1022,7 @@ function AgentEditor({
     </>
   );
 
-  // 把当前草稿组装成 UserAgentInput；提交与试跑共用，避免两处字段漂移
+  // 把当前草稿组装成 UserAgentInput
   const buildDraft = (): UserAgentInput => ({
     name: mode === 'create' ? name.trim() : existing?.name ?? name.trim(),
     display_name: displayName.trim(),
@@ -1101,7 +1096,6 @@ function AgentEditor({
           <Button variant="outline" size="sm"
             type="button"
             onClick={onClose}
-            className="px-3 py-1.5"
           >
             {tr('取消', 'Cancel')}
           </Button>
@@ -1113,7 +1107,6 @@ function AgentEditor({
                   size="sm"
                   type="button"
                   onClick={() => setSection(EDITOR_SECTIONS[sectionIndex - 1].key)}
-                  className="px-3 py-1.5"
                 >
                   {tr('上一步', 'Back')}
                 </Button>
@@ -1125,7 +1118,7 @@ function AgentEditor({
                   type="button"
                   onClick={() => void submit()}
                   disabled={saveDisabled}
-                  className="px-3 py-1.5 font-medium text-accent-fg"
+                  className="font-medium text-accent-fg"
                 >
                   {submitting ? tr('创建中…', 'Creating…') : tr('创建', 'Create')}
                 </Button>
@@ -1136,32 +1129,21 @@ function AgentEditor({
                   type="button"
                   onClick={() => setSection(EDITOR_SECTIONS[sectionIndex + 1].key)}
                   disabled={submitting || sectionIncomplete[section]}
-                  className="px-3 py-1.5 font-medium text-accent-fg"
+                  className="font-medium text-accent-fg"
                 >
                   {tr('下一步', 'Next')}
                 </Button>
               )}
             </>
           ) : (
-            <>
-              <Button variant="outline" size="sm"
-                type="button"
-                onClick={() => setShowPlayground(true)}
-                title={tr('用当前草稿试跑', 'Try this draft')}
-                className="px-3 py-1.5"
-              >
-                <FlaskConical size={13} aria-hidden />
-                {tr('试跑', 'Try it')}
-              </Button>
-              <Button variant="primary" size="sm"
-                type="button"
-                onClick={() => void submit()}
-                disabled={saveDisabled}
-                className="px-3 py-1.5 font-medium text-accent-fg"
-              >
-                {submitting ? tr('保存中…', 'Saving…') : tr('保存', 'Save')}
-              </Button>
-            </>
+            <Button variant="primary" size="sm"
+              type="button"
+              onClick={() => void submit()}
+              disabled={saveDisabled}
+              className="font-medium text-accent-fg"
+            >
+              {submitting ? tr('保存中…', 'Saving…') : tr('保存', 'Save')}
+            </Button>
           )}
         </>
       }
@@ -1420,61 +1402,12 @@ function AgentEditor({
         </Tabs>
       </div>
     </Modal>
-
-    {showPlayground && (
-      <div className="fixed inset-y-0 right-0 z-[70] w-[24rem] max-w-full p-3">
-        <AgentPlaygroundPanel agent={buildDraft()} onClose={() => setShowPlayground(false)} />
-      </div>
-    )}
-
     </>
   );
 }
 
 // 与后端 mcp_tool_wire_name 对齐：server 段保留原始名，tool 段规范化。
 // 规则集中在 lib/mcpWire，技能编辑与能力绑定复用同一份实现。
-
-function Field({
-  label,
-  required,
-  children,
-}: {
-  label: string;
-  required?: boolean;
-  children: React.ReactNode;
-}) {
-  return (
-    <Label className="block">
-      <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-zinc-400">
-        {label}
-        {required && <span className="ml-0.5 text-danger">*</span>}
-      </div>
-      {children}
-    </Label>
-  );
-}
-
-// 复合字段（多个控件）不能用 <label> 包裹：<label> 会把整段文字算成内部第一个
-// 控件的可访问名，按钮就查不到了。这里只给分组标题。
-function FieldGroup({
-  label,
-  required,
-  children,
-}: {
-  label: string;
-  required?: boolean;
-  children: React.ReactNode;
-}) {
-  return (
-    <div>
-      <div className="mb-2 text-[11px] font-medium uppercase tracking-wide text-zinc-400">
-        {label}
-        {required && <span className="ml-0.5 text-danger">*</span>}
-      </div>
-      {children}
-    </div>
-  );
-}
 
 function DeleteAgentDialog({
   agent,

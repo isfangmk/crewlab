@@ -20,7 +20,7 @@ import {
   type PathRow,
   type SearchHit,
 } from '@/api/knowledge';
-import { Button, Checkbox, Chip, Input, Label, Radio, SearchInput } from '@/components/ui';
+import { Checkbox, Chip, Input, Label, Radio, RowAction, RowActionIcon, SearchInput } from '@/components/ui';
 import { useI18n } from '@/i18n/locale';
 
 export type ScopeMode = 'all' | 'custom';
@@ -30,8 +30,6 @@ export type ScopeSelection = {
   paths: string[];
   doc_ids: string[];
 };
-
-export const EMPTY_SCOPE_SELECTION: ScopeSelection = { mode: 'all', paths: [], doc_ids: [] };
 
 /** 把 UI 选择转成后端 `knowledge_scope`；全部知识库 = 空范围。 */
 export function scopeSelectionToWire(sel: ScopeSelection): { paths: string[]; doc_ids: string[] } {
@@ -656,16 +654,13 @@ export function KnowledgeScopePicker({
                   )}
                 </div>
               </div>
-              <Button
-                variant="ghost"
-                size="sm"
-                type="button"
+              <RowAction
+                icon={X}
                 disabled={value.paths.length === 0 && selectedDocs.length === 0}
                 onClick={() => onChange({ ...value, paths: [], doc_ids: [] })}
-                className="px-1.5 py-0.5 text-[9.5px] text-zinc-500"
               >
                 {tr('清空', 'Clear')}
-              </Button>
+              </RowAction>
             </div>
 
             <div className="flex flex-wrap gap-1">
@@ -682,14 +677,11 @@ export function KnowledgeScopePicker({
                     >
                       <Folder size={10} className="shrink-0 text-zinc-500" aria-hidden />
                       <span className="truncate" title={localizedPath(path)}>{localizedPath(path)}</span>
-                      <button
-                        type="button"
-                        aria-label={tr(`移除范围目录 ${localizedPath(path)}`, `Remove scope folder ${localizedPath(path)}`)}
+                      <RowActionIcon
+                        icon={X}
+                        label={tr(`移除范围目录 ${localizedPath(path)}`, `Remove scope folder ${localizedPath(path)}`)}
                         onClick={() => onChange({ ...value, paths: value.paths.filter((p) => p !== path) })}
-                        className="rounded p-0.5 text-zinc-500 hover:bg-zinc-800/60 hover:text-zinc-200"
-                      >
-                        <X size={9} />
-                      </button>
+                      />
                     </span>
                   ))}
                   {selectedDocs.map((doc) => (
@@ -699,14 +691,11 @@ export function KnowledgeScopePicker({
                     >
                       <FileText size={10} className="shrink-0 text-zinc-500" aria-hidden />
                       <span className="truncate" title={doc.title}>{doc.title}</span>
-                      <button
-                        type="button"
-                        aria-label={tr(`移除范围文档 ${doc.title}`, `Remove scope document ${doc.title}`)}
+                      <RowActionIcon
+                        icon={X}
+                        label={tr(`移除范围文档 ${doc.title}`, `Remove scope document ${doc.title}`)}
                         onClick={() => toggleDoc(doc.id)}
-                        className="rounded p-0.5 text-zinc-500 hover:bg-zinc-800/60 hover:text-zinc-200"
-                      >
-                        <X size={9} />
-                      </button>
+                      />
                     </span>
                   ))}
                 </>
@@ -783,16 +772,13 @@ export function KnowledgeScopePicker({
                   placeholder={tr('输入检索词', 'Enter a query')}
                   className="h-7 w-full text-[10px]"
                 />
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="shrink-0 px-2 py-1 text-[10px]"
+                <RowAction
+                  icon={Search}
                   onClick={() => void runTrial()}
                   disabled={trialBusy || trialQuery.trim() === ''}
                 >
-                  <Search size={11} /> {trialBusy ? tr('检索中…', 'Searching…') : tr('试跑', 'Search')}
-                </Button>
+                  {trialBusy ? tr('检索中…', 'Searching…') : tr('试跑', 'Search')}
+                </RowAction>
               </div>
               {trialError !== null && <div className="mt-1 text-[10px] text-danger">{trialError}</div>}
               {trialHits !== null && (

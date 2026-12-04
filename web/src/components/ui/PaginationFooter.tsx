@@ -49,24 +49,22 @@ export function PaginationFooter({
       aria-label={tr('分页', 'Pagination')}
       className={cn(
         // 默认贴合列表容器内底边，不单独铺底色，避免与表格「上下两截」
-        'flex shrink-0 items-center justify-end gap-2 border-t border-border px-3 py-2 text-xs text-text-muted',
+        'flex shrink-0 items-center justify-end gap-2 border-t border-border px-3 py-2 text-[11px] tabular-nums text-zinc-500',
         className,
       )}
     >
-      <span className="mr-auto text-text-faint">{rangeLabel}</span>
-      <Button variant="outline" size="sm"
+      <span className="mr-auto text-zinc-500">{rangeLabel}</span>
+      <Button variant="outline" size="sm" className="text-[11px] tabular-nums text-zinc-500"
         type="button"
         disabled={loading || !canPrev}
         onClick={() => onPageChange(Math.max(0, currentPage - 1))}
-        className="inline-flex items-center gap-1 px-2.5 py-1"
       >
         <ChevronLeft size={13} /> {tr('上一页', 'Prev')}
       </Button>
-      <Button variant="outline" size="sm"
+      <Button variant="outline" size="sm" className="text-[11px] tabular-nums text-zinc-500"
         type="button"
         disabled={loading || !canNext}
         onClick={() => onPageChange(currentPage + 1)}
-        className="inline-flex items-center gap-1 px-2.5 py-1"
       >
         {tr('下一页', 'Next')} <ChevronRight size={13} />
       </Button>

@@ -44,6 +44,7 @@ import { AgentBadge } from '@/components/AgentBadge';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import {
   Button,
+  Card,
   ChoiceChip,
   COL,
   EmptyStateCard,
@@ -52,7 +53,7 @@ import {
   FilterChip,
   FilterPill,
   CustomTimeRange,
-  Input,
+  LoadingState,
   PageHeader,
   RowAction,
   RowActionIcon,
@@ -302,7 +303,7 @@ export default function SessionsPage() {
         setRefreshing(false);
       }
     }
-  }, [query, includeArchived, agentId, modelFilter, timePreset, customFrom, customTo, customIncomplete, page, pageSize, sorting, reqSeq, tr]);
+  }, [query, includeArchived, agentId, modelFilter, timePreset, customFrom, customTo, page, pageSize, sorting, reqSeq, tr]);
 
   useDebouncedEffect(() => void load(), [load]);
 
@@ -838,7 +839,6 @@ export default function SessionsPage() {
                 type="button"
                 disabled={batchBusy}
                 onClick={() => setBatchConfirmOpen(true)}
-                className="inline-flex items-center gap-1.5"
               >
                 <Trash2 size={13} />
                 {tr(`删除所选 (${selectedIds.length})`, `Delete selected (${selectedIds.length})`)}
@@ -849,7 +849,6 @@ export default function SessionsPage() {
               size="sm"
               type="button"
               onClick={() => navigate('/')}
-              className="inline-flex items-center gap-1.5"
             >
               <SquarePen size={13} />
               {tr('新建会话', 'New chat')}
@@ -930,7 +929,6 @@ export default function SessionsPage() {
             }}
             options={agentOptions}
             variant="ghost"
-            className="h-7 min-w-0 border-0 bg-transparent px-0 text-[12px] shadow-none"
           />
         </FilterPill>
         <FilterPill
@@ -951,7 +949,6 @@ export default function SessionsPage() {
             }}
             options={modelSelectOptions}
             variant="ghost"
-            className="h-7 min-w-0 border-0 bg-transparent px-0 text-[12px] shadow-none"
           />
         </FilterPill>
         <FilterPill
@@ -980,7 +977,6 @@ export default function SessionsPage() {
               { value: 'custom', label: tr('自定义范围', 'Custom range') },
             ]}
             variant="ghost"
-            className="h-7 min-w-0 border-0 bg-transparent px-0 text-[12px] shadow-none"
           />
         </FilterPill>
         <ChoiceChip
@@ -1003,8 +999,8 @@ export default function SessionsPage() {
           </ErrorBanner>
         )}
         {messageHits.length > 0 && (
-          <div className="mb-3 shrink-0 rounded-lg border border-zinc-800 bg-zinc-900/40 px-3 py-2">
-            <div className="mb-1.5 text-[11px] font-medium text-zinc-400">
+          <Card compact className="mb-3 shrink-0 gap-1.5">
+            <div className="text-[11px] font-medium text-zinc-400">
               {tr('消息正文命中', 'Message matches')}
             </div>
             <div className="flex flex-col gap-1">
@@ -1023,7 +1019,7 @@ export default function SessionsPage() {
                 </button>
               ))}
             </div>
-          </div>
+          </Card>
         )}
         <div className="flex min-h-0 flex-1 flex-col">
           {customIncomplete ? (
@@ -1032,9 +1028,7 @@ export default function SessionsPage() {
               title={tr('填写完整的提交时间范围后加载', 'Fill in the full created time range to load')}
             />
           ) : loading ? (
-            <div className="flex h-40 items-center justify-center text-[11px] text-zinc-500">
-              {tr('加载中…', 'Loading…')}
-            </div>
+            <LoadingState />
           ) : err !== null && items.length === 0 ? null : items.length === 0 ? (
             <EmptyStateCard
               icon={MessageSquare}

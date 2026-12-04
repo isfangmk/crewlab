@@ -51,7 +51,7 @@ PERF_REPORT=perf/report_before_u10.json \
 - **纳入读**：所有 GET（除 SSE/流式/外部网络端点）。
 - **纳入写**：operationId 在白名单内、可用 `__perf__` tag 隔离的会话/队列/记忆 CRUD。
 - **排除**：SSE 长连接（`/events`、`/messages/stream`、`/approve/stream`）、真调
-  LLM 或外部网络（playground、tools/sandbox run、skill install、reindex、触发器）、
+  LLM 或外部网络（tools/sandbox run、skill install、reindex、触发器）、
   登录等——其"响应时间"不代表接口性能，且会烧钱/造不可清理数据。
 - 带资源 id 的端点（如 `/secrets/{secret_id}/usage`）用占位 id，走完整
   路由→鉴权→校验→404，计时只到校验层；报告 failures 会体现，属预期。

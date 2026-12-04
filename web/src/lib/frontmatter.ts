@@ -55,8 +55,3 @@ export function splitFrontmatter(md: string): ParsedFrontmatter | null {
   if (meta.length === 0) return null;
   return { meta, body: md.slice(m[0].length) };
 }
-
-/** 仅取正文（搜索预览等场景用），无 frontmatter 时原样返回 */
-export function stripFrontmatter(md: string): string {
-  return splitFrontmatter(md)?.body ?? md;
-}

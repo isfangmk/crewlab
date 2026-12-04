@@ -8,7 +8,7 @@
 import { useState } from 'react';
 import { ListOrdered, X as XIcon, Zap, Pencil, Check, RotateCcw } from 'lucide-react';
 import { cn } from '@/lib/cn';
-import { RowActionIcon } from '@/components/ui';
+import { Input, RowActionIcon } from '@/components/ui';
 import { useI18n } from '@/i18n/locale';
 import type { QueueItem } from '@/api/chat';
 
@@ -95,7 +95,8 @@ export function MessageQueue({ items, onRemove, onInterject, onUpdate, busyId, c
               </span>
               {isEditing ? (
                 <>
-                  <input
+                  <Input
+                    size="sm"
                     autoFocus
                     value={draft}
                     onChange={(e) => setDraft(e.target.value)}
@@ -105,7 +106,7 @@ export function MessageQueue({ items, onRemove, onInterject, onUpdate, busyId, c
                       if (e.key === 'Escape') { e.preventDefault(); cancelEdit(); }
                     }}
                     aria-label={tr(`修改排队消息 ${index + 1}`, `Edit queued message ${index + 1}`)}
-                    className="min-w-0 flex-1 rounded-md border border-zinc-700 bg-zinc-950 px-2 py-0.5 text-[11px] text-zinc-100 outline-none focus:border-accent"
+                    className="min-w-0 flex-1"
                   />
                   <RowActionIcon
                     icon={Check}
@@ -113,7 +114,6 @@ export function MessageQueue({ items, onRemove, onInterject, onUpdate, busyId, c
                     label={tr('保存修改', 'Save edit')}
                     disabled={rowBusy || !draft.trim()}
                     onClick={() => saveEdit(item.item_id)}
-                    className="h-6 w-6"
                   />
                   <RowActionIcon
                     icon={RotateCcw}
@@ -121,7 +121,6 @@ export function MessageQueue({ items, onRemove, onInterject, onUpdate, busyId, c
                     label={tr('取消修改', 'Cancel edit')}
                     disabled={rowBusy}
                     onClick={cancelEdit}
-                    className="h-6 w-6"
                   />
                 </>
               ) : (
@@ -139,7 +138,6 @@ export function MessageQueue({ items, onRemove, onInterject, onUpdate, busyId, c
                       label={tr(`插话并优先执行 ${index + 1}`, `Interject and run first ${index + 1}`)}
                       disabled={rowBusy || !canInterject}
                       onClick={() => onInterject(item.item_id)}
-                      className="h-6 w-6"
                     />
                     <RowActionIcon
                       icon={Pencil}
@@ -147,7 +145,6 @@ export function MessageQueue({ items, onRemove, onInterject, onUpdate, busyId, c
                       label={tr(`修改排队消息 ${index + 1}`, `Edit queued message ${index + 1}`)}
                       disabled={rowBusy}
                       onClick={() => startEdit(item)}
-                      className="h-6 w-6"
                     />
                     <RowActionIcon
                       icon={XIcon}
@@ -155,7 +152,6 @@ export function MessageQueue({ items, onRemove, onInterject, onUpdate, busyId, c
                       label={tr(`移除排队消息 ${index + 1}`, `Remove queued message ${index + 1}`)}
                       disabled={rowBusy}
                       onClick={() => onRemove(item.item_id)}
-                      className="h-6 w-6"
                     />
                   </div>
                 </>

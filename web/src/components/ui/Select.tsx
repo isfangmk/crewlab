@@ -26,6 +26,7 @@ type Props = {
   onOpenChange?(open: boolean): void;
   className?: string;
   variant?: 'default' | 'ghost';
+  size?: 'sm' | 'md';
 };
 
 // Existing forms can keep their dynamic <option> children while using the same
@@ -44,9 +45,15 @@ function collectOptions(children: ReactNode): Option[] {
   });
 }
 
-export function Select({ value: rawValue, onValueChange, options: suppliedOptions, children, label, disabled, searchable, className, variant = 'default', id, name, required, 'aria-label': ariaLabel, 'aria-labelledby': labelledBy, open, onOpenChange }: Props) {
+const SIZE_CLASS = {
+  sm: 'h-7 text-[11px]',
+  md: 'h-9 text-xs',
+} as const;
+
+export function Select({ value: rawValue, onValueChange, options: suppliedOptions, children, label, disabled, searchable, className, variant = 'default', size = 'md', id, name, required, 'aria-label': ariaLabel, 'aria-labelledby': labelledBy, open, onOpenChange }: Props) {
   const value = String(rawValue);
   const options = suppliedOptions ?? collectOptions(children);
+  const triggerClassName = cn('og-select-trigger', SIZE_CLASS[size], className);
   const accessibleLabel = label ?? ariaLabel;
   const { tr } = useI18n();
   const selected = options.find((option) => option.value === value);
@@ -65,7 +72,7 @@ export function Select({ value: rawValue, onValueChange, options: suppliedOption
         disabled={disabled}
         autoHighlight
       >
-        <Combobox.Trigger aria-label={accessibleLabel} aria-labelledby={labelledBy} data-variant={variant} className={cn('og-select-trigger', className)}>
+        <Combobox.Trigger aria-label={accessibleLabel} aria-labelledby={labelledBy} data-variant={variant} data-size={size} className={triggerClassName}>
           {selected?.icon}<span className="min-w-0 flex-1 truncate text-left">{selected?.label ?? value}</span>
           <ChevronDown size={14} className="shrink-0 text-text-faint" aria-hidden="true" />
         </Combobox.Trigger>
@@ -93,7 +100,7 @@ export function Select({ value: rawValue, onValueChange, options: suppliedOption
   }
   return (
     <SelectPrimitive.Root open={open} onOpenChange={onOpenChange} id={id} name={name} required={required} value={value} onValueChange={(next) => { if (next !== null) onValueChange(next); }} items={options} disabled={disabled}>
-      <SelectPrimitive.Trigger aria-label={accessibleLabel} aria-labelledby={labelledBy} data-variant={variant} className={cn('og-select-trigger', className)}>
+      <SelectPrimitive.Trigger aria-label={accessibleLabel} aria-labelledby={labelledBy} data-variant={variant} data-size={size} className={triggerClassName}>
         {selected?.icon}<SelectPrimitive.Value className="min-w-0 flex-1 truncate text-left" />
         <SelectPrimitive.Icon><ChevronDown size={14} className="text-text-faint" aria-hidden="true" /></SelectPrimitive.Icon>
       </SelectPrimitive.Trigger>

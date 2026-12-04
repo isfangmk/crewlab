@@ -55,7 +55,7 @@ async def build_agent_tool_bundle(
     内置工具常驻全挂、不走白名单；白名单只决定 MCP Server 的检索目录。
     allowed_tools_override 供无人值守节点按本节点声明的 MCP 工具收窄检索目录：
     覆盖助理自身白名单，让 searchable 目录只含本节点要用的业务工具；None 时
-    保持助理口径不变（主对话/子助理/审批/playground 均走此默认路径）。
+    保持助理口径不变（主对话/子助理/审批均走此默认路径）。
 
     direct_mcp_tools=True 时把 allowed_tools_override 声明的 MCP 工具直接装配为
     可调用实体（不经 search→load），供已明确要用哪些工具的无人值守节点省掉发现轮次。

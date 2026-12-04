@@ -6,6 +6,7 @@ import { useUi } from '@/store/ui';
 import { useAuth } from '@/store/auth';
 import { useSystemTimezone } from '@/store/systemTimezone';
 import { tr as trInline } from '@/i18n/locale';
+import { LoadingState } from '@/components/ui/LoadingState';
 
 export function Layout() {
   const paletteOpen = useUi((s) => s.paletteOpen);
@@ -56,11 +57,10 @@ export function Layout() {
 }
 
 function MainLoading() {
-  // Suspense 占位用无 hook 的 trInline，避免首屏闪一下时订阅 i18n。
-  const text = trInline('加载中…', 'Loading…');
+  // 全屏加载保留主区域布局，使用统一的加载组件与文案。
   return (
-    <main className="flex flex-1 items-center justify-center text-sm text-zinc-500">
-      {text}
+    <main className="flex flex-1 items-center justify-center">
+      <LoadingState label={trInline('加载中…', 'Loading…')} inline />
     </main>
   );
 }

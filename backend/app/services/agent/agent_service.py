@@ -127,7 +127,7 @@ async def _current_time_section(db: AsyncSession) -> str:
 async def compose_persona(db: AsyncSession, agent: ResolvedAgent) -> str:
     """运行时人设：当前时间 → 正文 → 必须遵守 → 输出格式 → 示例 → 知识范围。
 
-    对话 / 审批恢复 / Playground / 子 Agent 四条路径都走这里，
+    对话 / 审批恢复 / 子 Agent 三条路径都走这里，
     避免不同路径注入不同的人设片段。
     """
 
@@ -604,68 +604,6 @@ async def update_user_agent(
     await db.refresh(row)
     logger.info("更新用户助理 name=%s", name)
     return _row_to_resolved(row)
-
-
-async def resolve_draft_agent(
-    *,
-    name: str,
-    display_name: str,
-    description: str,
-    when_to_use: str,
-    system_prompt: str,
-    critical_reminder: str,
-    allowed_tools: list[str],
-    disallowed_tools: list[str],
-    permission_mode: str,
-    model: str,
-    max_turns: int,
-    max_tool_result_chars: int | None = None,
-    context_compaction_threshold: int | None = None,
-    output_format: str = "free",
-    knowledge_scope: KnowledgeScope = empty_scope(),
-    skills: list[str],
-    builtin_tools: list[str] = all_builtin_tool_names(),
-) -> ResolvedAgent:
-    """把未保存的草稿解析成可运行的助理配置（不落库）。
-
-    与 create_user_agent 走同一套校验口径，只是不插入 user_agents，
-    供 Playground 试跑草稿时使用。
-    """
-
-    validate_agent_name(name)
-    clean_display_name = validate_display_name(display_name)
-    if description == "":
-        raise ValueError("description 不能为空")
-    if system_prompt == "":
-        raise ValueError("system_prompt 不能为空")
-    if max_turns < 0:
-        raise ValueError("max_turns 不能为负数")
-    max_tool_result_chars = validate_max_tool_result_chars(max_tool_result_chars)
-    context_compaction_threshold = validate_context_compaction_threshold(
-        context_compaction_threshold
-    )
-    validate_permission_mode(permission_mode)
-    validate_output_format(output_format)
-    scope = parse_scope(knowledge_scope)
-    return ResolvedAgent(
-        name=name,
-        display_name=clean_display_name,
-        description=description,
-        when_to_use=when_to_use,
-        system_prompt=system_prompt,
-        critical_reminder=critical_reminder,
-        tools=allowed_tools,
-        disallowed_tools=disallowed_tools,
-        permission_mode=permission_mode,
-        model=model,
-        max_turns=max_turns,
-        max_tool_result_chars=max_tool_result_chars,
-        source="user",
-        output_format=output_format,
-        knowledge_scope=scope,
-        skills=skills,
-        builtin_tools=builtin_tools,
-    )
 
 
 async def delete_user_agent(db: AsyncSession, name: str) -> None:
